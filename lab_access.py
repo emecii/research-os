@@ -57,6 +57,9 @@ def initialize(path, shared=True):
                 role TEXT NOT NULL, digest BLOB UNIQUE NOT NULL, issued REAL NOT NULL,
                 expires REAL NOT NULL, revoked REAL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS agent_keys (
+                id INTEGER PRIMARY KEY, issuer INTEGER NOT NULL, scope TEXT NOT NULL
+            )""")
 
 
 def digest(token):
@@ -99,11 +102,13 @@ def revoke(path, token_id):
                             (now, token_id))
         if not result.rowcount:
             raise ValueError("No active credential with that ID")
+        db.execute("""UPDATE credentials SET revoked=? WHERE revoked IS NULL AND
+                    id IN (SELECT id FROM agent_keys WHERE issuer=?)""", (now, token_id))
         release_owned(db, token_id, now, "Credential revoked. Task reopened.")
 
 
 @contextmanager
-def authorized(path, authorization=None, shared=True):
+def authorized(path, authorization=None, shared=True, *, stage_access=False):
     """Authorize and mutate in one transaction, including when revocation races a claim."""
     with transaction(path) as db:
         check_mode(db, shared)
@@ -111,7 +116,7 @@ def authorized(path, authorization=None, shared=True):
             yield db, LOCAL.copy()
             return
         method, _, token = (authorization or "").partition(" ")
-        if method.lower() != "bearer" or not re.fullmatch(r"ros_[A-Za-z0-9_-]{43}", token):
+        if method.lower() != "bearer" or not re.fullmatch(r"ros_(?:agent_)?[A-Za-z0-9_-]{43}", token):
             raise Problem(401, "A valid project token is required")
         now = time.time()
         row = db.execute("""SELECT id,project,name,role FROM credentials
@@ -120,6 +125,13 @@ def authorized(path, authorization=None, shared=True):
         if not row:
             raise Problem(401, "A valid project token is required")
         actor = dict(zip(("id", "project", "name", "role"), row))
+        scope = db.execute("SELECT scope FROM agent_keys WHERE id=?", (actor["id"],)).fetchone()
+        if len(token) > 47 and not scope:
+            raise Problem(401, "Unknown agent scope")
+        if scope:
+            if not stage_access:
+                raise Problem(403, "Agent keys can only work assigned stages")
+            actor["scope"] = json.loads(scope[0])
         expired = db.execute("""SELECT DISTINCT owner FROM tasks JOIN credentials
                                 ON credentials.id=tasks.owner
                                 WHERE tasks.project=? AND credentials.expires<=?""",

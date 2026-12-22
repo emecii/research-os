@@ -2,6 +2,7 @@
 const research = (() => {
   let objectives = [],
     workers = [],
+    agentKeys = [],
     budget,
     currentId = Number(new URLSearchParams(location.search).get("objective")),
     signature = "";
@@ -31,7 +32,14 @@ const research = (() => {
     Object.hasOwn(extras, v)
       ? api(extras[v]).then((payload) => ({ page: v, payload }))
       : isView(v)
-        ? Promise.all([api("objectives"), api("workers"), api("budget")])
+        ? Promise.all([
+            api("objectives"),
+            api("workers"),
+            api("budget"),
+            v === "workers" && lead() && actor.project !== "local"
+              ? api("agent-keys")
+              : [],
+          ])
         : null;
   function update(data) {
     if (!data) return false;
@@ -48,7 +56,9 @@ const research = (() => {
     );
     if (key === signature) return false;
     signature = key;
-    [objectives, workers, budget] = data;
+    [objectives, workers, budget, agentKeys] = data;
+    if ($("#agent-dialog").open) agentPresence();
+    if ($("#objective-dialog").open) modelOptions();
     return true;
   }
   function status(value) {
@@ -286,6 +296,7 @@ const research = (() => {
       const eligible = workers.some(
         (w) =>
           w.status !== "offline" &&
+          (!w.restricted_to || w.restricted_to === o.id) &&
           w.model === target &&
           (w.cpu_cores ?? 1) >= (o.harness?.cpu_cores ?? 1) &&
           (w.memory_mib ?? 256) >= (o.harness?.memory_mib ?? 0) &&
@@ -514,7 +525,14 @@ const research = (() => {
         ),
       ),
     );
-    const roster = group("surface fleet-panel", el("h2", "Workers"));
+    const roster = group(
+      "surface fleet-panel",
+      group(
+        "row",
+        el("h2", "Workers"),
+        button("Connect agent", showAgent, "primary", "cpu"),
+      ),
+    );
     if (!workers.length)
       roster.append(
         el(
@@ -545,9 +563,11 @@ const research = (() => {
         info,
         group(
           "stage-tags",
-          ...[...w.stages, ...(w.literature ? ["Crossref"] : [])].map((s) =>
-            el("span", s),
-          ),
+          ...[
+            ...(w.restricted_to ? ["Objective #" + w.restricted_to] : []),
+            ...w.stages,
+            ...(w.literature ? ["Crossref"] : []),
+          ].map((s) => el("span", s)),
         ),
         status(w.status),
         el("time", date(w.last_seen)),
@@ -611,9 +631,341 @@ const research = (() => {
         "For optional public bibliography lookups, add --allow-literature to the participating workers.",
       ),
     );
-    return group("stack", capacity, roster, setup);
+    const stack = group("stack", capacity, roster);
+    if (agentKeys.length && lead() && actor.project !== "local") {
+      const panel = group(
+        "surface fleet-panel",
+        el("h2", "Active agent tokens"),
+      );
+      for (const item of agentKeys) {
+        panel.append(
+          group(
+            "worker-entry",
+            group(
+              "worker-name",
+              el("strong", item.name),
+              el("small", item.harness + " · " + item.model + " · #" + item.id),
+            ),
+            group(
+              "stage-tags",
+              ...(item.objective_id
+                ? [el("span", "Objective #" + item.objective_id)]
+                : []),
+              ...item.stages.map((stage) => el("span", stage)),
+            ),
+            button("Revoke", async () => {
+              if (!confirmRevoke(item.name)) return;
+              try {
+                await api("agent-keys/" + item.id + "/revoke", {});
+                await refresh(true);
+              } catch (err) {
+                toast(err.message);
+              }
+            }),
+            el("time", "Expires " + date(item.expires_at)),
+          ),
+        );
+      }
+      stack.append(panel);
+    }
+    stack.append(setup);
+    return stack;
+  }
+  function confirmRevoke(name) {
+    return confirm(
+      "Revoke the token for " +
+        name +
+        "? Active stages will fail and may need another attempt.",
+    );
+  }
+  function agentConfig() {
+    const f = $("#agent-form").elements;
+    return {
+      harness: f.harness.value,
+      model: f.model.value.trim(),
+      name: f.agent_name.value.trim(),
+      stages: f.role.value.split(","),
+      ...(f.assignment.value
+        ? { objective_id: Number(f.assignment.value) }
+        : {}),
+    };
+  }
+  function agentPresence() {
+    const c = agentConfig();
+    const match = workers.find(
+      (w) =>
+        w.status !== "offline" &&
+        w.restricted_to === c.objective_id &&
+        w.model === c.model &&
+        w.name === c.name &&
+        w.harness === c.harness &&
+        c.stages.every((s) => w.stages.includes(s)),
+    );
+    $("#agent-presence").textContent = match
+      ? "Matching agent connected · " + match.name
+      : "Waiting for a matching agent";
+  }
+  function buildCommands() {
+    const c = agentConfig(),
+      f = $("#agent-form").elements;
+    const custom = c.harness === "custom",
+      path = f.executable.value.trim();
+    $("#agent-path").hidden = !custom;
+    $("#agent-guide").textContent = custom
+      ? "Choose a trusted local program that reads a JSON brief from stdin and writes a JSON result to stdout. It runs with your user permissions."
+      : "Sign in to " +
+        (c.harness === "claude" ? "Claude Code" : "Codex CLI") +
+        " on your computer. The provider receives the brief and evidence. Your local account pays for usage.";
+    const commands = $("#agent-commands");
+    const valid =
+      /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(c.model) &&
+      !["cpu", "any"].includes(c.model) &&
+      c.name &&
+      (!custom || (path.startsWith("/") && !/[\r\n]/.test(path)));
+    $("#agent-issue").disabled = !valid;
+    agentPresence();
+    if (!valid)
+      return commands.replaceChildren(
+        el(
+          "small",
+          "Enter an agent name, exact model ID" +
+            (custom ? " and absolute executable path" : "") +
+            " to see commands.",
+        ),
+      );
+    // Treat operator input as literal arguments in a POSIX shell.
+    const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+    const base =
+      "python3 agent.pyz --url " +
+      quote(location.origin) +
+      " --name " +
+      quote(c.name) +
+      " --harness " +
+      c.harness +
+      " --model " +
+      quote(c.model) +
+      " --stages " +
+      c.stages.join(",") +
+      (custom ? " --executable " + quote(path) : "") +
+      (actor.project !== "local" ? " --prompt-token" : "");
+    const row = (label, cmd) =>
+      group(
+        "",
+        el("strong", label),
+        group(
+          "command-row",
+          el("code", cmd),
+          button("Copy", async (e) => {
+            const b = e.currentTarget;
+            try {
+              await navigator.clipboard.writeText(cmd);
+              b.textContent = "Copied";
+            } catch {
+              b.textContent = "Copy manually";
+            }
+          }),
+        ),
+      );
+    commands.replaceChildren(
+      row("1 · Check setup without using the model", base + " --doctor"),
+      row(
+        "2 · Start for 15 minutes or 8 stages",
+        base + " --allow-external --watch-seconds 900 --limit 8",
+      ),
+      el(
+        "small",
+        (c.objective_id
+          ? "This token only accepts objective #" + c.objective_id + ". "
+          : "The agent may accept any matching project objective. ") +
+          "Each stage can use multiple provider requests. Press Ctrl+C to stop.",
+      ),
+    );
+  }
+  function agentSetup() {
+    const d = $("#agent-dialog"),
+      f = $("#agent-form"),
+      fields = f.elements;
+    const issue = $("#agent-issue"),
+      revoke = $("#agent-revoke"),
+      secret = $("#agent-secret"),
+      error = f.querySelector(".error");
+    let keyId = null,
+      pending = false;
+    const lock = (value) => {
+      for (const field of f.querySelectorAll(
+        ".agent-fields input, .agent-fields select, #agent-path input, #agent-target select",
+      ))
+        field.disabled = value;
+    };
+    function resetSecret() {
+      keyId = null;
+      lock(false);
+      secret.hidden = true;
+      secret.querySelector("input").value = "";
+      issue.hidden = !lead();
+    }
+    d.onclose = resetSecret;
+    d.oncancel = (e) => {
+      if (pending) e.preventDefault();
+    };
+    f.onsubmit = (e) => e.preventDefault();
+    f.oninput = () => {
+      error.textContent = "";
+      buildCommands();
+    };
+    fields.role.onchange = () => {
+      if (["Analyst", "Reviewer"].includes(fields.agent_name.value))
+        fields.agent_name.value =
+          fields.role.value === "verify" ? "Reviewer" : "Analyst";
+      if (fields.assignment.value) fields.assignment.onchange();
+      else buildCommands();
+    };
+    fields.harness.onchange = () => {
+      fields.model.value = "";
+      fields.model.placeholder =
+        fields.harness.value === "claude"
+          ? "e.g. sonnet"
+          : "Exact provider model ID";
+      buildCommands();
+    };
+    async function changeKey() {
+      if (pending || (keyId !== null && !confirmRevoke(agentConfig().name)))
+        return;
+      pending = true;
+      lock(true);
+      error.textContent = "";
+      const buttons = f.querySelectorAll(
+        "button[data-close], #agent-issue, #agent-revoke",
+      );
+      for (const b of buttons) b.disabled = true;
+      try {
+        if (keyId !== null) {
+          await api("agent-keys/" + keyId + "/revoke", {});
+          resetSecret();
+          error.textContent = "Token revoked.";
+        } else {
+          const key = await api("agent-keys", agentConfig());
+          keyId = key.id;
+          issue.hidden = true;
+          secret.hidden = false;
+          secret.querySelector("input").value = key.token;
+          $("#agent-expiry").textContent = "Expires " + date(key.expires_at);
+          secret.querySelector("input").select();
+        }
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        refresh(true);
+        lock(keyId !== null);
+        pending = false;
+        for (const b of buttons) b.disabled = false;
+      }
+    }
+    issue.onclick = revoke.onclick = changeKey;
+    return () => {
+      resetSecret();
+      error.textContent = "";
+      $("#agent-credentials").hidden = actor.project === "local";
+      $("#agent-target").hidden = !lead();
+      fields.assignment.replaceChildren(
+        new Option("Any matching objective", ""),
+      );
+      for (const o of objectives.filter(
+        (o) =>
+          o.model !== "cpu" &&
+          !o.literature_query &&
+          ["planning", "executing", "verifying"].includes(o.status),
+      )) {
+        fields.assignment.add(
+          new Option("#" + o.id + " · " + o.objective.slice(0, 60), o.id),
+        );
+      }
+      fields.assignment.onchange = () => {
+        const o = objectives.find(
+          (o) => o.id === Number(fields.assignment.value),
+        );
+        if (o)
+          fields.model.value =
+            fields.role.value === "verify"
+              ? o.verifier_model || o.model
+              : o.model;
+        buildCommands();
+      };
+      buildCommands();
+      d.showModal();
+    };
+  }
+  let showAgent;
+  function modelOptions() {
+    const f = $("#objective-form").elements;
+    const external = $("#objective-mode").value === "external";
+    const analyst = f.model.value.trim(),
+      reviewer = f.verifier_model.value.trim() || analyst;
+    const pool = workers.filter(
+      (w) =>
+        w.status !== "offline" &&
+        !w.restricted_to &&
+        w.model !== "cpu" &&
+        (!f.literature_query.value.trim() || w.literature) &&
+        (w.cpu_cores ?? 1) >= (pin?.cpu_cores ?? 1) &&
+        (w.memory_mib ?? 256) >= (pin?.memory_mib ?? 0),
+    );
+    const byStage = (stage) => pool.filter((w) => w.stages.includes(stage));
+    const planning = byStage("plan"),
+      executing = byStage("execute"),
+      checking = byStage("verify");
+    for (const [selector, input, rows] of [
+      [
+        "#analyst-models",
+        f.model,
+        planning.filter((p) => executing.some((e) => e.model === p.model)),
+      ],
+      ["#review-models", f.verifier_model, checking],
+    ]) {
+      const box = $(selector);
+      box.hidden = !external || !!pin || !rows.length;
+      box.replaceChildren(el("small", "Connected"));
+      for (const model of new Set(rows.map((w) => w.model))) {
+        const option = button(model, () => {
+          input.value = model;
+          modelOptions();
+          input.focus();
+        });
+        option.setAttribute(
+          "aria-pressed",
+          String(input.value.trim() === model),
+        );
+        box.append(option);
+      }
+    }
+    const note = $("#model-availability");
+    note.hidden = !external;
+    if (!external) return;
+    const distinct = (w, v) =>
+      w.id !== v.id && (!v.actor_id || v.actor_id !== w.actor_id);
+    const analysts = [planning, executing].map((group) =>
+      group.filter((w) => w.model === analyst),
+    );
+    const ready = checking.some(
+      (v) =>
+        v.model === reviewer &&
+        analysts.every((stage) => stage.some((w) => distinct(w, v))),
+    );
+    note.dataset.ready = String(ready);
+    note.textContent = ready
+      ? "Connected agents cover planning, execution and independent verification."
+      : !analyst
+        ? "Choose a connected model or type an ID to queue work for a future agent."
+        : analysts.some((stage) => !stage.length)
+          ? "Waiting for agents to plan and execute with " +
+            analyst +
+            ". You can still queue this objective."
+          : "Waiting for an independent verifier using " +
+            reviewer +
+            ". Connect a separate reviewer in Worker network.";
   }
   function mode() {
+    modelOptions();
     const external = $("#objective-mode").value === "external";
     $("#verifier-label").hidden = !external;
     $("#verifier-label input").disabled = !external;
@@ -704,6 +1056,19 @@ const research = (() => {
     if (sample) loadExample();
     mode();
     $("#objective-dialog").showModal();
+    if (Object.hasOwn(extras, view)) {
+      api("workers")
+        .then((rows) => {
+          if ($("#objective-dialog").open && Object.hasOwn(extras, view)) {
+            workers = rows;
+            modelOptions();
+          }
+        })
+        .catch(() => {
+          $("#model-availability").textContent =
+            "Worker availability unavailable.";
+        });
+    }
   }
   function bindForm(id, fn) {
     $("#" + id + "-form").onsubmit = async (e) => {
@@ -735,11 +1100,15 @@ const research = (() => {
     };
   }
   function bind() {
+    showAgent = agentSetup();
+    for (const name of ["model", "verifier_model"])
+      $("#objective-form").elements[name].oninput = modelOptions;
     $("#new-objective").onclick = () => compose();
     $("#new-objective").prepend(icon("goal"));
     $("#load-example").onclick = loadExample;
     $("#objective-mode").onchange = mode;
     $("#objective-form [name=literature_query]").oninput = (e) => {
+      modelOptions();
       $("#literature-options summary").textContent = e.target.value.trim()
         ? "Crossref search enabled"
         : "Optional literature search";

@@ -64,6 +64,14 @@ This dispatch window accepts up to four matching campaigns. The example complete
 
 ## Connect an agent
 
+Open **Workers → Connect agent** on the board. Download the self-contained Python runner, choose Codex CLI, Claude Code or a trusted local executable, and enter an exact model ID. Run the setup check and launch commands in a terminal on the contributor’s computer. Repeat with a separate token for verification. [Worker setup](docs/network.md) · [Temporary access and revocation](docs/access.md#temporary-agent-access)
+
+A lead can queue the objective first and limit each token to that objective. Alternatively, start the agents and select their connected models on **New objective**. Confirm that the brief is approved for disclosure to the selected providers. The board counts stages. Provider costs and subscription limits apply locally.
+
+For an optional live integration test, run `PYTHONPATH=. python3 checks/real_agent.py --harness codex --model "$LAB_MODEL"` after signing in locally. This sends synthetic observations through three real stages on a disposable board. It consumes provider usage. The default test suite uses offline stand-ins.
+
+### Connect an MCP client
+
 For local Codex, Claude Code and trusted custom programs, see the [worker guide](docs/worker.md). External processes require explicit opt-in and may incur costs. No subscription pooling or provider credentials are required for the demo.
 
 For an MCP client, install the optional dependency in an isolated environment.

@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import statistics
 import subprocess
@@ -113,36 +114,145 @@ def demo(task):
     }
 
 
-def invoke(command, payload, timeout, heartbeat=None):
-    with tempfile.TemporaryDirectory() as workdir:
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, cwd=workdir, start_new_session=True,
-                              env={k: v for k, v in os.environ.items()
-                                   if not k.startswith("RESEARCH_OS_")}) as proc:
-            try:
-                deadline = time.monotonic() + timeout
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise subprocess.TimeoutExpired(command, timeout)
+MAX_HARNESS_OUTPUT = 1024 * 1024
+HEARTBEAT_SECONDS = 5
+
+
+def provider_command(harness, model, schema=None):
+    """Use operator-selected providers only. Never obtain flags from a brief."""
+    if not isinstance(model, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model
+    ):
+        raise ValueError("Select a concrete model for the external harness")
+    if harness == "codex":
+        cmd = [
+            "codex",
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--model",
+            model,
+            "-c",
+            'web_search="disabled"',
+        ]
+        for feature in (
+            "shell_tool",
+            "unified_exec",
+            "apps",
+            "plugins",
+            "hooks",
+            "multi_agent",
+            "computer_use",
+            "browser_use",
+            "image_generation",
+            "view_image",
+            "code_mode_host",
+        ):
+            cmd.extend(["--disable", feature])
+        if schema is not None:
+            cmd.extend(["--output-schema", "stage.schema.json"])
+        return [*cmd, "-"]
+    if harness == "claude":
+        cmd = [
+            "claude",
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--permission-mode",
+            "dontAsk",
+            "--model",
+            model,
+        ]
+        if schema is not None:
+            cmd.extend(["--output-format", "json", "--json-schema", json.dumps(schema)])
+        return cmd
+    raise ValueError("Unknown research harness")
+
+
+def _exchange(proc, payload, timeout, heartbeat):
+    """Pump both pipes, including large briefs, without unbounded communicate() buffers."""
+    deadline = time.monotonic() + timeout
+    pulse = time.monotonic() + HEARTBEAT_SECONDS
+    data = memoryview(payload.encode("utf-8"))
+    output = bytearray()
+    with selectors.DefaultSelector() as streams:
+        streams.register(proc.stdout, selectors.EVENT_READ)
+        if data:
+            os.set_blocking(proc.stdin.fileno(), False)
+            streams.register(proc.stdin, selectors.EVENT_WRITE)
+        else:
+            proc.stdin.close()
+        while streams.get_map() or proc.poll() is None:
+            now = time.monotonic()
+            if now >= deadline:
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            if heartbeat and now >= pulse:
+                heartbeat()
+                pulse = time.monotonic() + HEARTBEAT_SECONDS
+                continue
+            interval = (min(deadline, pulse) if heartbeat else deadline) - now
+            if not streams.get_map():
+                try:
+                    proc.wait(timeout=interval)
+                except subprocess.TimeoutExpired:
+                    pass
+                continue
+            for key, _ in streams.select(interval):
+                if key.fileobj is proc.stdin:
                     try:
-                        interval = min(5, remaining) if heartbeat else remaining
-                        stdout, _ = proc.communicate(payload, timeout=interval)
-                        break
-                    except subprocess.TimeoutExpired:
-                        if not heartbeat or time.monotonic() >= deadline:
-                            raise
-                        payload = None
-                        heartbeat()
+                        data = data[os.write(key.fd, data[:16384]) :]
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        data = data[:0]
+                    if not data:
+                        streams.unregister(proc.stdin)
+                        proc.stdin.close()
+                else:
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        streams.unregister(proc.stdout)
+                    output.extend(chunk)
+                    if len(output) > MAX_HARNESS_OUTPUT:
+                        raise ValueError("Harness output exceeds 1 MiB")
+    if proc.returncode:
+        raise RuntimeError(f"Harness exited with status {proc.returncode}")
+    return output.decode("utf-8").strip()
+
+
+def invoke(command, payload, timeout, heartbeat=None, *, output_schema=None):
+    with tempfile.TemporaryDirectory() as workdir:
+        if output_schema is not None:
+            (Path(workdir) / "stage.schema.json").write_text(
+                json.dumps(output_schema), encoding="utf-8"
+            )
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RESEARCH_OS_")}
+        # Native CLI diagnostics may echo a whole prompt. Keep them out of worker logs.
+        with subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=workdir,
+            start_new_session=True,
+            env=env,
+        ) as proc:
+            try:
+                return _exchange(proc, payload, timeout, heartbeat)
             except BaseException:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 raise
-            if proc.returncode:
-                raise RuntimeError(f"Harness exited with status {proc.returncode}")
-            return stdout.strip()
 
 
 def execute(task, args, heartbeat=None):
@@ -158,12 +268,7 @@ def execute(task, args, heartbeat=None):
         if not isinstance(result, dict) or not isinstance(result.get("findings"), str):
             raise ValueError("Custom harness must return a JSON object with findings")
         return {"findings": result["findings"], "artifacts": result.get("artifacts", [])}
-    if args.harness == "codex":
-        command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox",
-                   "read-only", "--ignore-user-config", "--model", args.model, "-"]
-    else:
-        command = ["claude", "-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-                   "--no-session-persistence", "--model", args.model]
+    command = provider_command(args.harness, args.model)
     prompt = ("Analyze only the supplied research data. Do not use tools or access files. "
               "Return concise findings, evidence and limitations. State any unmet criteria.\n")
     return {"findings": invoke(command, prompt + payload, args.timeout, *extra), "artifacts": []}

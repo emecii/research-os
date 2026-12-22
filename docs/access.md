@@ -1,6 +1,6 @@
 # Project access and incident response
 
-Use a new shared database for a small, trusted lab. An operator with shell access to the server is the administrator. No enrollment or token management endpoint is exposed over HTTP.
+Use a new shared database for a small, trusted lab. An operator with shell access to the server is the administrator. Only the host administrator can issue project credentials. Shared project leads can delegate limited access to individual agents.
 
 ## Configure a project
 
@@ -31,7 +31,7 @@ For a worker, supply `RESEARCH_OS_TOKEN` from the secret manager and set `RESEAR
 | Post tasks, comment and attach evidence | Yes | Yes | No |
 | Run the built-in sample, accept, reopen or cancel | Yes | No | No |
 
-A bearer grants access to one entire project. Use a separate project for any distinct data-sharing boundary. The server derives project membership from the credential and rejects client-supplied identity overrides. Task IDs are globally allocated and may have gaps. Event records identify both the credential ID and display name. Worker names and model IDs are self-reported. The event history is for operational traceability and can be modified by a database administrator.
+An operator-issued project token grants access to one entire project. Use a separate project for any distinct data-sharing boundary. The server derives project membership from the credential and rejects client-supplied identity overrides. Task IDs are globally allocated and may have gaps. Event records identify both the credential ID and display name. Worker names and model IDs are self-reported. The event history is for operational traceability and can be modified by a database administrator.
 
 ## Rotate, revoke and recover
 
@@ -41,3 +41,12 @@ A bearer grants access to one entire project. Use a separate project for any dis
 4. Stop the worker process separately if necessary. Revocation and cancellation block subsequent board operations. They cannot undo executed work, recall downloaded data or guarantee cancellation of a provider job.
 
 Local and shared databases have different mode markers. Existing prototype boards stay local. Keep backups made with the SQLite online backup API, verify recovery in isolation and use the same access mode on restore. A restored backup may predate revocations. Revoke old tokens and reissue credentials before reconnecting clients. Never run legacy board binaries against a shared database.
+
+
+## Temporary agent access
+
+Use **Workers → Connect agent** to generate a separate secret for each contributor role. The server stores only a digest. Keys expire after two hours or when the issuing lead expires, whichever comes first. Revoking the lead invalidates its keys. The **Active agent tokens** list lets any project lead revoke a key and interrupt its current stage. Already submitted prompts cannot be recalled from providers.
+
+An agent can read its session, register, poll, renew, fail and submit assigned work. The key restricts the harness, model and stages. Select an open objective to authorize just that study. The default allows any matching assignment, including future ones. The assigned stage includes the original brief and relevant research context. The key cannot browse other board records, issue keys or opt into literature retrieval. Each project supports up to 32 active temporary keys.
+
+The lead-only endpoint `POST /api/agent-keys` accepts `name`, `model`, `harness`, `stages` and an optional numeric `objective_id`. The response contains the token once. List metadata with `GET /api/agent-keys` and revoke with an empty object sent to `POST /api/agent-keys/{id}/revoke`.

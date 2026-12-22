@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sqlite3
@@ -238,6 +239,122 @@ class NodeTests(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             node.post("http://board.example", "poll", self.session)
+
+    def test_preflight_without_registration_or_provider_access(self):
+        for harness in ("codex", "claude"):
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "RESEARCH_OS_TOKEN": "private-secret",
+                        "OPENAI_API_KEY": "sensitive",
+                    },
+                ),
+                patch("node.shutil.which", return_value="/trusted/cli"),
+                patch(
+                    "node.subprocess.run",
+                    return_value=SimpleNamespace(stdout=b"cli v1.2.3 private-secret"),
+                ) as run,
+                patch(
+                    "node._request", return_value={"role": "worker", "project": "lab"}
+                ) as req,
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "node.py",
+                        "--doctor",
+                        "--harness",
+                        harness,
+                        "--model",
+                        "lab-m",
+                        "--url",
+                        "https://lab.test",
+                    ],
+                ),
+                patch("sys.stdout", new_callable=io.StringIO) as stdout,
+            ):
+                node.main()
+                req.assert_called_once_with("https://lab.test", "session")
+                self.assertEqual(run.call_args.args[0], ["/trusted/cli", "--version"])
+                self.assertNotIn("RESEARCH_OS_TOKEN", run.call_args.kwargs["env"])
+                self.assertNotIn("OPENAI_API_KEY", run.call_args.kwargs["env"])
+                self.assertIn("1.2.3", stdout.getvalue())
+                self.assertNotIn("private-secret", stdout.getvalue())
+
+    @patch("node._request")
+    def test_missing_cli_rejected_before_registration(self, req):
+        self.args.harness = "codex"
+        self.args.model = "lab-m"
+        with (
+            patch("node.shutil.which", return_value=None),
+            self.assertRaisesRegex(node.NodeError, "PATH"),
+        ):
+            node.serve(self.args)
+        req.assert_not_called()
+
+    @patch("node._request")
+    def test_custom_preflight_only_inspects_file(self, req):
+        self.args.doctor = True
+        self.args.harness = "custom"
+        self.args.model = "lab-m"
+        with self.assertRaisesRegex(node.NodeError, "--executable"):
+            node.serve(self.args)
+        req.assert_not_called()
+        self.args.executable = Path(sys.executable)
+        req.return_value = {
+            "role": "worker",
+            "project": "lab",
+            "scope": {
+                "harness": "custom",
+                "model": "lab-m",
+                "stages": ["plan", "execute"],
+            },
+        }
+        with patch("node.subprocess.run") as run:
+            node.serve(self.args)
+            run.assert_not_called()
+        self.args.stages = ["verify"]
+        with self.assertRaisesRegex(node.NodeError, "--stages"):
+            node.serve(self.args)
+        self.args.stages = ["plan"]
+        self.args.allow_literature = True
+        with self.assertRaisesRegex(node.NodeError, "--allow-literature"):
+            node.serve(self.args)
+
+    @patch("node.build_opener")
+    def test_prompt_token_is_ephemeral_and_overrides_environment(self, opener):
+        opener.return_value.open.return_value.__enter__.return_value = io.BytesIO(
+            b'{"role":"worker","project":"lab"}'
+        )
+        with (
+            patch.dict(os.environ, {"RESEARCH_OS_TOKEN": "other"}),
+            patch("node.getpass.getpass", return_value="private-key"),
+            patch.object(
+                sys,
+                "argv",
+                ["node.py", "--doctor", "--prompt-token", "--url", "https://lab.test"],
+            ),
+            patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            node.main()
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, "https://lab.test/api/session")
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.get_header("Authorization"), "Bearer private-key")
+            self.assertNotIn("private-key", stdout.getvalue())
+            self.assertEqual(os.environ["RESEARCH_OS_TOKEN"], "other")
+            self.assertIsNone(node._prompted_token.get())
+
+    def test_safe_diagnostics(self):
+        for exc in (
+            RuntimeError("private-secret"),
+            ValueError("private-secret"),
+            subprocess.TimeoutExpired(["private-secret"], 10),
+        ):
+            self.assertNotIn("private-secret", node.diagnostic(exc))
+        self.assertIn("--prompt-token", node.diagnostic(node.BoardError(401)))
+        self.assertIn("permissions", node.diagnostic(node.BoardError(403)))
 
     def test_external_opt_in(self):
         result = subprocess.run(

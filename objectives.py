@@ -365,6 +365,8 @@ def poll(db, actor, worker, now):
     )
     for (body,) in todo:
         row = json.loads(body)
+        if actor.get("scope", {}).get("objective_id", row["id"]) != row["id"]:
+            continue
         stage = STAGES[row["status"]]
         target = (
             row.get("verifier_model", row["model"])
@@ -398,6 +400,7 @@ def poll(db, actor, worker, now):
             available = fleet.list_workers(db, actor, now)
             if any(
                 w["status"] == "online"
+                and w.get("restricted_to", row["id"]) == row["id"]
                 and fleet.matches(w, stage, row["model"])
                 and fits(w, row)
                 and (not row.get("literature_query") or w.get("literature"))

@@ -288,6 +288,42 @@
         </div>
       </form>
     </dialog>
+    <dialog id="agent-dialog" aria-labelledby="agent-title">
+      <form id="agent-form" autocomplete="off">
+        <div class="row">
+          <h2 id="agent-title">Connect agent</h2>
+          <button type="button" class="icon" aria-label="Close agent setup" data-close>×</button>
+        </div>
+        <p><a href="/agent.pyz" download="agent.pyz">Download agent.pyz</a> and open a terminal in its folder. Use Python 3.11+ on macOS or Linux.</p>
+        <div class="agent-fields">
+          <label>Harness<select name="harness">
+            <option value="codex">Codex CLI</option>
+            <option value="claude">Claude Code</option>
+            <option value="custom">Custom executable</option>
+          </select></label>
+          <label>Role<select name="role">
+            <option value="plan,execute">Plan and execute</option>
+            <option value="verify">Verify independently</option>
+          </select></label>
+          <label>Agent name<input name="agent_name" required maxlength="80" value="Analyst" /></label>
+          <label>Model ID<input name="model" required maxlength="128" placeholder="Exact provider model ID" /></label>
+        </div>
+        <label id="agent-path" hidden>Trusted executable path<input name="executable" placeholder="/opt/lab/my-agent" /></label>
+        <p id="agent-guide"></p>
+        <section id="agent-credentials" hidden>
+          <p>Use a separate worker token for each role. Paste it only at the hidden terminal prompt.</p>
+          <label id="agent-target">Token access<select name="assignment"><option value="">Any matching objective</option></select></label>
+          <button type="button" id="agent-issue">Generate 2-hour token</button>
+          <div id="agent-secret" hidden>
+            <label>Shown once · save securely<input type="text" readonly autocomplete="off" /></label>
+            <div class="row"><small id="agent-expiry"></small><button type="button" id="agent-revoke">Revoke token</button></div>
+          </div>
+        </section>
+        <div id="agent-commands"></div>
+        <p class="error" role="alert"></p>
+        <div class="row"><small id="agent-presence" aria-live="polite"></small><button type="button" data-close>Done</button></div>
+      </form>
+    </dialog>
     <dialog id="objective-dialog" aria-labelledby="objective-title">
       <form id="objective-form">
         <div class="row">
@@ -339,9 +375,12 @@
             required
             maxlength="128"
         /></label>
+        <div id="analyst-models" class="model-suggestions" hidden></div>
         <label id="verifier-label" hidden>Verifier model ID <small>Optional</small>
           <input name="verifier_model" maxlength="128" disabled placeholder="Same model on a separate worker" />
         </label>
+        <div id="review-models" class="model-suggestions" hidden></div>
+        <p id="model-availability" role="status" hidden></p>
         <p id="mode-advice" class="muted"></p>
         <details id="literature-options">
           <summary>Optional literature search</summary>

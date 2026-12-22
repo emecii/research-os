@@ -255,6 +255,51 @@ def _cpu(job):
     }
 
 
+def output_schema(stage):
+    """Provider-native structural constraints. validate() enforces all content limits."""
+
+    def record(**fields):
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": fields,
+            "required": list(fields),
+        }
+
+    text = {"type": "string"}
+    if stage == "plan":
+        step = record(title=text, instruction=text)
+        return record(steps={"type": "array", "items": step})
+    if stage == "execute":
+        return record(summary=text, evidence=text)
+    if stage == "verify":
+        return record(
+            verdict={"type": "string", "enum": list(VERDICTS)},
+            summary=text,
+            evidence=text,
+        )
+    raise ValueError("Unknown research stage")
+
+
+def _decode_output(text, harness):
+    try:
+        result = json.loads(text)
+        if (
+            harness == "claude"
+            and isinstance(result, dict)
+            and result.get("type") == "result"
+        ):
+            if result.get("is_error") or result.get("subtype") != "success":
+                raise RuntimeError("Claude did not complete the research stage")
+            # Some CLI releases return serialized JSON in result without structured_output.
+            result = result.get("structured_output", result.get("result"))
+            if isinstance(result, str):
+                result = json.loads(result)
+        return result
+    except (ValueError, RecursionError):
+        raise ValueError("Research harness returned invalid JSON") from None
+
+
 def _external(job, harness, model, timeout, executable, heartbeat):
     if not isinstance(model, str) or not model.strip() or model.startswith("-"):
         raise ValueError("Select a model for the external harness")
@@ -265,33 +310,8 @@ def _external(job, harness, model, timeout, executable, heartbeat):
         cmd = [str(Path(executable).resolve())]
         payload = json.dumps(job)
     else:
-        if harness == "codex":
-            cmd = [
-                "codex",
-                "exec",
-                "--ephemeral",
-                "--skip-git-repo-check",
-                "--sandbox",
-                "read-only",
-                "--ignore-user-config",
-                "--model",
-                model,
-                "-",
-            ]
-        elif harness == "claude":
-            cmd = [
-                "claude",
-                "-p",
-                "--tools",
-                "",
-                "--strict-mcp-config",
-                "--disable-slash-commands",
-                "--no-session-persistence",
-                "--model",
-                model,
-            ]
-        else:
-            raise ValueError("Unknown research harness")
+        schema = output_schema(stage)
+        cmd = worker.provider_command(harness, model, schema)
         instructions = {
             "plan": "Decompose the objective into 1 to max_steps distinct sequential, falsifiable analyses. State what would count as a negative result. Budget for missing evidence. Verification runs separately.",
             "execute": "Perform the step at zero-based index. Use the supplied context and scrutinize earlier results. Give explicit calculations, source locations and limitations. Report missing evidence honestly.",
@@ -306,11 +326,9 @@ def _external(job, harness, model, timeout, executable, heartbeat):
             + "\nInput JSON:\n"
             + json.dumps(job)
         )
-    text = worker.invoke(cmd, payload, timeout, heartbeat=heartbeat)
-    try:
-        return json.loads(text)
-    except (ValueError, RecursionError):
-        raise ValueError("Research harness returned invalid JSON") from None
+    options = {"output_schema": schema} if harness == "codex" else {}
+    text = worker.invoke(cmd, payload, timeout, heartbeat=heartbeat, **options)
+    return _decode_output(text, harness)
 
 
 def perform(job, harness, model, timeout, executable=None, heartbeat=None):

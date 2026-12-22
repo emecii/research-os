@@ -178,7 +178,11 @@ def tasks(path, route, data=None, authorization=None, shared=False):
     if route == "/api/demo" or route.endswith("/files") or "/files/" in route:
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
-    with authorized(path, authorization, shared) as (db, actor):
+    with authorized(path, authorization, shared, stage_access=True) as (db, actor):
+        import pairing
+        pairing.enforce(actor, route, data)
+        if route == "/api/agent-keys" or route.startswith("/api/agent-keys/"):
+            return pairing.dispatch(db, actor, route, data, shared)
         if route == "/api/harnesses" or route.startswith("/api/harnesses/"):
             import harness_store
             result = harness_store.dispatch(db, actor, route, data)
@@ -193,7 +197,7 @@ def tasks(path, route, data=None, authorization=None, shared=False):
             from objectives import dispatch
             return dispatch(db, actor, route, data, shared)
         if route == "/api/session" and data is None:
-            return {key: actor[key] for key in ("project", "name", "role")}
+            return {key: actor[key] for key in ("project", "name", "role", "scope") if key in actor}
         now = time.time()
         expire(db, now, actor["project"])
         if route == "/api/tasks":
@@ -219,6 +223,8 @@ def tasks(path, route, data=None, authorization=None, shared=False):
 class Handler(BaseHTTPRequestHandler):
     def send_body(self, status, body, mime="application/json"):
         self.send_response(status)
+        if mime == "application/zip":
+            self.send_header("Content-Disposition", 'attachment; filename="agent.pyz"')
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -260,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(403, "Invalid origin")
         route = self.path.partition("?")[0]
         if self.command == "GET" and not route.startswith("/api/"):
+            if route == "/agent.pyz":
+                from pairing import runner
+                return self.send_body(200, runner(), "application/zip")
             name = route.removeprefix("/").removeprefix("static/") or "index.html"
             file = (STATIC / name).resolve()
             if not file.is_relative_to(STATIC.resolve()) or not file.is_file():

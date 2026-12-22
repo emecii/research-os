@@ -190,7 +190,21 @@ def list_workers(db, actor, now):
         ORDER BY last_seen DESC,id DESC""",
         {"project": actor["project"], "now": now},
     )
-    return [_public(row, now) for row in rows]
+    public = [_public(row, now) for row in rows]
+    if actor["project"] != "local":
+        scopes = {
+            k: json.loads(s)
+            for k, s in db.execute(
+                """SELECT c.id,a.scope FROM agent_keys a
+            JOIN credentials c ON c.id=a.id WHERE c.project=? AND c.revoked IS NULL AND c.expires>?""",
+                (actor["project"], now),
+            )
+        }
+        for worker in public:
+            oid = scopes.get(worker["actor_id"], {}).get("objective_id")
+            if oid:
+                worker["restricted_to"] = oid
+    return public
 
 
 def matches(worker, stage, model):

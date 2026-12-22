@@ -169,3 +169,84 @@ class ReasoningTests(unittest.TestCase):
             )
             result = perform(job, "custom", "custom", 5, exe)
             self.assertEqual(result["steps"][0]["title"], "Audit")
+
+    def test_native_schema_contract_with_local_cli_standins(self):
+        import os
+
+        # Exercise actual argv, cwd, stdout and stdin boundaries without provider requests.
+        cli = """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+def flag(name):
+    return args[args.index(name) + 1]
+assert not any(k.startswith('RESEARCH_OS_') for k in os.environ)
+assert flag('--model') == 'example-model'
+brief = json.loads(sys.stdin.read().split('Input JSON:\\n')[1])
+assert 'lease' not in brief
+claude = pathlib.Path(sys.argv[0]).name == 'claude'
+if claude:
+    assert '--safe-mode' in args and '--strict-mcp-config' in args
+    assert flag('--tools') == '' and flag('--permission-mode') == 'dontAsk'
+    assert flag('--output-format') == 'json'
+    schema = json.loads(flag('--json-schema'))
+else:
+    assert args[-1] == '-' and flag('--sandbox') == 'read-only'
+    assert 'shell_tool' in args and 'hooks' in args and 'apps' in args
+    assert '--ignore-user-config' in args
+    schema = json.loads(pathlib.Path(flag('--output-schema')).read_text())
+assert schema['additionalProperties'] == False
+data = {
+    'plan': {'steps': [{'title':'Assess', 'instruction':'Count the observations.'}]},
+    'execute': {'summary':'Three records', 'evidence':'Rows A, B, C.'},
+    'verify': {'summary':'Verified', 'evidence':'All three are present.', 'verdict':'supported'}
+}[brief['stage']]
+assert set(schema['required']) == set(data)
+if claude:
+    data = dict(type='result', subtype='success', result='', is_error=False, structured_output=data)
+print(json.dumps(data))
+"""
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                RESEARCH_OS_TOKEN="private",
+                PATH=tmp + os.pathsep + os.environ["PATH"],
+            ),
+        ):
+            for provider in ("codex", "claude"):
+                exe = Path(tmp) / provider
+                exe.write_text(cli)
+                exe.chmod(0o700)
+                job = dict(
+                    stage="plan",
+                    objective="Count rows",
+                    context="A, B, C",
+                    max_steps=1,
+                    lease="private",
+                    results=[],
+                )
+                job.update(perform(job, provider, "example-model", 5))
+                job.update(stage="execute", index=0)
+                job["results"].append(perform(job, provider, "example-model", 5))
+                job["stage"] = "verify"
+                self.assertEqual(
+                    perform(job, provider, "example-model", 5)["verdict"], "supported"
+                )
+
+    @patch("worker.invoke")
+    def test_claude_error_envelope_cannot_be_a_finding(self, invoke):
+        valid = dict(summary="Answer", evidence="Data", verdict="supported")
+        invoke.return_value = json.dumps(
+            dict(
+                type="result",
+                subtype="error_max_turns",
+                structured_output=valid,
+                is_error=True,
+            )
+        )
+        with self.assertRaisesRegex(RuntimeError, "did not complete"):
+            perform(run_to_review(), "claude", "model", 2)
+        invoke.return_value = json.dumps(
+            dict(type="result", subtype="success", result=json.dumps(valid))
+        )
+        self.assertEqual(perform(run_to_review(), "claude", "model", 2), valid)

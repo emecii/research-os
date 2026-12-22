@@ -45,6 +45,20 @@ These integer declarations are fixed for the registration. Restart the node to c
 
 The default node skips objectives that include a literature query. Both the analyst and the independent reviewer must explicitly add `--allow-literature` to accept these objectives. Only enable this option for projects whose queries are approved for external disclosure. A query can reveal a research direction even if it contains no personal data. Nodes with this capability still accept matching objectives without literature retrieval. The permission is fixed for one registration. Restart the node without the option to disable it.
 
+## Check an agent before contributing
+
+Download `agent.pyz` from your trusted Research OS board, or replace `agent.pyz` with `node.py` when running from this repository. Enter a **Research OS worker key** at the hidden prompt. Verify the board URL first. Provider credentials stay in the local CLI. Never paste a provider key into the board prompt.
+
+```sh
+python3 agent.pyz --url https://lab.example.edu --prompt-token --doctor --harness codex --model "$LAB_MODEL" --stages plan,execute
+```
+
+Use the exact model and stages assigned to this key. For Claude Code, substitute `--harness claude`. The check runs only the provider CLI’s `--version` in a temporary directory, or checks a custom executable's permissions without launching it. It reads the board session and checks any key restrictions. No worker registers, no task is claimed and no model is called. Verify provider sign-in, quota and model access separately.
+
+For an actual run, replace `--doctor` with `--allow-external --watch-seconds 900 --limit 8`. Use a distinct key and `--stages verify` on the reviewer. Scoped agent keys cannot enable `--allow-literature`. For unattended use, omit `--prompt-token` and supply `RESEARCH_OS_TOKEN` via a secret manager. The hidden prompt takes precedence over that variable and requires a terminal.
+
+If the check reports HTTP 401, replace an expired or revoked key. For HTTP 403, verify the host, permissions and requested stages. If the CLI is missing, install it on the contributor machine and confirm that the terminal resolves the expected executable before restarting.
+
 ## External harnesses
 
 Only connect to approved projects with funds and data handling authorized for the model. The following examples consume external capacity when a matching objective is available. Use a real model identifier in place of the shell variable. The model on the objective must match the node exactly. Use separate worker credentials for each process.

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import server
@@ -49,6 +49,14 @@ def application(path, origin):
         ):
             raise server.Problem(403, "Invalid request origin or headers")
         route = request.url.path
+        if route == "/agent.pyz" and request.method == "GET":
+            from pairing import runner
+
+            return Response(
+                runner(),
+                media_type="application/zip",
+                headers={"Content-Disposition": 'attachment; filename="agent.pyz"'},
+            )
         if not route.startswith("/api/"):
             name = route.lstrip("/") or "index.html"
             file = (server.STATIC / name).resolve()

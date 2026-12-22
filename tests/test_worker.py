@@ -83,3 +83,38 @@ class WorkerTests(unittest.TestCase):
                                "--model", "configured-model"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--allow-external", proc.stderr)
+
+    def test_slow_provider_pulses_and_stops_on_lost_lease(self):
+        def expired():
+            raise RuntimeError("lease lost")
+
+        with (
+            patch("worker.HEARTBEAT_SECONDS", 0.05),
+            self.assertRaisesRegex(RuntimeError, "lease lost"),
+        ):
+            worker.invoke(
+                [sys.executable, "-c", "import time; time.sleep(5)"],
+                "work",
+                2,
+                heartbeat=expired,
+            )
+
+    def test_output_bound_and_large_bidirectional_payload(self):
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            worker.invoke([sys.executable, "-c", "print('z' * 2000000)"], "", 3)
+        send = "χ" * 150000
+        echoed = worker.invoke(
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('y' * 131072); print(sys.stdin.read())",
+            ],
+            send,
+            3,
+        )
+        self.assertEqual(echoed, "y" * 131072 + "\n" + send)
+
+    def test_no_model_flags(self):
+        for harness in ("codex", "claude"):
+            with self.assertRaises(ValueError):
+                worker.provider_command(harness, "--dangerously-skip-permissions")
