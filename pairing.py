@@ -61,6 +61,8 @@ def enforce(actor, route, data):
         }:
             return
         raise Problem(403, "This key only serves its private session")
+    if route == "/api/workers/policy":
+        return  # Only this stage credential can modify its own contribution policy.
     if data is None or route not in {
         "/api/workers/" + action
         for action in ("register", "poll", "heartbeat", "submit", "fail")

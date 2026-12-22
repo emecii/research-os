@@ -4,6 +4,8 @@ const research = (() => {
     workers = [],
     agentKeys = [],
     budget,
+    policy,
+    usage,
     currentId = Number(new URLSearchParams(location.search).get("objective")),
     signature = "";
   let pendingPayload, requestKey;
@@ -20,6 +22,9 @@ const research = (() => {
     online: "Online",
     busy: "Busy",
     offline: "Offline",
+    enabled: "Enabled",
+    paused: "Paused",
+    capped: "Capped",
   };
   const initialView = () => {
     const v = new URLSearchParams(location.search).get("view");
@@ -44,6 +49,8 @@ const research = (() => {
             v === "workers" && lead() && actor.project !== "local"
               ? api("agent-keys")
               : [],
+            v === "workers" ? api("workers/policy") : null,
+            v === "workers" ? api("workers/usage") : null,
           ])
         : null;
   function update(data) {
@@ -61,7 +68,7 @@ const research = (() => {
     );
     if (key === signature) return false;
     signature = key;
-    [objectives, workers, budget, agentKeys] = data;
+    [objectives, workers, budget, agentKeys, policy, usage] = data;
     if ($("#agent-dialog").open) agentPresence();
     if ($("#objective-dialog").open) modelOptions();
     return true;
@@ -71,8 +78,11 @@ const research = (() => {
       {
         supported: "accepted",
         online: "accepted",
+        enabled: "accepted",
         inconclusive: "review",
         blocked: "review",
+        paused: "review",
+        capped: "review",
         disputed: "cancelled",
         busy: "running",
         executing: "running",
@@ -83,6 +93,11 @@ const research = (() => {
   }
   const open = (o) => ["planning", "executing", "verifying"].includes(o.status);
   const available = () => workers.filter((w) => w.status !== "offline").length;
+  function restriction(w) {
+    if (w.paused) return "paused";
+    if (w.daily_limit != null && w.daily_used >= w.daily_limit) return "capped";
+    return "";
+  }
   const idText = (o) => "OBJ-" + String(o.id).padStart(4, "0");
   const example = {
     objective:
@@ -302,6 +317,7 @@ const research = (() => {
       const eligible = workers.some(
         (w) =>
           w.status !== "offline" &&
+          !restriction(w) &&
           (!w.restricted_to || w.restricted_to === o.id) &&
           w.model === target &&
           (w.cpu_cores ?? 1) >= (o.harness?.cpu_cores ?? 1) &&
@@ -497,7 +513,175 @@ const research = (() => {
       );
     return article;
   }
+  function editContribution() {
+    // Keep the draft outside the live roster, which refreshes on every heartbeat.
+    const original = policy;
+    const dialog = el("dialog");
+    dialog.id = "contribution-dialog";
+    dialog.setAttribute("aria-labelledby", "contribution-title");
+    const form = el("form");
+    const title = el("h2", "My contribution");
+    title.id = "contribution-title";
+    const mode = el("select");
+    mode.name = "mode";
+    mode.add(new Option("Accept new stages", "active"));
+    mode.add(new Option("Pause new stages", "paused"));
+    mode.value = policy.paused ? "paused" : "active";
+    const modeLabel = el("label", "Objective workers");
+    modeLabel.append(mode);
+    const limit = el("input");
+    Object.assign(limit, {
+      type: "number",
+      min: "1",
+      max: "10000",
+      name: "daily_limit",
+      value: policy.daily_limit ?? "",
+      placeholder: "Project limits only",
+    });
+    const limitLabel = el("label", "Daily stage starts (optional)");
+    limitLabel.append(limit);
+    const error = el("p", "", "error");
+    error.setAttribute("role", "alert");
+    const save = submit("Save changes", "primary");
+    const cancel = button("Cancel", () => dialog.close());
+    form.append(
+      title,
+      el("p", policyScope(), "muted"),
+      modeLabel,
+      limitLabel,
+      el(
+        "p",
+        "Each retry counts as another start. Limits reset at midnight UTC. Running stages can finish.",
+        "muted",
+      ),
+      error,
+      group("actions", cancel, save),
+    );
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (save.disabled) return;
+      if (
+        policy?.paused !== original.paused ||
+        policy?.daily_limit !== original.daily_limit
+      ) {
+        error.textContent =
+          "Your settings changed elsewhere. Reopen this dialog to review them.";
+        return;
+      }
+      save.disabled = cancel.disabled = true;
+      try {
+        await api("workers/policy", {
+          expected: { paused: original.paused, daily_limit: original.daily_limit },
+          paused: mode.value === "paused",
+          daily_limit: limit.value === "" ? null : limit.valueAsNumber,
+        });
+        dialog.close();
+        toast("Contribution settings saved");
+        await refresh(true);
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        save.disabled = cancel.disabled = false;
+      }
+    };
+    dialog.oncancel = (e) => {
+      if (save.disabled) e.preventDefault();
+    };
+    dialog.onclose = () => dialog.remove();
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  function policyScope() {
+    return actor.project === "local"
+      ? "All local objective workers share these settings, including after reconnecting."
+      : "Applies to all objective workers using your current credential, including after reconnecting. Separate agent keys have their own settings.";
+  }
+  function contribution() {
+    const capped =
+      policy.daily_limit != null && policy.used >= policy.daily_limit;
+    return group(
+      "contribution-settings",
+      group(
+        "contribution-copy",
+        group(
+          "actions",
+          el("h3", "My contribution"),
+          status(policy.paused ? "paused" : capped ? "capped" : "enabled"),
+          el(
+            "span",
+            policy.used +
+              (policy.daily_limit == null ? "" : " / " + policy.daily_limit) +
+              ((policy.daily_limit ?? policy.used) === 1
+                ? " start"
+                : " starts") +
+              " today · UTC",
+            "muted",
+          ),
+        ),
+        el("p", policyScope(), "muted"),
+      ),
+      button("Edit contribution", editContribution),
+    );
+  }
+  function duration(seconds) {
+    const s = Math.floor(seconds);
+    if (s < 60) return s + "s";
+    const minutes = Math.floor(s / 60);
+    if (minutes < 60) return minutes + "m " + (s % 60) + "s";
+    return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+  }
+  function activity() {
+    return expandable(
+      "objective-usage",
+      "Objective stages · " +
+        usage.started +
+        (usage.started === 1 ? " start · " : " starts · ") +
+        duration(usage.wall_seconds) +
+        " elapsed today",
+      group(
+        "usage-list",
+        el(
+          "p",
+          "Stages started on " +
+            usage.day +
+            " UTC, including retries. Elapsed time sums all leases, including running stages.",
+          "muted",
+        ),
+        ...[usage, ...usage.by_harness].map((u) =>
+          group(
+            "usage-line",
+            el("strong", u.harness || "Total"),
+            el(
+              "span",
+              u.started +
+                (u.started === 1 ? " start · " : " starts · ") +
+                u.running +
+                " running · " +
+                u.succeeded +
+                " submitted · " +
+                u.failed +
+                " failed · " +
+                u.stopped +
+                " stopped",
+            ),
+            el("strong", duration(u.wall_seconds)),
+          ),
+        ),
+      ),
+    );
+  }
   function network() {
+    const idle = workers.filter(
+      (w) => w.status === "online" && !restriction(w),
+    );
+    const busy = workers.filter((w) => w.status === "busy").length;
+    const paused = workers.filter(
+      (w) => w.status === "online" && w.paused,
+    ).length;
+    const capped = available() - idle.length - busy - paused;
+    const cores = idle.reduce((sum, w) => sum + w.cpu_cores, 0);
+    const memory = idle.reduce((sum, w) => sum + w.memory_mib, 0);
     const controls = group("row", el("h2", "Project capacity"));
     if (lead())
       controls.append(
@@ -514,7 +698,11 @@ const research = (() => {
       controls,
       group(
         "fleet-stats",
-        stat("Connected", available(), "Online and busy"),
+        stat(
+          "Connected",
+          available(),
+          idle.length + " available · " + busy + " busy",
+        ),
         stat(
           "Concurrent jobs",
           budget.running + " / " + budget.concurrency,
@@ -527,6 +715,21 @@ const research = (() => {
         ),
       ),
     );
+    capacity.append(
+      group(
+        "capacity-note",
+        el(
+          "span",
+          "Declared by available workers · " +
+            cores +
+            (cores === 1 ? " core · " : " cores · ") +
+            (memory % 1024 ? memory + " MiB" : memory / 1024 + " GiB"),
+        ),
+        el("span", paused + " paused · " + capped + " capped"),
+      ),
+    );
+    if (policy) capacity.append(contribution());
+    if (usage) capacity.append(activity());
     const roster = group(
       "surface fleet-panel",
       group(
@@ -553,9 +756,7 @@ const research = (() => {
         el("strong", w.name),
         el(
           "small",
-          w.harness +
-            " · " +
-            w.model +
+          (w.harness === w.model ? w.model : w.harness + " · " + w.model) +
             " · " +
             w.cpu_cores +
             " CPU · " +
@@ -572,9 +773,12 @@ const research = (() => {
             ...(w.restricted_to ? ["Objective #" + w.restricted_to] : []),
             ...w.stages,
             ...(w.literature ? ["Crossref"] : []),
+            ...(w.status === "busy" && restriction(w)
+              ? [names[restriction(w)] + " after this stage"]
+              : []),
           ].map((s) => el("span", s)),
         ),
-        status(w.status),
+        status(w.status === "online" ? restriction(w) || w.status : w.status),
         el("time", date(w.last_seen)),
       );
       if (w.status === "busy" && objective)
@@ -928,6 +1132,7 @@ const research = (() => {
     const pool = workers.filter(
       (w) =>
         w.status !== "offline" &&
+        !restriction(w) &&
         !w.restricted_to &&
         w.model !== "cpu" &&
         (!f.literature_query.value.trim() || w.literature) &&

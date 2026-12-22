@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 
+import contribution_policy as contributions
 from lab_access import Problem, digest
 
 STAGES = {"planning": "plan", "executing": "execute", "verifying": "verify"}
@@ -364,6 +365,11 @@ def poll(db, actor, worker, now):
         ).fetchone()
     ):
         return {"job": None}
+    policy = contributions.policy(db, actor, iso(now)[:10])
+    if not contributions.available(
+        policy["paused"], policy["daily_limit"], policy["used"]
+    ):
+        return {"job": None}
     todo = db.execute(
         """SELECT body FROM objectives WHERE project=? AND state IN ('planning','executing','verifying')
                        AND id NOT IN (SELECT objective FROM dispatches)
@@ -405,8 +411,12 @@ def poll(db, actor, worker, now):
         ):
             # Avoid spending the last independent verifier on execution when an author can execute.
             available = fleet.list_workers(db, actor, now)
+            contributions.annotate(db, project, available)
             if any(
                 w["status"] == "online"
+                and contributions.available(
+                    w["paused"], w["daily_limit"], w["daily_used"]
+                )
                 and w.get("restricted_to", row["id"]) == row["id"]
                 and fleet.matches(w, stage, row["model"])
                 and fits(w, row)
@@ -430,6 +440,7 @@ def poll(db, actor, worker, now):
             ),
         )
         db.execute("UPDATE allocation SET used=used+1 WHERE project=?", (project,))
+        contributions.record_start(db, actor, policy["day"])
         row["used"] += 1
         row["active"] = dict(name=worker["name"], stage=stage, worker_id=worker["id"])
         row["attempts"].append(
@@ -558,8 +569,12 @@ def dispatch(db, actor, route, data, shared):
         log(row, row["reason"], now)
         save(db, row)
         return row
+    if route == "/api/workers/policy":
+        return contributions.policy(db, actor, iso(now)[:10], data)
     if route == "/api/workers" and data is None:
         workers = fleet.list_workers(db, actor, now)
+        contributions.prepare(db, project, iso(now)[:10])
+        contributions.annotate(db, project, workers)
         busy = {
             w[0]: w[1]
             for w in db.execute(

@@ -201,6 +201,9 @@ def tasks(path, route, data=None, authorization=None, shared=False):
         if route == "/api/knowledge" or route.startswith("/api/knowledge/"):
             import knowledge
             return knowledge.dispatch(db, actor, route, data)
+        if route == "/api/workers/usage" and data is None:
+            from fleet_usage import daily_summary
+            return daily_summary(db, actor, shared)
         if route.startswith(("/api/objectives", "/api/workers", "/api/budget")):
             from objectives import dispatch
             return dispatch(db, actor, route, data, shared)

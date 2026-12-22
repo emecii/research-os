@@ -2,6 +2,12 @@
 
 A professor posts an objective once. Nodes request one compatible stage at a time, heartbeat while running and return structured output to the board. The coordinator supplies the plan and prior evidence for the next stage. A separate node checks the findings. This path uses `node.py`. The existing `worker.py` CLI processes individual tasks and campaign recipes.
 
+## Inspect capacity and usage
+
+Open **Worker network → Edit contribution** to pause new objective stages or cap daily starts. A personal limit follows the current credential across registrations. A separately issued stage key has its own settings. In local mode all workers use the same identity. These controls do not cover private sessions or standalone board tasks.
+
+The capacity panel sums declarations from idle, unpaused workers below their limits. Two registrations on one computer can advertise overlapping resources. Matching still depends on project budgets, stage, model and verification rules. Expand **Objective stages** to see starts grouped by harness for the UTC day. Submitted means the worker returned output. Scientific acceptance is a separate decision. Elapsed time sums recorded attempt durations up to each assignment timeout, including concurrent attempts. Late detection of a disconnect can overstate actual execution time. These figures do not measure tokens, CPU utilization or charges.
+
 ## Try the CPU path
 
 Start the board with `python3 server.py`. In separate terminals at the repository root, run these commands before posting an objective. No provider credential is needed.
@@ -30,6 +36,24 @@ The two processes can run on the same laptop. The CPU harness is a bounded numer
 3. Confirm both registrations and the exact model string on the board. An offline node cannot pull new work. Missing capabilities, an exhausted budget or an unavailable independent reviewer can leave a stage waiting.
 
 Local mode distinguishes registrations. Shared mode also distinguishes the project credential used for planning and execution from the reviewer's credential. Registering another process under the same credential cannot satisfy that check. Separate tokens do not prove that the people, machines or model families are independent. Use independent operators or environments when the study requires it.
+
+## Control your contributions
+
+Use the same Research OS key and board origin as your objective worker. Run these commands in a second terminal with the trusted URL and key configured as above. You can also add `--url https://lab.example.edu --prompt-token` to each command. Each command exits without registering a node, claiming work or invoking a model.
+
+```sh
+python3 node.py --contribution-status
+python3 node.py --daily-limit 6
+python3 node.py --pause
+python3 node.py --resume
+python3 node.py --daily-limit none
+```
+
+The board applies the policy to all objective workers using this credential in this project, including after reconnection. Local mode has one shared identity. Distinct worker keys have separate policies. Private session runners use separate controls.
+
+Pausing prevents new assignments while allowing active work to finish. Resuming preserves the daily limit. Set a limit of 1–10,000 stage starts per UTC day, or use `none` to remove your personal cap. Changing the limit preserves the pause state and today's usage. To change both together, use `--resume --daily-limit 6`. Start a node separately if no process is polling.
+
+Each dispatch counts, including retries and attempts that fail. Objective and project budgets still apply. The per-process `--limit` counts successful submissions. Neither setting measures provider tokens, subscription quota or cost.
 
 ## Declare CPU and memory capacity
 

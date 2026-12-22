@@ -259,6 +259,55 @@ def serve(args):
     return completed
 
 
+def _daily_limit(value):
+    if value == "none":
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", value) or int(value) > 10000:
+        raise argparse.ArgumentTypeError("Use 1..10000 or none")
+    return int(value)
+
+
+def _policy_response(data):
+    if (
+        not isinstance(data, dict)
+        or type(data.get("paused")) is not bool
+        or "daily_limit" not in data
+        or (
+            data["daily_limit"] is not None
+            and (
+                type(data["daily_limit"]) is not int
+                or not 1 <= data["daily_limit"] <= 10000
+            )
+        )
+        or type(data.get("used")) is not int
+        or data["used"] < 0
+        or not isinstance(data.get("day"), str)
+        or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", data["day"])
+    ):
+        raise NodeError("Unexpected contribution policy response. Check the board URL")
+    return data
+
+
+def contribution(args):
+    policy = _policy_response(_request(args.url, "workers/policy"))
+    if not args.contribution_status:
+        update = {
+            "expected": {k: policy[k] for k in ("paused", "daily_limit")},
+            "paused": policy["paused"] if args.paused is None else args.paused,
+            "daily_limit": getattr(args, "daily_limit", policy["daily_limit"]),
+        }
+        policy = _policy_response(post(args.url, "policy", update))
+    limit = policy["daily_limit"]
+    status = "paused" if policy["paused"] else "enabled"
+    if not policy["paused"] and limit is not None and policy["used"] >= limit:
+        status = "daily limit reached"
+    print(
+        f"Objective contributions {status} for this credential. "
+        f"{policy['day']} UTC: {policy['used']} stage starts, "
+        f"daily limit {limit if limit is not None else 'none'}."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--url", default=board_url())
@@ -274,6 +323,36 @@ def main():
     )
     parser.add_argument(
         "--session", type=int, help="Serve one private research session"
+    )
+    controls = parser.add_argument_group(
+        "objective contributions (control only, then exit)"
+    )
+    state = controls.add_mutually_exclusive_group()
+    state.add_argument(
+        "--contribution-status",
+        action="store_true",
+        help="Show this credential's stage starts and policy",
+    )
+    state.add_argument(
+        "--pause",
+        dest="paused",
+        action="store_const",
+        const=True,
+        help="Pause new objective stages across this credential's nodes",
+    )
+    state.add_argument(
+        "--resume",
+        dest="paused",
+        action="store_const",
+        const=False,
+        help="Allow new stages within existing limits",
+    )
+    controls.add_argument(
+        "--daily-limit",
+        type=_daily_limit,
+        default=argparse.SUPPRESS,
+        metavar="N|none",
+        help="Set or remove this credential's UTC daily stage-start limit",
     )
     parser.add_argument("--name")
     parser.add_argument("--stages", default=",".join(STAGES))
@@ -317,6 +396,13 @@ def main():
         help="Run owner-approved research loops with model calls and sandbox experiments",
     )
     args = parser.parse_args()
+    control = (
+        args.contribution_status or args.paused is not None or hasattr(args, "daily_limit")
+    )
+    if args.contribution_status and hasattr(args, "daily_limit"):
+        parser.error("--contribution-status is read-only")
+    if control and (args.doctor or args.session is not None or args.companion):
+        parser.error("Use contribution controls separately from doctor or session commands")
     if args.allow_autonomy and not args.allow_experiments:
         parser.error("--allow-autonomy requires --allow-experiments")
     if (args.allow_experiments or args.companion) and (
@@ -328,9 +414,9 @@ def main():
     args.stages = [s.strip() for s in args.stages.split(",")]
     if args.harness == "cpu":
         args.model = args.model or "cpu"
-    elif not args.model:
+    elif not control and not args.model:
         parser.error("External harnesses require an exact --model identifier")
-    elif not (args.doctor or args.allow_external):
+    elif not (control or args.doctor or args.allow_external):
         parser.error(
             "External harnesses require --allow-external and a concrete --model"
         )
@@ -365,6 +451,8 @@ def main():
             ):
                 raise NodeError("Enter a valid Research OS worker key")
             marker = _prompted_token.set(token)
+        if control:
+            return contribution(args)
         if args.companion:
             import companion
 
