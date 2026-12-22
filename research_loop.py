@@ -229,6 +229,10 @@ def prompt(db, row):
         "Inspect the latest real receipt before deciding what to do next. Earlier logs are excerpts. "
         "Include important observations and metrics in your next decision summary to retain them. "
         'For a final report return {"action":"finish","summary":"findings, run numbers, evidence and limitations"}. '
+        "Write the summary in Markdown. Open with a single direct answer of at most 35 words, "
+        "then separate ## Evidence and ## Limitations sections with blank lines. "
+        "Cite actual run numbers and key measurements. Omit raw hashes, logs and repeated goals. "
+        "Distinguish measured results from extrapolations and explicitly flag unmet criteria. "
         "Do not invent evidence or claim results prove more than they do. "
     )
     if _can_run(loop):

@@ -113,8 +113,9 @@ function toast(text) {
   clearTimeout(timer);
   timer = setTimeout(() => ($("#toast").hidden = true), 3500);
 }
-function signOut() {
+async function signOut() {
   sessionStorage.removeItem(key);
+  await desktopLaunch.stopAll();
   window.location.reload();
 }
 async function api(path, body) {

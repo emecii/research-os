@@ -171,22 +171,47 @@ def session_key(db, actor, route, data, shared):
     m = re.fullmatch(r"/api/sessions/([0-9]{1,18})/(key|disconnect)", route)
     if (
         not m
-        or (
-            data != {}
-            and not (
-                m[2] == "key"
-                and isinstance(data, dict)
-                and set(data) == {"persistent"}
-                and type(data["persistent"]) is bool
-            )
-        )
         or not shared
         or actor["role"] not in ("lead", "researcher")
+        or not isinstance(data, dict)
     ):
         raise Problem(403, "A shared session owner is required")
+    key_request = m[2] == "key"
+    if data:
+        if key_request:
+            if not (
+                (set(data) == {"persistent"} and type(data["persistent"]) is bool)
+                or (set(data) == {"if_idle"} and data["if_idle"] is True)
+            ):
+                raise Problem(403, "Invalid session key options")
+        elif (
+            set(data) != {"key_id"}
+            or type(data["key_id"]) is not int
+            or not 0 < data["key_id"] < 2**63
+        ):
+            raise Problem(403, "Invalid session key ID")
     sessions.schema(db)
     sid = int(m[1])
     row = sessions.owned(db, actor, sid)
+    if data.get("if_idle"):
+        # An automatic desktop attach must not evict another contributor's runner.
+        online = db.execute(
+            """SELECT 1 FROM session_presence p JOIN credentials c ON c.id=p.worker
+            WHERE p.session=? AND p.seen>? AND c.revoked IS NULL AND c.expires>?""",
+            (sid, time.time() - sessions.LEASE_SECONDS, time.time()),
+        ).fetchone()
+        if online or row["status"] == "running":
+            raise Problem(
+                409, "An agent is already connected. Manage it from the session."
+            )
+    if "key_id" in data:
+        # Roll back a cancelled native launch without revoking any replacement.
+        changed = db.execute(
+            """UPDATE credentials SET revoked=? WHERE revoked IS NULL AND id=?
+           AND id IN (SELECT id FROM agent_keys WHERE issuer=? AND json_extract(scope,'$.session_id')=?)""",
+            (time.time(), data["key_id"], actor["id"], sid),
+        )
+        return {"revoked": bool(changed.rowcount)}
     if m[2] == "disconnect" and sessions.loops.active(row):
         sessions.loops.owner(db, actor, sid, "loop-stop", {})
     now = time.time()

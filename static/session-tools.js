@@ -59,7 +59,8 @@ const renderResearchText = (() => {
   };
 })();
 
-function connectSession(session, experiments = false) {
+function connectSession(session, experiments = false, manual = false) {
+  if (!manual && desktopLaunch.available(session)) return desktopLaunch.manage(session, experiments);
   const dialog = el("dialog", null, "rs-dialog session-pair");
   const body = group("stack");
   const shared = actor.project !== "local";
@@ -232,7 +233,7 @@ function connectSession(session, experiments = false) {
     }
   }
   body.append(
-    group("row", el("h2", "Connect this session"), done),
+    group("row", el("h2", "Set up a local agent"), done),
     el("strong", session.title + " · " + session.model),
     el(
       "p",

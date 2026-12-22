@@ -166,10 +166,7 @@ const researchSessions = (() => {
           2,
         ),
       ),
-      el(
-        "small",
-        "After creation, connect a runner on your computer. Your provider receives the session context and workspace files. Leave the question blank to add files or plan autonomous experiments first.",
-      ),
+      el("small", desktopLaunch.intro()),
     );
     const fields = f.elements;
     fields.prompt.placeholder = "What should the agent investigate?";
@@ -182,6 +179,7 @@ const researchSessions = (() => {
       fields.turns.parentElement.hidden = fields.mode.value === "interactive";
     };
     fields.mode.onchange();
+    const launch = desktopLaunch.configure(body, fields);
     action(handoff ? "Start branch" : "Start research", async (v) => {
       if (v.mode === "interactive") delete v.turns;
       else v.turns = Number(v.turns);
@@ -190,7 +188,10 @@ const researchSessions = (() => {
         handoff ? "handoffs/" + handoff.id + "/continue" : "sessions",
         v,
       );
-      return () => visit(s);
+      return async () => {
+        await visit(s);
+        await launch(s);
+      };
     });
     d.showModal();
   }
@@ -826,7 +827,7 @@ const researchSessions = (() => {
     return form;
   }
   function session(s) {
-    const agent = button("Connect agent", () => connectSession(s), "", "cpu");
+    const agent = desktopLaunch.control(s);
     const loop = sessionLoop(s, { dialog, field, download, busy });
     const head = group(
       "rs-heading",
@@ -874,12 +875,7 @@ const researchSessions = (() => {
         ),
       );
     if (!s.connected && !busy(s))
-      thread.append(
-        el(
-          "small",
-          "Use Connect agent to run this session on your computer. New messages wait until your runner connects.",
-        ),
-      );
+      thread.append(el("small", desktopLaunch.intro()));
     for (const m of s.messages) {
       const entry = el(
         "article",
@@ -899,7 +895,10 @@ const researchSessions = (() => {
         ),
         el("time", date(m.at)),
       );
-      entry.append(header, text(m.text));
+      entry.append(
+        header,
+        m.role === "assistant" ? readableReply(m.text) : text(m.text),
+      );
       thread.append(entry);
     }
     async function change(action) {
@@ -916,7 +915,7 @@ const researchSessions = (() => {
           ? "Working"
           : s.connected
             ? "Queued"
-            : "Waiting for a runner · Choose Connect agent";
+            : desktopLaunch.waiting(s);
       thread.append(
         group(
           "row rs-notice",
@@ -935,7 +934,12 @@ const researchSessions = (() => {
         ),
       );
     const consolePanel = group("surface rs-console", head);
-    if (loop.panel) consolePanel.append(loop.panel);
+    if (loop.report) {
+      const previous = host.querySelector(".report-view");
+      consolePanel.append(
+        reportWorkspace(s, thread, download, loop.report, previous),
+      );
+    } else if (loop.panel) consolePanel.append(loop.panel);
     consolePanel.append(thread);
     if (!busy(s)) consolePanel.append(composer(s));
     const layout = group("rs-layout", consolePanel, sidebar(s));

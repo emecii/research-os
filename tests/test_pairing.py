@@ -59,6 +59,25 @@ class Pairing(unittest.TestCase):
             self.call("sessions", token=replacement)["sessions"][0]["title"], "Private"
         )
 
+    def test_desktop_attach_and_cancel_are_scoped(self):
+        session = self.call(
+            "sessions", dict(title="Local", harness="codex", model="demo")
+        )
+        path = f"sessions/{session['id']}/"
+        first = self.call(path + "key", {"if_idle": True})
+        other = self.call(path + "key", {})
+        self.assertFalse(
+            self.call(path + "disconnect", {"key_id": first["id"]})["revoked"]
+        )
+        self.call(path + "poll", {}, other["token"])
+        self.denied(path + "key", {"if_idle": True}, self.lead, status=409)
+        self.call(path + "poll", {}, other["token"])
+        self.assertTrue(
+            self.call(path + "disconnect", {"key_id": other["id"]})["revoked"]
+        )
+        self.denied("session", token=other["token"], status=401)
+        self.denied(path + "key", {"if_idle": 1}, self.lead)
+
     def test_minimal_routes(self):
         self.assertEqual(
             self.call("session", token=self.token)["scope"]["stages"],

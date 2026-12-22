@@ -287,6 +287,7 @@ function sessionLoop(session, { dialog, field, download, busy }) {
       ),
     );
   }
+  if (loop.status === "completed") return { control: start, report: inspect };
   const stop = button(
     "Stop loop",
     async () => {
