@@ -10,8 +10,37 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+class BoardError(RuntimeError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"Board request failed (HTTP {status})")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def board_url():
+    return os.getenv("RESEARCH_OS_URL") or f"http://127.0.0.1:{int(os.getenv('RESEARCH_OS_PORT', '8765'))}"
+
+
+def validate_url(url):
+    parts = urlsplit(url)
+    if (not parts.hostname or parts.username is not None or parts.query or parts.fragment
+            or parts.path not in ("", "/") or parts.port == 0 or "\\" in url
+            or any(ord(c) <= 32 or ord(c) >= 127 for c in url)):
+        raise ValueError("Board URL must be an origin without credentials, path or query")
+    if parts.scheme != "https" and not (
+            parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")):
+        raise ValueError("Use HTTPS for remote boards or HTTP on loopback")
+    return url.rstrip("/")
 
 
 def parse_spec(text):
@@ -30,19 +59,28 @@ def parse_spec(text):
 
 
 def api(url, path="", **body):
-    request = Request(url.rstrip("/") + "/api/tasks" + path,
-                      data=json.dumps(body).encode() if body else None,
-                      headers={"Content-Type": "application/json"})
+    origin = validate_url(url)
+    headers = {"Content-Type": "application/json"}
+    if token := os.environ.get("RESEARCH_OS_TOKEN"):
+        if not token.isascii() or not token.isprintable() or " " in token:
+            raise ValueError("Malformed board token")
+        headers["Authorization"] = "Bearer " + token
+    request = Request(origin + "/api/tasks" + path,
+                      data=json.dumps(body).encode() if body else None, headers=headers)
+    # Do not forward credentials to redirects or environment-configured HTTP proxies.
+    opener = build_opener(ProxyHandler({}), NoRedirect())
     try:
-        with urlopen(request, timeout=10) as response:
+        with opener.open(request, timeout=10) as response:
             return json.load(response)
     except HTTPError as error:
-        raise RuntimeError(f"HTTP {error.code}: {error.read().decode()[:300]}") from error
+        error.close()
+        raise BoardError(error.code) from None
 
 
 def feedback(task):
     return next((event["message"] for event in reversed(task.get("events", []))
-                 if event["message"].startswith("Task reopened")), "")
+                 if event.get("kind") == "reopen" or
+                 ("kind" not in event and event["message"].startswith("Task reopened"))), "")
 
 
 def demo(task):
@@ -71,12 +109,27 @@ def demo(task):
     }
 
 
-def invoke(command, payload, timeout):
+def invoke(command, payload, timeout, heartbeat=None):
     with tempfile.TemporaryDirectory() as workdir:
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, cwd=workdir, start_new_session=True) as proc:
+                              text=True, cwd=workdir, start_new_session=True,
+                              env={k: v for k, v in os.environ.items()
+                                   if not k.startswith("RESEARCH_OS_")}) as proc:
             try:
-                stdout, _ = proc.communicate(payload, timeout=timeout)
+                deadline = time.monotonic() + timeout
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        interval = min(5, remaining) if heartbeat else remaining
+                        stdout, _ = proc.communicate(payload, timeout=interval)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if not heartbeat or time.monotonic() >= deadline:
+                            raise
+                        payload = None
+                        heartbeat()
             except BaseException:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
@@ -88,15 +141,16 @@ def invoke(command, payload, timeout):
             return stdout.strip()
 
 
-def execute(task, args):
+def execute(task, args, heartbeat=None):
     if args.harness == "demo":
         return demo(task)
     brief = {k: task[k] for k in ("id", "model", "title", "description", "criteria")}
     brief["review"] = feedback(task)
     brief["run_model"] = args.model
     payload = json.dumps(brief)
+    extra = (heartbeat,) if heartbeat else ()
     if args.harness == "custom":
-        result = json.loads(invoke([str(args.executable.resolve())], payload, args.timeout))
+        result = json.loads(invoke([str(args.executable.resolve())], payload, args.timeout, *extra))
         if not isinstance(result, dict) or not isinstance(result.get("findings"), str):
             raise ValueError("Custom harness must return a JSON object with findings")
         return {"findings": result["findings"], "artifacts": result.get("artifacts", [])}
@@ -108,26 +162,52 @@ def execute(task, args):
                    "--no-session-persistence", "--model", args.model]
     prompt = ("Analyze only the supplied research data. Do not use tools or access files. "
               "Return concise findings, evidence and limitations. State any unmet criteria.\n")
-    return {"findings": invoke(command, prompt + payload, args.timeout), "artifacts": []}
+    return {"findings": invoke(command, prompt + payload, args.timeout, *extra), "artifacts": []}
+
+
+def stopped(args):
+    stop = getattr(args, "stop_file", None)
+    if stop and stop.exists():
+        raise RuntimeError("Worker stop file present")
 
 
 def drain(args):
+    stopped(args)
     tasks = api(args.url)
     count = 0
     for row in reversed(tasks):
+        stopped(args)
         if row["status"] != "open" or (args.id is not None and row["id"] != args.id):
             continue
-        if row["model"] != args.model and not (row["model"] == "any" and args.harness != "demo"):
+        if row["model"] != args.model and not (row["model"] == "any" and args.harness not in ("demo", "campaign")):
             continue
         path = f'/{row["id"]}/'
-        claimed = api(args.url, path + "claim", worker=args.worker, model=args.model)
+        try:
+            claimed = api(args.url, path + "claim", worker=args.worker, model=args.model)
+        except BoardError as exc:
+            if exc.status == 409:
+                continue  # Another worker won the race.
+            raise
         lease = claimed.pop("lease")
         try:
             api(args.url, path + "progress", lease=lease, message=f"Running {args.harness} on CPU")
-            result = execute(claimed, args)
+            stopped(args)
+            def progress(message="Worker heartbeat"):
+                stopped(args)
+                api(args.url, path + "progress", lease=lease, message=message)
+                stopped(args)
+            if args.harness == "campaign":
+                import campaign
+                result = campaign.run(claimed, progress, args.timeout, args.checkpoint_dir, args.url)
+            else:
+                result = execute(claimed, args, progress)
+            stopped(args)
             api(args.url, path + "submit", lease=lease, **result)
         except (Exception, KeyboardInterrupt):
-            api(args.url, path + "release", lease=lease, message="Worker stopped before submission")
+            try:
+                api(args.url, path + "release", lease=lease, message="Worker stopped before submission")
+            except (OSError, RuntimeError):
+                pass  # Cancelled, revoked or unreachable. Preserve the original failure.
             raise
         print(f'Submitted #{row["id"]} for review')
         count += 1
@@ -139,13 +219,15 @@ def drain(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--url", default=board_url())
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
     commands.add_parser("post").add_argument("file", type=Path)
     run = commands.add_parser("run")
+    run.add_argument("--stop-file", type=Path)
+    run.add_argument("--checkpoint-dir", type=Path, default=Path(".runs"))
     run.add_argument("--worker", default="local-cpu")
-    run.add_argument("--harness", required=True, choices=["demo", "codex", "claude", "custom"])
+    run.add_argument("--harness", required=True, choices=["demo", "campaign", "codex", "claude", "custom"])
     run.add_argument("--model")
     run.add_argument("--id", type=int)
     run.add_argument("--limit", type=int, default=1)
@@ -162,9 +244,9 @@ def main():
     else:
         if not 1 <= args.limit <= 20 or not 1 <= args.timeout <= 300:
             parser.error("Use --limit 1..20 and --timeout 1..300 seconds")
-        if args.harness == "demo":
-            args.model = "demo"
-        elif not args.allow_external or not args.model or args.model in ("any", "demo"):
+        if args.harness in ("demo", "campaign"):
+            args.model = args.harness
+        elif not args.allow_external or not args.model or args.model in ("any", "demo", "campaign"):
             parser.error("External execution requires --allow-external and a concrete --model")
         if args.harness == "custom" and not args.executable:
             parser.error("Custom execution requires --executable")

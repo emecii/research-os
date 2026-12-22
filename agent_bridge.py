@@ -1,9 +1,8 @@
 """Optional local MCP server. Each stdio session owns its claims."""
-import os
 from mcp.server.fastmcp import FastMCP
-from worker import api
+from worker import api, board_url
 
-board = f"http://127.0.0.1:{int(os.getenv('RESEARCH_OS_PORT', '8765'))}"
+board = board_url()
 bridge = FastMCP("Research OS")
 claims = {}
 
@@ -16,7 +15,7 @@ def list_tasks(status: str = "") -> list[dict]:
 
 @bridge.tool()
 def post_task(title: str, description: str, criteria: list[str], model: str) -> dict:
-    """Publish a CPU task to the local board with explicit success criteria."""
+    """Publish a CPU task to the configured board with explicit success criteria."""
     return api(board, title=title, description=description, criteria=criteria, model=model)
 
 

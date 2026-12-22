@@ -1,0 +1,19 @@
+services:
+  board:
+    build: .
+    environment:
+      RESEARCH_OS_ORIGIN: ${RESEARCH_OS_ORIGIN:?Set the external HTTPS origin}
+    ports:
+      - "127.0.0.1:8766:8000"
+    volumes:
+      - lab:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 512m
+volumes:
+  lab:

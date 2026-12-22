@@ -1,4 +1,4 @@
-name: CPU checks
+name: Research OS
 on: [push, pull_request]
 permissions:
   contents: read
@@ -9,12 +9,31 @@ jobs:
       matrix:
         python: ['3.11', '3.14']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
       - if: matrix.python == '3.11'
         run: |
-          python -m pip install -r requirements-mcp.txt
-          python -m unittest discover -s tests -p test_mcp.py
+          python -m pip install -r requirements-mcp.txt -r requirements-server.in httpx
+          python -m unittest discover -s tests -v
+  container:
+    runs-on: ubuntu-latest
+    env:
+      RESEARCH_OS_ORIGIN: https://lab.test
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up --build --wait --wait-timeout 90
+      - name: Verify authentication and run an isolated CPU example
+        run: |
+          set -eu
+          api=http://127.0.0.1:8766/api
+          test "$(curl -s -H 'Host: lab.test' -o /dev/null -w '%{http_code}' "$api/tasks")" = 401
+          key=$(docker compose exec -T board python lab_access.py --db /data/lab.db issue --project ci --name CI --role lead)
+          echo "::add-mask::$key"
+          curl -fsS -H 'Host: lab.test' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{}' "$api/demo" | jq -e '.status == "review"'
+      - if: failure()
+        run: docker compose logs board
+      - if: always()
+        run: docker compose down -v
