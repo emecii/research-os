@@ -508,11 +508,7 @@ const research = (() => {
       controls,
       group(
         "fleet-stats",
-        stat(
-          "Workers",
-          available() + " / " + workers.length,
-          "Connected · total registered",
-        ),
+        stat("Connected", available(), "Online and busy"),
         stat(
           "Concurrent jobs",
           budget.running + " / " + budget.concurrency,
@@ -533,15 +529,18 @@ const research = (() => {
         button("Connect agent", showAgent, "primary", "cpu"),
       ),
     );
-    if (!workers.length)
+    const offline = workers
+      .filter((w) => w.status === "offline")
+      .sort((a, b) => b.last_seen.localeCompare(a.last_seen) || b.id - a.id);
+    if (!available())
       roster.append(
         el(
           "p",
-          "Connect a worker below to start processing objectives.",
+          "No agents connected. Connect an agent to start processing objectives.",
           "muted",
         ),
       );
-    for (const w of workers) {
+    function workerRow(w) {
       const objective = objectives.find((o) => o.active?.worker_id === w.id);
       const info = group(
         "worker-name",
@@ -583,8 +582,27 @@ const research = (() => {
             "text-btn",
           ),
         );
-      roster.append(row);
+      return row;
     }
+    for (const w of workers) {
+      if (w.status !== "offline") roster.append(workerRow(w));
+    }
+    if (offline.length)
+      roster.append(
+        expandable(
+          "offline-sessions",
+          "Offline sessions (" + offline.length + ")",
+          group(
+            "stack",
+            el(
+              "p",
+              "Most recent first. Reconnecting creates a new session.",
+              "muted",
+            ),
+            ...offline.map(workerRow),
+          ),
+        ),
+      );
     const setup = group(
       "surface fleet-panel connection-guide",
       el("h2", "Connect CPU workers"),

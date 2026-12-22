@@ -30,6 +30,7 @@ jobs:
       - run: PYTHONPATH=. python checks/navigation.py
       - run: PYTHONPATH=. python checks/professor.py
       - run: PYTHONPATH=. python checks/connect.py
+      - run: PYTHONPATH=. python checks/roster.py
       - run: PYTHONPATH=. python checks/store.py
       - run: PYTHONPATH=. python checks/graph.py
       - run: PYTHONPATH=. python checks/manifest.py
