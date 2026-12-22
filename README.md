@@ -63,7 +63,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-mcp.txt
 ```
 
-Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. The bridge offers post_objective, list_objectives, worker_capacity, list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
+Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. The bridge offers post_objective, list_objectives, worker_capacity, next_stage, renew_stage, finish_stage, list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
 
 ## Verify
 

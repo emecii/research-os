@@ -3,7 +3,7 @@ const research = (() => {
   let objectives = [],
     workers = [],
     budget,
-    currentId,
+    currentId = Number(new URLSearchParams(location.search).get("objective")),
     signature = "";
   let pendingPayload, requestKey;
   const names = {
@@ -129,6 +129,11 @@ const research = (() => {
     }
     const current = objectives.find((o) => o.id === currentId) || objectives[0];
     currentId = current.id;
+    const url = new URL(location.href);
+    if (url.searchParams.get("objective") !== String(current.id)) {
+      url.searchParams.set("objective", String(current.id));
+      history.replaceState(null, "", url);
+    }
     const list = group("objective-list");
     for (const o of objectives) {
       const row = button(

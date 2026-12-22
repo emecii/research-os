@@ -194,6 +194,7 @@ async function refresh(force = false) {
 function navigate(next, id = null) {
   view = next;
   const url = new URL(location.href);
+  if (view !== "objectives") url.searchParams.delete("objective");
   if (research.isView(view)) url.searchParams.set("view", view);
   else url.searchParams.delete("view");
   history.replaceState(null, "", url);
