@@ -33,6 +33,8 @@ jobs:
       - run: PYTHONPATH=. python checks/loop_ui.py
       - run: PYTHONPATH=. python checks/reports_ui.py
       - run: PYTHONPATH=. python checks/desktop_ui.py
+      - run: PYTHONPATH=. python checks/parallel_dispatch.py
+      - run: PYTHONPATH=. python checks/contribution_ui.py
       - run: PYTHONPATH=. python checks/professor.py
       - run: PYTHONPATH=. python checks/connect.py
       - run: PYTHONPATH=. python checks/roster.py

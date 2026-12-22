@@ -81,6 +81,7 @@ def post_objective(
     timeout: int = 90,
     verifier_model: str = "",
     knowledge_ids: list[str] | None = None,
+    parallel: bool = False,
 ) -> dict:
     """Lead only. Dispatch a bounded study with supplied evidence. No literature access."""
     return board_request(
@@ -91,6 +92,7 @@ def post_objective(
             model=model,
             verifier_model=verifier_model or model,
             knowledge_ids=knowledge_ids or [],
+            parallel=parallel,
             max_steps=max_steps,
             budget=budget,
             timeout=timeout,
@@ -121,7 +123,7 @@ def next_stage(name: str, model: str, stages: list[str]) -> dict:
     with node_lock:
         identity = dict(name=name, model=model, harness="custom", stages=stages)
         if not node_state:
-            session = node_post("register", **identity)
+            session = node_post("register", parallel_capable=True, **identity)
             node_state.update(identity=identity, session=session)
         if identity != node_state["identity"]:
             raise ValueError("Restart the bridge to change registration")
@@ -151,7 +153,10 @@ def renew_stage() -> dict:
 @bridge.tool()
 def finish_stage(objective_id: int, stage: str, index: int, output: dict) -> dict:
     """Submit the current stage, matching the received objective_id, stage and index.
-    For plan return steps with title and instruction. For execute give summary and
+    For plan return steps with title and instruction. For parallel plans also return
+    dependencies, one list of earlier zero-based prerequisite indices per step.
+    Execute job.index using results in dependencies[index] order for parallel jobs.
+    For execute give summary and
     evidence. For verify also give verdict supported, disputed or inconclusive.
     Pass {} to relinquish a failed attempt. The dispatch still counts."""
     with node_lock:

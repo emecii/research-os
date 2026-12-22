@@ -98,6 +98,11 @@ const research = (() => {
     if (w.daily_limit != null && w.daily_used >= w.daily_limit) return "capped";
     return "";
   }
+  const liveJobs = (o) => o.active_jobs ?? (o.active ? [o.active] : []);
+  const evidence = (o) => o.step_results?.length ? o.step_results : o.results;
+  const prerequisites = (o, index) =>
+    o.dependencies?.[index] ?? (o.parallel || !index ? [] : [index - 1]);
+  const stepNumbers = (indices) => indices.map((i) => i + 1).join(", ");
   const idText = (o) => "OBJ-" + String(o.id).padStart(4, "0");
   const example = {
     objective:
@@ -170,7 +175,7 @@ const research = (() => {
         el(
           "p",
           lead()
-            ? "Give the lab a question and the data to investigate it. Workers plan the analysis, run each step and check the results independently."
+            ? "Give the lab a question and the data to investigate it. Workers plan the analysis and run independent steps in parallel. A separate worker checks the results."
             : "The lab lead can start a new objective. Plans, evidence and verification reports will appear here.",
         ),
         actions,
@@ -211,6 +216,11 @@ const research = (() => {
           el("span", o.used + " / " + o.budget + " calls"),
         ),
       );
+      if (o.status === "executing") {
+        const count = evidence(o).filter(Boolean).length;
+        row.append(el("small", count + " of " + o.steps.length + " steps returned · " +
+          liveJobs(o).length + " running", "dispatch-progress"));
+      }
       list.append(row);
     }
     return group(
@@ -268,17 +278,20 @@ const research = (() => {
       );
     related("Explore evidence ↗", "?view=graph&node=objective:" + o.id);
     article.append(provenance);
+    const results = evidence(o);
+    const completed = results.filter(Boolean).length;
+    const jobs = liveJobs(o);
     const stages = group("stage-strip");
     for (const [i, label] of ["Plan", "Execute", "Verify"].entries()) {
       const done = [
         o.steps.length,
-        o.results.length && o.results.length === o.steps.length,
+        completed && completed === o.steps.length,
         o.verification,
       ][i];
       const now = o.status === ["planning", "executing", "verifying"][i];
       const value =
         i === 1 && o.steps.length
-          ? " · " + o.results.length + "/" + o.steps.length
+          ? " · " + completed + "/" + o.steps.length
           : "";
       stages.append(
         group(
@@ -320,6 +333,10 @@ const research = (() => {
           !restriction(w) &&
           (!w.restricted_to || w.restricted_to === o.id) &&
           w.model === target &&
+          (!o.parallel || stage === "verify" || w.parallel_capable) &&
+          (stage !== "verify" ||
+            !o.attempts.some((a) => a.stage !== "verify" &&
+              (a.worker_id === w.id || (w.actor_id && a.actor_id === w.actor_id)))) &&
           (w.cpu_cores ?? 1) >= (o.harness?.cpu_cores ?? 1) &&
           (w.memory_mib ?? 256) >= (o.harness?.memory_mib ?? 0) &&
           w.stages.includes(stage) &&
@@ -336,11 +353,22 @@ const research = (() => {
           " worker " +
           (o.literature_query ? "with Crossref access " : "") +
           "can run this stage.";
+      if (!eligible && o.parallel && stage !== "verify")
+        hint += " Connect an updated runner with " + stage + " access.";
+      if (!eligible && stage === "verify")
+        hint = "Waiting for an independent verifier. Connect a separate " +
+          target + " worker that did not plan or execute this objective.";
       if (budget.running >= budget.concurrency)
         hint = "All project slots are in use.";
       if (budget.used >= budget.daily_limit)
         hint = "The daily call limit has been reached.";
-      if (o.active) hint = o.active.name + " is working on this objective.";
+      if (jobs.length)
+        hint = jobs.length > 1
+          ? jobs.length + " workers are running steps in parallel."
+          : jobs[0].name + (stage === "verify"
+            ? " is verifying the combined evidence."
+            : stage === "plan" ? " is building the research plan."
+            : " is working on this objective.");
       article.append(
         group(
           "row agent-state",
@@ -355,14 +383,37 @@ const research = (() => {
       );
     }
     if (o.steps.length) {
-      const plan = group("research-plan", el("h3", "Research plan"));
+      const plan = group(
+        "research-plan",
+        group("row plan-heading", el("h3", "Research plan"),
+          el("small", o.parallel ? "Parallel dispatch" : "Sequential dispatch")),
+      );
       for (const [i, step] of o.steps.entries()) {
-        const result = o.results[i];
-        const body = group(
-          "step-body",
+        const result = results[i];
+        const runner = jobs.find((j) => j.stage === "execute" &&
+          (j.index ?? o.results.length) === i);
+        const author = o.attempts.find((a) =>
+          a.stage === "execute" && a.index === i && a.outcome === "submitted");
+        const deps = prerequisites(o, i);
+        const waiting = deps.filter((d) => !results[d]);
+        const label = result ? "Returned" : runner ? "Running" :
+          !open(o) ? "Unfinished" : waiting.length ? "Waiting" : "Ready";
+        const heading = group(
+          "step-heading",
           el("strong", step.title),
-          el("p", step.instruction, "muted"),
+          el("span", label, "badge" + (result ? " accepted" :
+            runner ? " running" : label === "Ready" ? " review" : "")),
         );
+        const body = group("step-body", heading);
+        const notes = [];
+        if (runner || author) notes.push((runner || author).name);
+        if (deps.length) {
+          const links = waiting.length ? waiting : deps;
+          notes.push((waiting.length && open(o) ? "Waiting for " : "Requires ") +
+            (links.length === 1 ? "step " : "steps ") + stepNumbers(links));
+        }
+        if (notes.length) body.append(el("small", notes.join(" · "), "step-owner"));
+        body.append(el("p", step.instruction, "muted"));
         if (result)
           body.append(
             el("p", result.summary, "copy"),
@@ -374,7 +425,7 @@ const research = (() => {
           );
         plan.append(
           group(
-            "plan-step",
+            "plan-step" + (runner ? " in-progress" : ""),
             group(
               result ? "step-point done" : "step-point",
               result ? icon("check", 15) : el("span", i + 1),
@@ -461,14 +512,18 @@ const research = (() => {
               lines.push(
                 i + 1 + ". " + s.title,
                 s.instruction,
-                o.results[i].summary,
-                o.results[i].evidence,
+                prerequisites(o, i).length
+                  ? "Requires steps " + stepNumbers(prerequisites(o, i))
+                  : "Independent step",
+                results[i].summary,
+                results[i].evidence,
               ),
             );
             lines.push(
               "Worker calls",
               ...o.attempts.map((a) =>
-                [a.started_at, a.stage, a.name, a.model, a.outcome].join(" · "),
+                [a.started_at, a.stage === "execute" ? "Step " + (a.index + 1) : a.stage,
+                  a.name, a.model, a.outcome].join(" · "),
               ),
             );
             const a = document.createElement("a");
@@ -750,7 +805,9 @@ const research = (() => {
         ),
       );
     function workerRow(w) {
-      const objective = objectives.find((o) => o.active?.worker_id === w.id);
+      const objective = objectives.find((o) =>
+        liveJobs(o).some((j) => j.worker_id === w.id));
+      const job = objective && liveJobs(objective).find((j) => j.worker_id === w.id);
       const info = group(
         "worker-name",
         el("strong", w.name),
@@ -772,6 +829,7 @@ const research = (() => {
           ...[
             ...(w.restricted_to ? ["Objective #" + w.restricted_to] : []),
             ...w.stages,
+            ...(w.parallel_capable ? ["parallel"] : []),
             ...(w.literature ? ["Crossref"] : []),
             ...(w.status === "busy" && restriction(w)
               ? [names[restriction(w)] + " after this stage"]
@@ -784,7 +842,8 @@ const research = (() => {
       if (w.status === "busy" && objective)
         info.append(
           button(
-            idText(objective),
+            idText(objective) + (job?.stage === "execute" && job.index != null
+              ? " · Step " + (job.index + 1) : ""),
             () => {
               currentId = objective.id;
               navigate("objectives");
@@ -818,7 +877,7 @@ const research = (() => {
       el("h2", "Connect CPU workers"),
       el(
         "p",
-        "Run these commands from the Research OS repository in separate terminals. Each worker accepts up to 20 jobs in 15 minutes. Verification requires a different worker from the contributors.",
+        "Start these workers from the Research OS repository in separate terminals. The two analysts can run independent steps together. A separate reviewer checks the combined results. Each worker accepts up to 20 jobs in 15 minutes.",
       ),
     );
     if (actor.project !== "local")
@@ -830,6 +889,7 @@ const research = (() => {
       );
     for (const [name, stages] of [
       ["Research", "plan,execute"],
+      ["Analyst", "execute"],
       ["Reviewer", "verify"],
     ]) {
       const cmd =
@@ -1127,14 +1187,14 @@ const research = (() => {
   function modelOptions() {
     const f = $("#objective-form").elements;
     const external = $("#objective-mode").value === "external";
-    const analyst = f.model.value.trim(),
-      reviewer = f.verifier_model.value.trim() || analyst;
+    const analyst = external ? f.model.value.trim() : "cpu",
+      reviewer = external ? f.verifier_model.value.trim() || analyst : "cpu";
     const pool = workers.filter(
       (w) =>
         w.status !== "offline" &&
         !restriction(w) &&
         !w.restricted_to &&
-        w.model !== "cpu" &&
+        (external ? w.model !== "cpu" : w.model === "cpu") &&
         (!f.literature_query.value.trim() || w.literature) &&
         (w.cpu_cores ?? 1) >= (pin?.cpu_cores ?? 1) &&
         (w.memory_mib ?? 256) >= (pin?.memory_mib ?? 0),
@@ -1168,27 +1228,34 @@ const research = (() => {
       }
     }
     const note = $("#model-availability");
-    note.hidden = !external;
-    if (!external) return;
+    note.hidden = false;
     const distinct = (w, v) =>
       w.id !== v.id && (!v.actor_id || v.actor_id !== w.actor_id);
     const analysts = [planning, executing].map((group) =>
       group.filter((w) => w.model === analyst),
     );
-    const ready = checking.some(
-      (v) =>
-        v.model === reviewer &&
-        analysts.every((stage) => stage.some((w) => distinct(w, v))),
-    );
-    note.dataset.ready = String(ready);
-    note.textContent = ready
-      ? "Connected agents cover planning, execution and independent verification."
+    const parallel = f.parallel.checked;
+    const compatible = (w) => !parallel || w.parallel_capable;
+    const reviewers = checking.filter((v) => v.model === reviewer &&
+      analysts.every((stage) => stage.some((w) => distinct(w, v))));
+    const ready = reviewers.filter((v) =>
+      analysts.every((stage) => stage.some((w) => distinct(w, v) && compatible(w))));
+    const runners = Math.max(0, ...ready.map((v) =>
+      analysts[1].filter((w) => compatible(w) && distinct(w, v)).length));
+    note.dataset.ready = String(ready.length > 0);
+    note.textContent = ready.length
+      ? "Connected agents cover planning, execution and independent verification." +
+        (parallel ? (runners === 1
+          ? " Connect another execution worker to run steps together."
+          : " Up to " + runners + " workers can execute steps, subject to project limits.") : "")
       : !analyst
         ? "Choose a connected model or type an ID to queue work for a future agent."
         : analysts.some((stage) => !stage.length)
           ? "Waiting for agents to plan and execute with " +
             analyst +
             ". You can still queue this objective."
+          : reviewers.length
+            ? "Connected agents need an updated runner for parallel dispatch. Reconnect them or choose sequential execution."
           : "Waiting for an independent verifier using " +
             reviewer +
             ". Connect a separate reviewer in Worker network.";
@@ -1336,6 +1403,7 @@ const research = (() => {
     $("#new-objective").prepend(icon("goal"));
     $("#load-example").onclick = loadExample;
     $("#objective-mode").onchange = mode;
+    $("#objective-form").elements.parallel.onchange = modelOptions;
     $("#objective-form [name=literature_query]").oninput = (e) => {
       modelOptions();
       $("#literature-options summary").textContent = e.target.value.trim()
@@ -1345,6 +1413,7 @@ const research = (() => {
     for (const b of document.querySelectorAll("[data-close]"))
       b.onclick = () => b.closest("dialog").close();
     bindForm("objective", (data) => {
+      data.parallel = data.parallel === "on";
       for (const k of ["budget", "timeout", "max_steps"])
         data[k] = Number(data[k]);
       if (data.budget < data.max_steps + 2)

@@ -1,6 +1,6 @@
 # Objective planning and independent checks
 
-A lead posts one question, relevant context, a model and a budget. A planner returns an ordered list of analyses. An execution worker receives the question, context, plan and earlier evidence at each step. A separate verifier checks the result. The board records all three stages, including unsuccessful attempts. A supported verdict has a narrow meaning that depends on the harness.
+A lead posts one question, relevant context, a model and a budget. A planner returns an ordered list of analyses. Each execution worker receives the question, context, plan and evidence from its direct prerequisites in parallel mode. Sequential runs pass all earlier evidence. A separate verifier checks the result. The board records all three stages, including unsuccessful attempts. A supported verdict has a narrow meaning that depends on the harness.
 
 ## Offline CPU recipe
 

@@ -190,6 +190,8 @@ def execute(args, session, job):
                 "max_steps",
             )
         }
+        if job.get("parallel"):
+            brief.update(parallel=True, dependencies=job["dependencies"])
         if job.get("literature_query"):
             if not getattr(args, "allow_literature", False):
                 raise NodeError("Literature retrieval was not authorized for this node")
@@ -221,6 +223,7 @@ def execute(args, session, job):
 def serve(args):
     stopped(args)
     registration = {
+        "parallel_capable": True,
         "name": args.name,
         "model": args.model,
         "harness": args.harness,

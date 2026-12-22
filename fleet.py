@@ -26,6 +26,7 @@ def initialize(db):
     fields = {r[1] for r in db.execute("PRAGMA table_info(fleet_workers)")}
     for column, default in (
         ("literature", 0),
+        ("parallel_capable", 0),
         ("cpu_cores", DEFAULT_CORES),
         ("memory_mib", DEFAULT_MEMORY_MIB),
     ):
@@ -39,6 +40,7 @@ def initialize(db):
 
 def capabilities(data):
     if not isinstance(data, dict) or set(data) - {
+        "parallel_capable",
         "literature",
         "cpu_cores",
         "memory_mib",
@@ -49,6 +51,8 @@ def capabilities(data):
         "stages",
     }:
         raise Problem(400, "Expected name, model, harness and stages")
+    if type(data.get("parallel_capable", False)) is not bool:
+        raise Problem(400, "Parallel capability must be a boolean")
     if type(data.get("literature", False)) is not bool:
         raise Problem(400, "Literature permission must be a boolean")
     for key, default, low, high in (
@@ -104,8 +108,8 @@ def register(db, actor, data, now):
     digest = hashlib.sha256(secret.encode()).digest()
     worker_id = db.execute(
         """INSERT INTO fleet_workers
-        (project,actor_id,digest,name,model,harness,stages,literature,cpu_cores,memory_mib,last_seen)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (project,actor_id,digest,name,model,harness,stages,literature,cpu_cores,memory_mib,parallel_capable,last_seen)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             project,
             actor["id"],
@@ -117,6 +121,7 @@ def register(db, actor, data, now):
             data.get("literature", False),
             data.get("cpu_cores", DEFAULT_CORES),
             data.get("memory_mib", DEFAULT_MEMORY_MIB),
+            data.get("parallel_capable", False),
             now,
         ),
     ).lastrowid
@@ -134,6 +139,7 @@ def _public(row, now):
         literature,
         cpu_cores,
         memory_mib,
+        parallel_capable,
         seen,
     ) = row
     return {
@@ -143,6 +149,7 @@ def _public(row, now):
         "model": model,
         "harness": harness,
         "stages": json.loads(stages),
+        "parallel_capable": bool(parallel_capable),
         "literature": bool(literature),
         "cpu_cores": cpu_cores,
         "memory_mib": memory_mib,
@@ -163,7 +170,7 @@ def identify(db, actor, data, now):
     ):
         raise Problem(403, "Invalid worker session")
     row = db.execute(
-        """SELECT id, actor_id, name, model, harness, stages, literature, cpu_cores, memory_mib, last_seen, digest
+        """SELECT id, actor_id, name, model, harness, stages, literature, cpu_cores, memory_mib, parallel_capable, last_seen, digest
         FROM fleet_workers WHERE project=? AND actor_id=? AND id=?""",
         (actor["project"], actor["id"], worker_id),
     ).fetchone()
@@ -185,7 +192,7 @@ def list_workers(db, actor, now):
         (SELECT id FROM credentials WHERE project=:project AND revoked IS NULL AND expires>:now)"""
     )
     rows = db.execute(
-        f"""SELECT id,actor_id,name,model,harness,stages,literature,cpu_cores,memory_mib,last_seen
+        f"""SELECT id,actor_id,name,model,harness,stages,literature,cpu_cores,memory_mib,parallel_capable,last_seen
         FROM fleet_workers WHERE project=:project {valid}
         ORDER BY last_seen DESC,id DESC""",
         {"project": actor["project"], "now": now},

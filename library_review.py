@@ -149,7 +149,10 @@ def review(job, query, timeout, heartbeat=None, consult=None):
         )
     stage = job["stage"]
     if stage == "plan":
-        return {"steps": STEPS[: job["max_steps"]]}
+        steps = STEPS[: job["max_steps"]]
+        if job.get("parallel"):
+            return {"steps": steps, "dependencies": [[], [0]][: len(steps)]}
+        return {"steps": steps}
     if not job["steps"] or job["steps"] != STEPS[: len(job["steps"])]:
         raise ValueError("Unknown bibliography plan")
     deadline = time.monotonic() + timeout

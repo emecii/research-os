@@ -16,7 +16,7 @@ From this directory, run `python3 studio.py` and open [Objectives](http://127.0.
 
 The studio starts two bounded workers for up to one hour or 100 stages each. The board stays available after either worker exits. Restart the studio to renew this local session. It never starts a provider CLI. For optional bibliography checks, start with `python3 studio.py --allow-literature` and enter a public Crossref search phrase in the objective. This switches the workflow to bibliographic screening. Only use approved search terms.
 
-For **general questions**, connect approved Codex, Claude or custom nodes and select their model IDs. The planner can create up to six sequential steps using the evidence in the brief. Execution results feed the next step. A different credential must verify shared-lab work. A lead can specify a different verifier model. The offline CPU worker uses a bounded numerical recipe and cannot investigate arbitrary subjects.
+For **general questions**, connect approved Codex, Claude or custom nodes and select their model IDs. The planner can create up to six steps with explicit prerequisites. With [parallel dispatch](docs/objectives.md), available contributors pull different ready steps from one objective. Each receives the original context and its prerequisite results. A different credential must verify shared-lab work. A lead can specify a different verifier model. The offline CPU worker uses a bounded numerical recipe and cannot investigate arbitrary subjects.
 
 [How the planner checks evidence](docs/planning.md) · [Connect distributed workers](docs/network.md) · [Dispatch and failure handling](docs/objectives.md)
 

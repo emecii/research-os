@@ -394,6 +394,12 @@
           <input name="verifier_model" maxlength="128" disabled placeholder="Same model on a separate worker" />
         </label>
         <div id="review-models" class="model-suggestions" hidden></div>
+        <label class="parallel-choice">
+          <input type="checkbox" name="parallel" checked />
+          <span>Run independent steps in parallel
+            <small>Each worker can take a ready step. Steps that depend on earlier results wait for the evidence.</small>
+          </span>
+        </label>
         <p id="model-availability" role="status" hidden></p>
         <p id="mode-advice" class="muted"></p>
         <details id="literature-options">

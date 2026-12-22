@@ -24,9 +24,20 @@ def schema(db):
     db.execute(
         "CREATE INDEX IF NOT EXISTS objectives_queue ON objectives(project,state,id)"
     )
+    # Upgrade the old one-lease-per-objective table without breaking live tickets.
+    columns = {r[1] for r in db.execute("PRAGMA table_info(dispatches)")}
+    migrate = columns and "slot" not in columns
+    if migrate:
+        db.execute("ALTER TABLE dispatches RENAME TO sequential_dispatches")
     db.execute("""CREATE TABLE IF NOT EXISTS dispatches(
-        objective INTEGER PRIMARY KEY, project TEXT NOT NULL, worker INTEGER UNIQUE,
-        owner INTEGER, secret BLOB, expires REAL, deadline REAL)""")
+        objective INTEGER NOT NULL, project TEXT NOT NULL, worker INTEGER UNIQUE NOT NULL,
+        owner INTEGER, secret BLOB, expires REAL, deadline REAL, slot INTEGER NOT NULL,
+        PRIMARY KEY(objective, slot))""")
+    if migrate:
+        db.execute("""INSERT INTO dispatches
+            SELECT objective, project, worker, owner, secret, expires, deadline, -1
+            FROM sequential_dispatches""")
+        db.execute("DROP TABLE sequential_dispatches")
     db.execute("""CREATE TABLE IF NOT EXISTS allocation(
         project TEXT PRIMARY KEY, daily_limit INTEGER, concurrency INTEGER, day TEXT, used INTEGER)""")
 
@@ -47,7 +58,16 @@ def log(row, message, now):
     row["events"].append({"at": iso(now), "message": message})
 
 
+def running(row):
+    return [a for a in row["attempts"] if a["outcome"] == "running"]
+
+
 def save(db, row):
+    row["active_jobs"] = [
+        {k: a[k] for k in ("worker_id", "name", "stage", "index")}
+        for a in running(row)
+    ]
+    row["active"] = next(iter(row["active_jobs"]), None)
     db.execute(
         "UPDATE objectives SET body=?,state=? WHERE id=?",
         (json.dumps(row), row["status"], row["id"]),
@@ -67,7 +87,10 @@ def create(db, actor, data, now):
     from server import field
 
     lead(actor)
+    if type(data.get("parallel", False)) is not bool:
+        raise Problem(400, "parallel must be a boolean")
     if data.keys() - {
+        "parallel",
         "objective",
         "context",
         "model",
@@ -189,6 +212,7 @@ def create(db, actor, data, now):
         used=0,
         status="planning",
         steps=[],
+        parallel=data.get("parallel", False),
         results=[],
         verification=None,
         events=[],
@@ -210,13 +234,14 @@ def create(db, actor, data, now):
         if prior:
             saved = json.loads(prior[0])
             if any(
-                saved.get(k, {"harness": None, "knowledge_sources": []}.get(k, ""))
+                saved.get(k, {"harness": None, "knowledge_sources": [], "parallel": False}.get(k, ""))
                 != row[k]
                 for k in (
                     "objective",
                     "context",
                     "literature_query",
                     "verifier_model",
+                    "parallel",
                     "harness",
                     "knowledge_sources",
                     "model",
@@ -275,22 +300,28 @@ def allocation(db, actor, now, data=None):
     )
 
 
-def end_attempt(db, row, now, outcome):
-    db.execute("DELETE FROM dispatches WHERE objective=?", (row["id"],))
-    row["attempts"][-1].update(outcome=outcome, finished_at=iso(now))
-    row["active"] = None
+def end_attempt(db, row, now, outcome, worker_id=None):
+    # Only cancellation, revocation or an unrecoverable budget shortfall stops siblings.
+    for attempt in running(row):
+        if worker_id is None or attempt["worker_id"] == worker_id:
+            db.execute("DELETE FROM dispatches WHERE objective=? AND worker=?",
+                       (row["id"], attempt["worker_id"]))
+            attempt.update(outcome=outcome, finished_at=iso(now))
 
 
-def failed(db, row, now, reason):
-    end_attempt(db, row, now, "failed")
+def failed(db, row, now, reason, worker_id):
+    end_attempt(db, row, now, "failed", worker_id)
     log(row, reason, now)
     # Always leave room for the rest of the plan, including a verifier.
     needed = {
         "planning": 3,
-        "executing": len(row["steps"]) - len(row["results"]) + 1,
+        "executing": len(row["steps"]) - sum(
+            item is not None for item in row.get("step_results", row["results"])
+        ) - len(running(row)) + 1,
         "verifying": 1,
     }
     if row["budget"] - row["used"] < needed[row["status"]]:
+        end_attempt(db, row, now, "stopped")
         row.update(
             status="blocked",
             reason="Insufficient calls left to finish and verify. " + reason,
@@ -318,8 +349,8 @@ def stop_revoked(db, project, harness_id):
 
 
 def reap(db, project, now, shared):
-    for oid, owner, expires in db.execute(
-        "SELECT objective,owner,expires FROM dispatches WHERE project=?", (project,)
+    for oid, owner, expires, worker_id in db.execute(
+        "SELECT objective,owner,expires,worker FROM dispatches WHERE project=?", (project,)
     ).fetchall():
         if expires <= now:
             reason = "Worker lease expired"
@@ -333,7 +364,9 @@ def reap(db, project, now, shared):
             reason = "Worker credential disabled"
         else:
             continue
-        failed(db, load(db, project, oid), now, reason)
+        row = load(db, project, oid)
+        if any(a["worker_id"] == worker_id for a in running(row)):
+            failed(db, row, now, reason, worker_id)
 
 
 def independent(row, worker):
@@ -350,6 +383,20 @@ def fits(worker, row):
     return worker.get("cpu_cores", 1) >= pin.get("cpu_cores", 1) and worker.get(
         "memory_mib", 256
     ) >= pin.get("memory_mib", 0)
+
+
+def ready_step(row):
+    """Prefer the longest remaining dependency chain, breaking ties by plan order."""
+    pending = {a["index"] for a in running(row)}
+    results, deps = row["step_results"], row["dependencies"]
+    depth = [1] * len(deps)
+    for i in reversed(range(len(deps))):
+        for parent in deps[i]:
+            depth[parent] = max(depth[parent], 1 + depth[i])
+    ready = (i for i, parents in enumerate(deps)
+             if i not in pending and results[i] is None
+             and all(results[j] is not None for j in parents))
+    return max(ready, key=depth.__getitem__, default=None)
 
 
 def poll(db, actor, worker, now):
@@ -372,7 +419,8 @@ def poll(db, actor, worker, now):
         return {"job": None}
     todo = db.execute(
         """SELECT body FROM objectives WHERE project=? AND state IN ('planning','executing','verifying')
-                       AND id NOT IN (SELECT objective FROM dispatches)
+                       AND (id NOT IN (SELECT objective FROM dispatches)
+                            OR (state='executing' AND json_extract(body,'$.parallel')=1))
                        ORDER BY CASE state WHEN 'verifying' THEN 0 WHEN 'executing' THEN 1 ELSE 2 END,id""",
         (project,),
     )
@@ -381,6 +429,12 @@ def poll(db, actor, worker, now):
         if actor.get("scope", {}).get("objective_id", row["id"]) != row["id"]:
             continue
         stage = STAGES[row["status"]]
+        parallel = row.get("parallel", False)
+        if parallel and stage != "verify" and not worker["parallel_capable"]:
+            continue
+        index = ready_step(row) if parallel and stage == "execute" else len(row["results"])
+        if index is None:
+            continue
         target = (
             row.get("verifier_model", row["model"])
             if stage == "verify"
@@ -409,26 +463,39 @@ def poll(db, actor, worker, now):
             and "verify" in worker["stages"]
             and independent(row, worker)
         ):
-            # Avoid spending the last independent verifier on execution when an author can execute.
+            # Reserve the last independent generalist when an author can execute.
             available = fleet.list_workers(db, actor, now)
             contributions.annotate(db, project, available)
-            if any(
-                w["status"] == "online"
-                and contributions.available(
-                    w["paused"], w["daily_limit"], w["daily_used"]
-                )
+            peers = [
+                w for w in available
+                if w["status"] == "online"
+                and contributions.available(w["paused"], w["daily_limit"], w["daily_used"])
                 and w.get("restricted_to", row["id"]) == row["id"]
-                and fleet.matches(w, stage, row["model"])
                 and fits(w, row)
                 and (not row.get("literature_query") or w.get("literature"))
-                and any(a["worker_id"] == w["id"] for a in row["attempts"])
-                for w in available
+            ]
+            verifier = row.get("verifier_model", row["model"])
+            spare = parallel and any(
+                fleet.matches(w, "verify", verifier) and independent(row, w)
+                and w["id"] != worker["id"]
+                and (not worker["actor_id"] or w["actor_id"] != worker["actor_id"])
+                for w in peers
+            )
+            if worker["model"] == verifier and not spare and any(
+                fleet.matches(w, stage, row["model"])
+                and (not parallel or w["parallel_capable"])
+                and (
+                    not independent(row, w)
+                    or (parallel and "verify" not in w["stages"]
+                        and (not worker["actor_id"] or w["actor_id"] != worker["actor_id"]))
+                )
+                for w in peers
             ):
                 continue
         key = secrets.token_urlsafe(32)
         deadline = now + row["timeout"]
         db.execute(
-            "INSERT INTO dispatches VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO dispatches VALUES(?,?,?,?,?,?,?,?)",
             (
                 row["id"],
                 project,
@@ -437,19 +504,19 @@ def poll(db, actor, worker, now):
                 digest(key),
                 min(deadline, now + LEASE_SECONDS),
                 deadline,
+                index if parallel and stage == "execute" else -1,
             ),
         )
         db.execute("UPDATE allocation SET used=used+1 WHERE project=?", (project,))
         contributions.record_start(db, actor, policy["day"])
         row["used"] += 1
-        row["active"] = dict(name=worker["name"], stage=stage, worker_id=worker["id"])
         row["attempts"].append(
             dict(
-                **row["active"],
+                name=worker["name"], stage=stage, worker_id=worker["id"],
                 actor_id=actor["id"],
                 harness=worker["harness"],
                 model=worker["model"],
-                index=len(row["results"]),
+                index=index,
                 started_at=iso(now),
                 outcome="running",
             )
@@ -478,8 +545,12 @@ def poll(db, actor, worker, now):
         if stage == "plan":
             job["max_steps"] = min(row["max_steps"], row["budget"] - row["used"] - 1)
         job.update(
-            objective_id=row["id"], index=len(row["results"]), lease=key, stage=stage
+            objective_id=row["id"], index=index, lease=key, stage=stage
         )
+        if parallel and worker["parallel_capable"]:
+            job.update(parallel=True, dependencies=row.get("dependencies", []))
+            if stage == "execute":
+                job["results"] = [row["step_results"][i] for i in row["dependencies"][index]]
         return {"job": job}
     return {"job": None}
 
@@ -503,14 +574,14 @@ def finish(db, actor, worker, action, data, now):
     oid, _, deadline = entry
     if action == "heartbeat":
         db.execute(
-            "UPDATE dispatches SET expires=? WHERE objective=?",
-            (min(now + LEASE_SECONDS, deadline), oid),
+            "UPDATE dispatches SET expires=? WHERE objective=? AND worker=?",
+            (min(now + LEASE_SECONDS, deadline), oid, worker["id"]),
         )
         return {"active": True}
     row = load(db, actor["project"], oid)
     stage = STAGES[row["status"]]
     if action == "fail":
-        failed(db, row, now, f"{worker['name']} failed during {stage}")
+        failed(db, row, now, f"{worker['name']} failed during {stage}", worker["id"])
         return {"ok": True}
     try:
         maximum = (
@@ -518,16 +589,28 @@ def finish(db, actor, worker, action, data, now):
             if stage == "plan"
             else row["max_steps"]
         )
-        output = validate(stage, data.get("output"), maximum)
+        output = validate(stage, data.get("output"), maximum, parallel=row.get("parallel", False))
     except (ValueError, TypeError, KeyError) as exc:
         raise Problem(400, "Invalid stage output") from exc
-    end_attempt(db, row, now, "submitted")
+    index = next(a["index"] for a in running(row) if a["worker_id"] == worker["id"])
+    end_attempt(db, row, now, "submitted", worker["id"])
     if stage == "plan":
         row.update(steps=output["steps"], status="executing", plan_limit=maximum)
+        if row.get("parallel"):
+            row.update(dependencies=output["dependencies"], step_results=[None] * len(row["steps"]))
         message = f"Planned {len(row['steps'])} steps"
     elif stage == "execute":
-        row["results"].append(output)
-        message = f"Returned evidence for step {len(row['results'])}"
+        if row.get("parallel"):
+            row["step_results"][index] = output
+            # Legacy readers must never associate a late result with the wrong step.
+            while len(row["results"]) < len(row["steps"]):
+                result = row["step_results"][len(row["results"])]
+                if result is None:
+                    break
+                row["results"].append(result)
+        else:
+            row["results"].append(output)
+        message = f"Returned evidence for step {index + 1}"
         if len(row["results"]) == len(row["steps"]):
             row["status"] = "verifying"
     else:

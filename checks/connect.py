@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as p:
                     model=model,
                     harness=harness,
                     stages=role.split(","),
+                    parallel_capable=True,
                 ),
                 authorization="Bearer " + key,
                 shared=True,

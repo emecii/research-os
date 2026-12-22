@@ -246,6 +246,7 @@ def _objective(g, row):
     }
     plan = attempts.get(("plan", 0), {})
     findings = []
+    evidence = row.get("step_results", row["results"])
     for i, step in enumerate(row["steps"]):
         n = i + 1
         run = attempts.get(("execute", i), {})
@@ -255,7 +256,7 @@ def _objective(g, row):
             step["title"],
             step["instruction"],
             "completed"
-            if i < len(row["results"])
+            if i < len(evidence) and evidence[i] is not None
             else ("stopped" if row["status"] == "stopped" else "planned"),
             plan.get("name", author),
             plan.get("finished_at", at),
@@ -270,9 +271,14 @@ def _objective(g, row):
             plan.get("finished_at", at),
             f"Plan step {n}.",
         )
-        if i >= len(row["results"]):
+        if row.get("dependencies"):
+            for parent in row["dependencies"][i]:
+                g.link(step_key, f"{key}:step:{parent + 1}", "depends_on",
+                       plan.get("name", author), plan.get("finished_at", at),
+                       f"Requires evidence from step {parent + 1}.")
+        if i >= len(evidence) or evidence[i] is None:
             continue
-        result = row["results"][i]
+        result = evidence[i]
         who, when = run.get("name", author), run.get("finished_at", at)
         summary = result["summary"]
         body = summary + "\n\n" + result["evidence"]
