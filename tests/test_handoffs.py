@@ -82,6 +82,39 @@ class Handoffs(unittest.TestCase):
         )
         return "handoffs/" + str(handoff["id"])
 
+    def test_conversation_delegation_is_atomic_private_and_retryable(self):
+        route = "handoffs/delegate"
+        one = dict(message_id=2, title="Proof", brief="Extend the result",
+                   criteria="Check the base case", assignee_id=self.members["Kim"])
+        two = dict(one, message_id=1, title="Counterexample",
+                   brief="Try a counterexample", assignee_id=self.members["Lee"])
+        data = dict(session_id=self.parent, request_key="batch", tasks=[one, two])
+        self.denied(403, route, data, "Bot")
+        self.denied(404, route, data, "Kim")
+        for invalid in (dict(two, assignee_id=None), dict(two, assignee_id=self.members["Lead"]),
+                        dict(two, files=["notes.md"]), dict(two, criteria="")):
+            self.denied(400, route, dict(data, tasks=[one, invalid]))
+        self.denied(404, route, dict(data, tasks=[one, dict(two, assignee_id=9999)]))
+        self.denied(409, route, dict(data, tasks=[one, dict(two, message_id=9999)]))
+        self.assertEqual(len(self.call("sessions")["checkpoints"]), 1)
+        self.assertEqual(self.call("handoffs")["handoffs"], [])
+        ids = self.call(route, data)
+        self.assertEqual(self.call(route, data), ids)
+        self.denied(409, route, dict(data, tasks=[one]))
+        self.assertEqual(len(self.call("handoffs")["handoffs"]), 2)
+        for name, own, other in (("Kim", one, two), ("Lee", two, one)):
+            share, = self.call("handoffs", None, name)["handoffs"]
+            cp = share["checkpoint"]
+            self.assertEqual(cp["messages"], [])
+            self.assertEqual(cp["files"], [])
+            branch = self.call(f"handoffs/{share['id']}/continue", CLAUDE, name)
+            self.assertEqual([f["name"] for f in branch["files"]], ["research.md"])
+            content = branch["files"][0]["content"]
+            self.assertIn(own["brief"], content)
+            self.assertNotIn(other["brief"], content)
+            self.assertNotIn("Private", content)
+            self.assertNotIn("Established for", content)
+
     def test_named_share_no_unselected_content(self):
         self.assertEqual(set(self.members), {"Lead", "Kim", "Lee"})
         self.assertEqual(self.call("sessions", None, "Kim")["checkpoints"], [])

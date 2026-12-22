@@ -408,3 +408,53 @@
   flex-shrink: 0;
   max-width: 100%;
 }
+
+.rs-workspace .rs-turn .rs-delegate {
+  justify-self: start;
+  padding: 3px 6px;
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--rs-accent);
+  background: transparent;
+  border: 1px solid transparent;
+}
+.rs-workspace .rs-turn .rs-delegate:hover {
+  background: var(--paper);
+  border-color: var(--line);
+}
+.rs-delegation .rs-body,
+.rs-delegation label,
+.rs-delegation select {
+  min-width: 0;
+  max-width: 100%;
+}
+.rs-delegation .rs-candidates,
+.rs-delegation .rs-task-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.rs-delegation .rs-check {
+  padding: 12px;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.rs-delegation .rs-check:has(input:checked) {
+  background: var(--rs-tint);
+}
+.rs-delegation .rs-task-card {
+  padding: 14px;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+}
+.rs-delegation .rs-task-card summary {
+  font-size: 13px;
+  cursor: pointer;
+}
+.rs-delegation .rs-submit {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: white;
+}

@@ -303,8 +303,18 @@ const researchSessions = (() => {
       "files",
       s.files.map((f) => [f.name, f.name + " · " + fileSize(f)]),
     );
+  function fromHistory(s, message, excerpt) {
+    delegateConversation(s, message, excerpt, data.members, { dialog, field });
+  }
   function delegate(s) {
     const { body, d, action, f } = dialog("Delegate research");
+    const latest = s.messages.findLast((m) => m.role !== "system");
+    if (latest) {
+      body.append(button("Choose tasks from conversation", () => {
+        d.close();
+        fromHistory(s, latest);
+      }, "", "graph"), tag("Or write a brief"));
+    }
     body.append(
       field("title", "Task title", "text", s.title),
       field("criteria", "Success criteria", "textarea"),
@@ -902,6 +912,21 @@ const researchSessions = (() => {
         header,
         m.role === "assistant" ? readableReply(m.text) : text(m.text),
       );
+      if (!controls && ["assistant", "user"].includes(m.role)) {
+        const content = entry.lastElementChild;
+        const selected = () => {
+          const range = window.getSelection();
+          return range && content.contains(range.anchorNode) && content.contains(range.focusNode)
+            ? range.toString().trim() : "";
+        };
+        let excerpt = "";
+        const link = button("Delegate from here", (event) => {
+          fromHistory(s, m, selected() || (event.detail ? excerpt : ""));
+          excerpt = "";
+        }, "rs-delegate", "graph");
+        link.onpointerdown = () => { excerpt = selected(); };
+        entry.append(link);
+      }
       thread.append(entry);
     }
     for (const message of s.messages) appendTurn(message);

@@ -9,6 +9,14 @@ Use separate lab accounts. Each participant needs Python 3.11+ and their chosen 
 5. As collaborator, open **Shared with me → Continue research**. Select Claude, enter a prompt, **Start branch**, then connect your own runner as in step 2. The branch starts with the pinned brief, selected transcript and files. Later edits to the original session do not change this checkpoint.
 6. Choose **Submit contribution**. Summarize the result and select files for review. The professor can **Review contribution**, ask for changes or accept. Accepted files retain provenance and the original workspace is preserved.
 
+## Turn a discussion into assignments
+
+On a saved message, choose **Delegate from here**. Highlight a passage first to use just those words. You can also open **Delegate → Choose tasks from conversation** and switch between messages. The picker recognizes top-level Markdown lists or heading sections locally. It offers a whole message for unstructured prose. It makes no provider call and does not infer dependencies.
+
+Select up to 12 tasks across messages. Choose **Review tasks**, edit the brief and success criteria, and assign each to a lab member. **Anyone in the project** makes that task available to the entire project. **Add context from another message** lets you edit an excerpt before appending it. **Preview research.md** shows exactly the text included in that task. No source transcript or workspace files are attached automatically. Use the original single-task flow for file attachments.
+
+Publishing creates all reviewed handoffs together. Each recipient chooses **Shared with me → Continue research** to start their own branch. This action does not start anyone's agent or consume their compute.
+
 ## Desktop and report views
 
 On a Mac with the [desktop app](../desktop/README.md), leave **Start on this Mac** enabled when creating a session. The native prompt authorizes chat access. Experiments and autonomy require separate selections. In a browser, use **Connect agent** to start the foreground or login companion instead.

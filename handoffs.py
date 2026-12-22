@@ -28,6 +28,10 @@ def schema(db):
         assignee TEXT, created TEXT NOT NULL)""")
     db.execute("""CREATE INDEX IF NOT EXISTS research_handoff_scope
         ON research_handoffs(project,recipient,owner)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_delegations (
+        project TEXT NOT NULL, owner INTEGER NOT NULL, request_key TEXT NOT NULL,
+        digest TEXT NOT NULL, handoffs TEXT NOT NULL,
+        PRIMARY KEY(project, owner, request_key))""")
     db.execute("""CREATE TABLE IF NOT EXISTS research_branches (
         handoff INTEGER NOT NULL, owner INTEGER NOT NULL, name TEXT NOT NULL,
         session INTEGER NOT NULL UNIQUE, PRIMARY KEY(handoff,owner))""")
@@ -262,6 +266,57 @@ def _publish(db, actor, data):
     ).lastrowid
 
 
+def _delegate(db, actor, data):
+    """Publish only reviewed excerpts. Never attach the source turn to a batch."""
+    _fields(data, "session_id", "tasks", "request_key")
+    sid = _id(data.get("session_id"))
+    session = sessions.owned(db, actor, sid)
+    key = _text(data.get("request_key"), 128)
+    scope = (actor["project"], actor["id"], key)
+    items = data.get("tasks")
+    if not isinstance(items, list) or not 1 <= len(items) <= 12:
+        raise Problem(400, "Choose between 1 and 12 tasks")
+    prior = db.execute(
+        """SELECT digest, handoffs FROM research_delegations
+           WHERE project=? AND owner=? AND request_key=?""", scope
+    ).fetchone()
+    try:
+        stamp = _hash(data)
+    except (UnicodeError, RecursionError):
+        raise Problem(400, "Invalid task data") from None
+    if prior:
+        if prior[0] != stamp:
+            raise Problem(409, "This request has already been used for different tasks")
+        return json.loads(prior[1])
+
+    messages = {m["id"] for m in session["messages"] if m["role"] in ("user", "assistant")}
+    ids = []
+    for item in items:
+        _fields(item, "message_id", "title", "brief", "criteria", "assignee_id")
+        if _id(item.get("message_id")) not in messages:
+            raise Problem(409, "Source message unavailable. Reopen the conversation.")
+        if "assignee_id" not in item:
+            raise Problem(400, "Choose a recipient for every task")
+        who = item["assignee_id"]
+        if who != "project":
+            who = _id(who)
+            if who == actor["id"]:
+                raise Problem(400, "Choose a collaborator or share with the project")
+        title = _text(item.get("title"), 180)
+        brief = _text(item.get("brief"), 24000)
+        criteria = _text(item.get("criteria"), 8000)
+        cp = _snapshot(db, actor, dict(
+            session_id=sid, title=title, criteria=criteria,
+            markdown=f"# {title}\n\n{brief}\n\n## Success criteria\n\n{criteria}",
+        ), False)
+        ids.append(_publish(db, actor, dict(
+            checkpoint_id=cp["id"], assignee_id=None if who == "project" else who,
+        )))
+    db.execute("INSERT INTO research_delegations VALUES(?,?,?,?,?)",
+               (*scope, stamp, json.dumps(ids)))
+    return ids
+
+
 def _view(db, actor, hid):
     row = db.execute(
         """SELECT h.owner,h.author,h.assignee,h.created,c.id,c.body
@@ -450,6 +505,8 @@ def dispatch(db, actor, route, data):
     if actor["role"] not in ("lead", "researcher"):
         raise Problem(403, "Only researchers and leads can share research sessions")
     schema(db)
+    if route == "/api/handoffs/delegate" and data is not None:
+        return _delegate(db, actor, data)
     if route == "/api/handoffs":
         if data is None:
             return listing(db, actor)

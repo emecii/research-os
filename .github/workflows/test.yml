@@ -29,6 +29,7 @@ jobs:
       - run: PYTHONPATH=. python checks/browser.py
       - run: PYTHONPATH=. python checks/navigation.py
       - run: PYTHONPATH=. python checks/session_ui.py
+      - run: PYTHONPATH=. python checks/delegation_ui.py
       - run: PYTHONPATH=. python checks/experiment_ui.py
       - run: PYTHONPATH=. python checks/loop_ui.py
       - run: PYTHONPATH=. python checks/reports_ui.py
