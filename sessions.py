@@ -371,6 +371,10 @@ def _agent(db, actor, sid, action, data):
     ):
         raise Problem(403, "The agent does not match this workspace")
     now = time.time()
+    if action in ("experiment-pulse", "experiment-poll", "experiment-finish"):
+        import experiments
+
+        return experiments.agent(db, actor, sid, action, data)
     if action == "poll":
         if data:
             raise Problem(400, "Poll with an empty object")
@@ -452,14 +456,33 @@ def dispatch(db, actor, route, data):
         ).fetchall():
             row = _snapshot(db, body)
             row["connected"] = row["id"] in connected
+            import experiments
+
+            experiments.decorate(db, row)
             rows.append(row)
         return {"sessions": rows, **handoffs.listing(db, actor)}
+    experiment = re.fullmatch(
+        r"/api/sessions/([0-9]{1,18})/(experiment(?:/[0-9]{1,18})?|replay|import|cancel-experiment)",
+        route,
+    )
+    if experiment:
+        import experiments
+
+        return experiments.owner(db, actor, int(experiment[1]), experiment[2], data)
     match = re.fullmatch(r"/api/sessions/([0-9]{1,18})/([a-z-]+)", route)
     if not match or not isinstance(data, dict):
         raise Problem(404, "Unknown session route")
     sid = int(match[1])
     action = match[2]
-    if action in ("poll", "pulse", "finish", "fail"):
+    if action in (
+        "poll",
+        "pulse",
+        "finish",
+        "fail",
+        "experiment-pulse",
+        "experiment-poll",
+        "experiment-finish",
+    ):
         return _agent(db, actor, sid, action, data)
     _member(actor)
     return _edit(db, owned(db, actor, sid), action, data)

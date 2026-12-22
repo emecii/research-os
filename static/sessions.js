@@ -719,7 +719,7 @@ const researchSessions = (() => {
       b.title = fileSize(f);
       files.append(b);
     }
-    right.append(files);
+    right.append(files, sessionExperiments(s, { dialog, download, busy }));
     const list = data.checkpoints.filter((c) => c.session_id === s.id);
     const cpPanel = group(
       "surface rs-block",

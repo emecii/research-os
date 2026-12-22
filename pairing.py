@@ -22,6 +22,8 @@ def runner():
         for name in (
             "node",
             "session_runner",
+            "companion",
+            "sandbox_run",
             "worker",
             "reasoning",
             "fleet",
@@ -47,7 +49,15 @@ def enforce(actor, route, data):
     if "session_id" in scope:
         if data is not None and route in {
             f"/api/sessions/{scope['session_id']}/{action}"
-            for action in ("poll", "pulse", "finish", "fail")
+            for action in (
+                "poll",
+                "pulse",
+                "finish",
+                "fail",
+                "experiment-pulse",
+                "experiment-poll",
+                "experiment-finish",
+            )
         }:
             return
         raise Problem(403, "This key only serves its private session")
@@ -159,7 +169,20 @@ def session_key(db, actor, route, data, shared):
     import sessions
 
     m = re.fullmatch(r"/api/sessions/([0-9]{1,18})/(key|disconnect)", route)
-    if not m or data != {} or not shared or actor["role"] not in ("lead", "researcher"):
+    if (
+        not m
+        or (
+            data != {}
+            and not (
+                m[2] == "key"
+                and isinstance(data, dict)
+                and set(data) == {"persistent"}
+                and type(data["persistent"]) is bool
+            )
+        )
+        or not shared
+        or actor["role"] not in ("lead", "researcher")
+    ):
         raise Problem(403, "A shared session owner is required")
     sessions.schema(db)
     sid = int(m[1])
@@ -173,7 +196,7 @@ def session_key(db, actor, route, data, shared):
     if m[2] == "disconnect":
         return {"revoked": True}
     expires = min(
-        now + 7200,
+        now + (30 * 86400 if data.get("persistent") else 7200),
         db.execute(
             "SELECT expires FROM credentials WHERE id=?", (actor["id"],)
         ).fetchone()[0],

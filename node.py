@@ -303,7 +303,19 @@ def main():
         action="store_true",
         help="Permit public literature queries on this node",
     )
+    parser.add_argument(
+        "--companion", choices=["install", "status", "uninstall", "run"]
+    )
+    parser.add_argument(
+        "--allow-experiments",
+        action="store_true",
+        help="Run explicitly queued session experiments in Docker",
+    )
     args = parser.parse_args()
+    if (args.allow_experiments or args.companion) and (
+        not args.session or args.session < 1
+    ):
+        parser.error("Select a session for the desktop companion or experiments")
     if args.name is None:
         args.name = "CPU node" if args.harness == "cpu" else f"{args.harness} node"
     args.stages = [s.strip() for s in args.stages.split(",")]
@@ -346,6 +358,12 @@ def main():
             ):
                 raise NodeError("Enter a valid Research OS worker key")
             marker = _prompted_token.set(token)
+        if args.companion:
+            import companion
+
+            return companion.main(
+                args, _prompted_token.get() or os.getenv("RESEARCH_OS_TOKEN")
+            )
         if args.session is not None:
             import session_runner
 

@@ -1,0 +1,83 @@
+.exp-card .exp-history {
+  display: grid;
+  gap: 4px;
+  max-height: 310px;
+  overflow-y: auto;
+}
+.exp-card .rs-item strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.exp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #819093;
+}
+.exp-dot.exp-completed {
+  background: #118463;
+}
+.exp-dot.exp-running {
+  background: #207499;
+}
+.exp-dot.exp-queued {
+  background: #b77b15;
+}
+.exp-dot.exp-failed {
+  background: #be4840;
+}
+.exp-dialog {
+  width: min(680px, 95vw);
+}
+.exp-dialog .exp-load select {
+  width: min(100%, 240px);
+  margin: 0;
+}
+.exp-dialog .rs-notice button {
+  justify-self: start;
+}
+.exp-dialog .rs-code {
+  font: 13px/1.55 var(--mono);
+  tab-size: 4;
+  background-color: #f6faf8;
+  color: #163e39;
+  margin: 0;
+}
+.exp-dialog details,
+.session-pair details {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.exp-dialog details pre,
+.session-pair details code {
+  margin-top: 10px;
+}
+.exp-dialog details small {
+  display: block;
+}
+.exp-dialog .rs-check span {
+  overflow-wrap: anywhere;
+}
+.session-pair .stack {
+  gap: 12px;
+}
+.session-pair .rs-check {
+  border: 0;
+  padding: 0;
+  align-items: center;
+}
+.session-pair .rs-check input {
+  margin: 0;
+}
+.session-pair .rs-notice code {
+  background: white;
+  font-size: 12px;
+}
+.session-pair details small {
+  display: block;
+  margin-top: 8px;
+}

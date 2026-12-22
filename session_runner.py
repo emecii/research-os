@@ -145,6 +145,29 @@ def run_turn(args, job, post):
         raise
 
 
+def experiment_turn(job, post):
+    import sandbox_run
+
+    try:
+        if job["image_digest"] != sandbox_run.IMAGE:
+            raise ValueError("Image mismatch")
+        result = sandbox_run.run_experiment(
+            [{"name": "experiment.py", "content": job["script"]}, *job["inputs"]],
+            timeout=20,
+            heartbeat=lambda: post("experiment-pulse", dict(lease=job["lease"])),
+        )
+    except Exception:
+        post(
+            "experiment-finish",
+            dict(
+                lease=job["lease"],
+                error="Sandbox unavailable or limit exceeded. Check Docker, the pinned image and output sizes.",
+            ),
+        )
+        return
+    post("experiment-finish", dict(lease=job["lease"], result=result))
+
+
 def serve(args, request, version):
     info = request(args.url, "session")
     scope = info.get("scope", {})
@@ -168,6 +191,13 @@ def serve(args, request, version):
     )
     while completed < args.limit and (not args.watch_seconds or time.monotonic() < end):
         worker.stopped(args)
+        if getattr(args, "allow_experiments", False):
+            experiment = post("experiment-poll", {})["job"]
+            if experiment:
+                experiment_turn(experiment, post)
+                completed += 1
+                print(f"Submitted experiment {experiment['id']}", flush=True)
+                continue
         job = post("poll", {})["job"]
         if job:
             run_turn(args, job, post)

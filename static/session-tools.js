@@ -59,11 +59,40 @@ const renderResearchText = (() => {
   };
 })();
 
-function connectSession(session) {
+function connectSession(session, experiments = false) {
   const dialog = el("dialog", null, "rs-dialog session-pair");
   const body = group("stack");
   const shared = actor.project !== "local";
   const path = "sessions/" + session.id + "/";
+  const mode = el("select");
+  mode.setAttribute("aria-label", "Connection mode");
+  mode.add(new Option("Terminal · macOS or Linux", "terminal"));
+  if (shared && session.harness !== "custom")
+    mode.add(new Option("Desktop companion · macOS", "companion"));
+  const persistent = () => mode.value === "companion";
+  const limits = el("small");
+  const running = el("p");
+  const docker = el("input");
+  docker.type = "checkbox";
+  docker.checked = experiments || !!session.experiment_connected;
+  const allow = el("label", null, "rs-check");
+  allow.append(
+    docker,
+    el("span", "Enable isolated Python experiments with Docker"),
+  );
+  const setup = group(
+    "rs-notice",
+    el(
+      "span",
+      "Start Docker and pull the pinned Python image once. This runner can execute queued scripts for this session.",
+    ),
+    el(
+      "code",
+      "docker pull python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df",
+    ),
+  );
+  const management = el("details");
+  management.append(el("summary", "Check status or uninstall"));
   const download = el("a", "Download agent.pyz");
   download.href = "/agent.pyz";
   download.download = "agent.pyz";
@@ -82,6 +111,20 @@ function connectSession(session) {
   const custom = el("input");
   custom.placeholder = "/absolute/path/to/adapter";
   const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const base = [
+    "python3 agent.pyz --url",
+    quote(location.origin),
+    "--session",
+    session.id,
+  ];
+  for (const action of ["status", "uninstall"])
+    management.append(el("code", [...base, "--companion", action].join(" ")));
+  management.append(
+    el(
+      "small",
+      "Disconnect revokes the session key. Use uninstall on the Mac to remove the login agent.",
+    ),
+  );
   const copy = button("Copy command", async () => {
     try {
       await navigator.clipboard.writeText(command.textContent);
@@ -92,26 +135,52 @@ function connectSession(session) {
   });
   function update() {
     const adapter = session.harness === "custom";
+    setup.hidden = !docker.checked;
+    management.hidden = !persistent();
+    running.textContent = persistent()
+      ? "Starts at Mac login and reconnects automatically. The session key is stored in your login Keychain. Reinstall with a new key when it expires."
+      : "Leave the terminal open to process this session. Close it to stop the runner.";
+    limits.textContent = persistent()
+      ? "At login · Key valid up to 30 days"
+      : "Up to 1 hour or 20 turns";
+    issue.textContent = persistent()
+      ? "Generate companion key"
+      : "Generate session key";
     copy.disabled =
       adapter && (!custom.value.startsWith("/") || /[\r\n]/.test(custom.value));
     copy.textContent = "Copy command";
     command.textContent = copy.disabled
       ? "Enter a trusted executable path."
       : [
-          "python3 agent.pyz --url",
-          quote(location.origin),
-          "--session",
-          session.id,
+          ...base,
           "--harness",
           session.harness,
           "--model",
           quote(session.model),
           ...(adapter ? ["--executable", quote(custom.value)] : []),
           ...(shared ? ["--prompt-token"] : []),
-          "--allow-external --watch-seconds 3600 --limit 20 --timeout 180",
+          "--allow-external",
+          ...(persistent()
+            ? ["--companion install"]
+            : ["--watch-seconds 3600 --limit 20 --timeout 180"]),
+          ...(docker.checked ? ["--allow-experiments"] : []),
         ].join(" ");
   }
-  custom.oninput = update;
+  custom.oninput = docker.onchange = update;
+  mode.onchange = () => {
+    if (
+      output.value &&
+      !confirm(
+        "Switch connection mode? The displayed key will be hidden. You can generate a new one.",
+      )
+    ) {
+      mode.value = persistent() ? "terminal" : "companion";
+      return;
+    }
+    output.value = "";
+    reveal.hidden = true;
+    update();
+  };
   update();
   async function change(action) {
     if (
@@ -129,10 +198,13 @@ function connectSession(session) {
       )
     )
       return;
-    issue.disabled = revoke.disabled = done.disabled = true;
+    mode.disabled = issue.disabled = revoke.disabled = done.disabled = true;
     error.textContent = "";
     try {
-      const result = await api(path + action, {});
+      const result = await api(
+        path + action,
+        action === "key" && persistent() ? { persistent: true } : {},
+      );
       output.value = result.token || "";
       reveal.hidden = !result.token;
       note.textContent = result.token
@@ -146,7 +218,7 @@ function connectSession(session) {
     } catch (e) {
       error.textContent = e.message;
     } finally {
-      issue.disabled = revoke.disabled = done.disabled = false;
+      mode.disabled = issue.disabled = revoke.disabled = done.disabled = false;
     }
   }
   body.append(
@@ -154,9 +226,11 @@ function connectSession(session) {
     el("strong", session.title + " · " + session.model),
     el(
       "p",
-      "This runner can read the conversation and files in this session. Its local account covers provider usage. Close the terminal to stop it.",
+      "This runner can read this session’s conversation and files. Provider usage is billed to your local account.",
     ),
-    group("row", download, el("small", "Python 3.11+ · macOS or Linux")),
+    mode,
+    running,
+    group("row", download, el("small", "Python 3.11+")),
     el(
       "p",
       session.harness === "custom"
@@ -167,12 +241,9 @@ function connectSession(session) {
     ),
   );
   if (session.harness === "custom") body.append(custom);
+  body.append(allow, setup);
   if (shared) body.append(group("actions", issue, revoke), reveal);
-  body.append(
-    command,
-    group("row", copy, el("small", "Up to 1 hour or 20 turns")),
-    error,
-  );
+  body.append(command, group("row", copy, limits), management, error);
   dialog.append(body);
   dialog.oncancel = (e) => {
     if (done.disabled) e.preventDefault();
