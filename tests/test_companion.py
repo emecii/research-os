@@ -39,6 +39,7 @@ class CompanionTests(TestCase):
             allow_external=True,
             doctor=False,
             allow_experiments=False,
+            allow_autonomy=False,
             timeout=60,
             poll_interval=3,
             watch_seconds=3600,
@@ -101,6 +102,20 @@ class CompanionTests(TestCase):
             "--allow-experiments",
             plistlib.loads(plist.read_bytes())["ProgramArguments"],
         )
+
+        self.assertNotIn(
+            "--allow-autonomy",
+            plistlib.loads(plist.read_bytes())["ProgramArguments"],
+        )
+
+    def test_companion_persists_explicit_autonomy_consent(self):
+        self.args.allow_experiments = True
+        self.args.allow_autonomy = True
+        self.invoke("install")
+        plist = next(self.home.rglob("*.plist"))
+        argv = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+        self.assertIn("--allow-experiments", argv)
+        self.assertIn("--allow-autonomy", argv)
 
     def test_no_persistence_for_wrong_scope_or_unscoped_login(self):
         for scope in (

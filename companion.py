@@ -131,6 +131,8 @@ def _plist(args, label, runner):
     ]
     if args.allow_experiments:
         cmd.append("--allow-experiments")
+    if args.allow_autonomy:
+        cmd.append("--allow-autonomy")
     return plistlib.dumps(
         {
             "Label": label,

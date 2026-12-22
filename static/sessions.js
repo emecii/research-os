@@ -10,7 +10,8 @@ const researchSessions = (() => {
     claude: "Claude Code",
     custom: "Custom agent",
   };
-  const busy = (s) => ["running", "queued"].includes(s.status);
+  const busy = (s) =>
+    !!s.loop?.active || ["running", "queued"].includes(s.status);
   const field = (name, label, type = "text", value = "", required = true) => {
     const box = el("label", label);
     const control = el(
@@ -154,7 +155,7 @@ const researchSessions = (() => {
           "Session mode",
           [
             ["interactive", "Interactive"],
-            ["autonomous", "Autonomous"],
+            ["autonomous", "Autonomous chat"],
           ],
           "interactive",
         ),
@@ -167,7 +168,7 @@ const researchSessions = (() => {
       ),
       el(
         "small",
-        "After creation, connect a runner on your computer. Your provider receives the session context and workspace files. Leave the question blank to add files first.",
+        "After creation, connect a runner on your computer. Your provider receives the session context and workspace files. Leave the question blank to add files or plan autonomous experiments first.",
       ),
     );
     const fields = f.elements;
@@ -826,6 +827,7 @@ const researchSessions = (() => {
   }
   function session(s) {
     const agent = button("Connect agent", () => connectSession(s), "", "cpu");
+    const loop = sessionLoop(s, { dialog, field, download, busy });
     const head = group(
       "rs-heading",
       group(
@@ -834,6 +836,7 @@ const researchSessions = (() => {
         group(
           "actions",
           agent,
+          loop.control,
           button("Delegate", () => delegate(s), "primary", "graph"),
         ),
       ),
@@ -852,7 +855,7 @@ const researchSessions = (() => {
     const thread = group("rs-thread");
     thread.setAttribute("role", "log");
     thread.setAttribute("aria-label", "Session history");
-    if (!s.messages.length)
+    if (!s.messages.length && !s.loop)
       thread.append(
         group(
           "rs-notice",
@@ -907,7 +910,7 @@ const researchSessions = (() => {
         toast(err.message);
       }
     }
-    if (busy(s)) {
+    if (busy(s) && !s.loop?.active) {
       const state =
         s.status === "running"
           ? "Working"
@@ -931,7 +934,9 @@ const researchSessions = (() => {
           button("Retry", () => change("retry")),
         ),
       );
-    const consolePanel = group("surface rs-console", head, thread);
+    const consolePanel = group("surface rs-console", head);
+    if (loop.panel) consolePanel.append(loop.panel);
+    consolePanel.append(thread);
     if (!busy(s)) consolePanel.append(composer(s));
     const layout = group("rs-layout", consolePanel, sidebar(s));
     layout.dataset.session = s.id;

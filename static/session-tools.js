@@ -80,6 +80,13 @@ function connectSession(session, experiments = false) {
     docker,
     el("span", "Enable isolated Python experiments with Docker"),
   );
+  const autonomy = el("input");
+  autonomy.type = "checkbox";
+  const permission = el("label", null, "rs-check");
+  permission.append(
+    autonomy,
+    el("span", "Allow autonomous experiments within approved budgets"),
+  );
   const setup = group(
     "rs-notice",
     el(
@@ -136,6 +143,8 @@ function connectSession(session, experiments = false) {
   function update() {
     const adapter = session.harness === "custom";
     setup.hidden = !docker.checked;
+    if (!docker.checked) autonomy.checked = false;
+    autonomy.disabled = !docker.checked;
     management.hidden = !persistent();
     running.textContent = persistent()
       ? "Starts at Mac login and reconnects automatically. The session key is stored in your login Keychain. Reinstall with a new key when it expires."
@@ -164,9 +173,10 @@ function connectSession(session, experiments = false) {
             ? ["--companion install"]
             : ["--watch-seconds 3600 --limit 20 --timeout 180"]),
           ...(docker.checked ? ["--allow-experiments"] : []),
+          ...(docker.checked && autonomy.checked ? ["--allow-autonomy"] : []),
         ].join(" ");
   }
-  custom.oninput = docker.onchange = update;
+  custom.oninput = docker.onchange = autonomy.onchange = update;
   mode.onchange = () => {
     if (
       output.value &&
@@ -241,7 +251,7 @@ function connectSession(session, experiments = false) {
     ),
   );
   if (session.harness === "custom") body.append(custom);
-  body.append(allow, setup);
+  body.append(allow, permission, setup);
   if (shared) body.append(group("actions", issue, revoke), reveal);
   body.append(command, group("row", copy, limits), management, error);
   dialog.append(body);

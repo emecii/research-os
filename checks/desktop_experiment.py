@@ -34,7 +34,7 @@ print(f'{n} cases passed')
 """
 
 
-def exercise(base, member, root):
+def connect(base, member, root, title, harness="codex", model="gpt-6.3-astra"):
     client = build_opener(ProxyHandler({}), NoRedirect())
     agent = root / "agent.pyz"
     agent.write_bytes(client.open(base + "/agent.pyz", timeout=15).read())
@@ -61,9 +61,9 @@ def exercise(base, member, root):
     sid = api(
         "",
         dict(
-            title="Demo · Reproducing the odd-number experiment",
-            harness="codex",
-            model="gpt-6.3-astra",
+            title=title,
+            harness=harness,
+            model=model,
         ),
     )["id"]
     print("Session", sid, flush=True)
@@ -94,6 +94,15 @@ def exercise(base, member, root):
             timeout=30,
         )
 
+    assert not json.loads(command("status"))["installed"]
+    return sid, api, post, command
+
+
+def exercise(base, member, root):
+    sid, api, post, command = connect(
+        base, member, root, "Demo · Reproducing the odd-number experiment"
+    )
+
     def complete(rid):
         for _ in range(55):
             run = api(f"/{sid}/experiment/{rid}")
@@ -113,7 +122,6 @@ def exercise(base, member, root):
             time.sleep(1)
         raise TimeoutError(command("status"))
 
-    assert not json.loads(command("status"))["installed"]
     post("file", name="limit.txt", content="24")
     first = post("experiment", script=SCRIPT, files=["limit.txt"])
     token = post("key", persistent=True)["token"]

@@ -173,7 +173,14 @@ function sessionExperiments(session, { dialog, download, busy }) {
             "refresh",
           ),
         );
-        runAction("Cancel run", "cancel-experiment", "danger");
+        if (session.loop?.active) {
+          body.append(
+            el(
+              "small",
+              "Use Stop loop in the session to end this run and all remaining work.",
+            ),
+          );
+        } else runAction("Cancel run", "cancel-experiment", "danger");
       }
       if (run.error) body.append(el("p", run.error, "error"));
       if (typeof run.match === "boolean") {
@@ -257,7 +264,9 @@ function sessionExperiments(session, { dialog, download, busy }) {
             ),
           );
         const replay = runAction("Reproduce run", "replay");
-        replay.disabled = runs.some((r) => r.id !== run.id && active(r));
+        replay.disabled =
+          !!session.loop?.active ||
+          runs.some((r) => r.id !== run.id && active(r));
         if (run.status === "completed") {
           body.append(
             el(
@@ -277,7 +286,7 @@ function sessionExperiments(session, { dialog, download, busy }) {
     }
   }
   const add = button("New run", create, "", "plus");
-  add.disabled = running;
+  add.disabled = running || !!session.loop?.active;
   const card = group(
     "surface rs-block exp-card",
     group("row", el("h3", "Experiments · " + runs.length), add),
@@ -306,6 +315,7 @@ function sessionExperiments(session, { dialog, download, busy }) {
     const history = group("exp-history");
     for (const r of runs) {
       const item = button("", () => inspect(r), "rs-item");
+      item.dataset.experiment = r.id;
       item.append(
         el("span", null, "exp-dot exp-" + r.status),
         group(

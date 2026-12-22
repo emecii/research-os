@@ -30,6 +30,7 @@ jobs:
       - run: PYTHONPATH=. python checks/navigation.py
       - run: PYTHONPATH=. python checks/session_ui.py
       - run: PYTHONPATH=. python checks/experiment_ui.py
+      - run: PYTHONPATH=. python checks/loop_ui.py
       - run: PYTHONPATH=. python checks/professor.py
       - run: PYTHONPATH=. python checks/connect.py
       - run: PYTHONPATH=. python checks/roster.py

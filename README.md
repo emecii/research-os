@@ -4,6 +4,8 @@ An internal research board for delegating CPU tasks to local workers and reviewi
 
 [Start a Codex session and hand it to a Claude collaborator](docs/sessions.md) · [Connect a desktop companion and reproduce experiments](docs/experiments.md)
 
+[Approve an autonomous experiment loop](docs/autonomy.md)
+
 [Product requirements](docs/PRD.md) · [Architecture and pilot guide](docs/design.md) · [Worker contract](docs/worker.md) · [Milestones](https://github.com/emecii/research-os/milestones)
 
 ## Post one research objective

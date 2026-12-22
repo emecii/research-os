@@ -187,6 +187,8 @@ def session_key(db, actor, route, data, shared):
     sessions.schema(db)
     sid = int(m[1])
     row = sessions.owned(db, actor, sid)
+    if m[2] == "disconnect" and sessions.loops.active(row):
+        sessions.loops.owner(db, actor, sid, "loop-stop", {})
     now = time.time()
     db.execute(
         """UPDATE credentials SET revoked=? WHERE revoked IS NULL AND id IN

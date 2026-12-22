@@ -260,7 +260,7 @@ def serve(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--url", default=board_url())
     parser.add_argument(
         "--doctor",
@@ -311,7 +311,14 @@ def main():
         action="store_true",
         help="Run explicitly queued session experiments in Docker",
     )
+    parser.add_argument(
+        "--allow-autonomy",
+        action="store_true",
+        help="Run owner-approved research loops with model calls and sandbox experiments",
+    )
     args = parser.parse_args()
+    if args.allow_autonomy and not args.allow_experiments:
+        parser.error("--allow-autonomy requires --allow-experiments")
     if (args.allow_experiments or args.companion) and (
         not args.session or args.session < 1
     ):

@@ -12,6 +12,7 @@ import time
 
 from lab_access import LOCAL, Problem, digest
 import objectives
+import research_loop as loops
 
 LEASE_SECONDS = 30
 TIMEOUT = 180
@@ -22,6 +23,9 @@ MAX_HISTORY = 128_000
 
 
 def schema(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS autonomy_presence (session INTEGER PRIMARY KEY,worker INTEGER,seen REAL)"
+    )
     db.execute("""CREATE TABLE IF NOT EXISTS research_sessions (
         id INTEGER PRIMARY KEY, project TEXT NOT NULL, owner INTEGER NOT NULL,
         updated REAL NOT NULL, body TEXT NOT NULL)""")
@@ -135,6 +139,7 @@ def _snapshot(db, record):
                 "failed",
                 "The agent disconnected or its lease expired. Reconnect and retry.",
             )
+    loops.sync(db, row)
     return row
 
 
@@ -315,8 +320,11 @@ def _seen(db, sid, worker, now):
     )
 
 
-def _poll(db, row, actor, now):
+def _poll(db, row, actor, now, autonomy=False):
     _seen(db, row["id"], actor["id"], now)
+    managed = loops.active(row)
+    if managed and (not autonomy or row["loop"]["status"] != "thinking"):
+        return {"job": None}
     if row["status"] != "queued":
         return {"job": None}
     objectives.schema(db)
@@ -330,9 +338,13 @@ def _poll(db, row, actor, now):
             "failed",
             "Project daily call limit reached. Retry when capacity is available.",
         )
+        loops.sync(db, row)
         return {"job": None}
     if limits["running"] >= limits["concurrency"]:
         return {"job": None}
+    if managed and not loops.reserve(db, row):
+        return {"job": None}
+    timeout = loops.timeout(row, TIMEOUT) if managed else TIMEOUT
     db.execute("UPDATE allocation SET used=used+1 WHERE project=?", (actor["project"],))
     key = secrets.token_urlsafe(32)
     db.execute(
@@ -343,7 +355,7 @@ def _poll(db, row, actor, now):
             actor["id"],
             digest(key),
             now + LEASE_SECONDS,
-            now + TIMEOUT + 10,
+            now + timeout + 10,
             "",
         ),
     )
@@ -352,10 +364,11 @@ def _poll(db, row, actor, now):
     return {
         "job": dict(
             lease=key,
-            prompt=_prompt(row),
+            prompt=loops.prompt(db, row) if managed else _prompt(row),
+            autonomous=managed,
             harness=row["harness"],
             model=row["model"],
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
     }
 
@@ -371,14 +384,28 @@ def _agent(db, actor, sid, action, data):
     ):
         raise Problem(403, "The agent does not match this workspace")
     now = time.time()
+    if action in ("poll", "experiment-poll"):
+        if data and (set(data) != {"autonomy"} or data["autonomy"] is not True):
+            raise Problem(400, "Invalid poll capability")
+        if data:
+            db.execute(
+                "INSERT OR REPLACE INTO autonomy_presence VALUES(?,?,?)",
+                (sid, actor["id"], now),
+            )
+    if action in ("pulse", "experiment-pulse") and loops.active(row):
+        db.execute(
+            "UPDATE autonomy_presence SET seen=? WHERE session=? AND worker=?",
+            (now, sid, actor["id"]),
+        )
     if action in ("experiment-pulse", "experiment-poll", "experiment-finish"):
         import experiments
 
-        return experiments.agent(db, actor, sid, action, data)
+        result = experiments.agent(db, actor, sid, action, data, row)
+        if action == "experiment-finish":
+            loops.sync(db, row)
+        return result
     if action == "poll":
-        if data:
-            raise Problem(400, "Poll with an empty object")
-        return _poll(db, row, actor, now)
+        return _poll(db, row, actor, now, bool(data))
     lease = db.execute(
         "SELECT digest,deadline FROM session_leases WHERE session=? AND worker=? AND expires>?",
         (sid, actor["id"], now),
@@ -405,6 +432,7 @@ def _agent(db, actor, sid, action, data):
         return {"active": True}
     if action == "fail" and set(data) == {"lease", "message"}:
         _interrupt(db, row, "failed", _text(data["message"], "error", 1000))
+        loops.sync(db, row)
         return {"ok": True}
     if (
         action != "finish"
@@ -412,6 +440,8 @@ def _agent(db, actor, sid, action, data):
         or type(data.get("done")) is not bool
     ):
         raise Problem(400, "Invalid turn response")
+    if loops.active(row):
+        return loops.finish(db, row, data)
     _merge_files(row, data.get("files", []))
     reply = append_message(row, "assistant", data.get("text"))
     reply.update(harness=row["harness"], model=row["model"])
@@ -449,6 +479,14 @@ def dispatch(db, actor, route, data):
                     (time.time() - LEASE_SECONDS,),
                 )
             }
+        enabled = {
+            sid
+            for sid, wid in db.execute(
+                "SELECT session,worker FROM autonomy_presence WHERE seen>?",
+                (time.time() - LEASE_SECONDS,),
+            )
+            if sid in connected and _valid_worker(db, wid)
+        }
         rows = []
         for (body,) in db.execute(
             "SELECT body FROM research_sessions WHERE project=? AND owner=? ORDER BY updated DESC,id DESC",
@@ -456,6 +494,7 @@ def dispatch(db, actor, route, data):
         ).fetchall():
             row = _snapshot(db, body)
             row["connected"] = row["id"] in connected
+            row["autonomy_connected"] = row["id"] in enabled
             import experiments
 
             experiments.decorate(db, row)
@@ -470,6 +509,9 @@ def dispatch(db, actor, route, data):
 
         return experiments.owner(db, actor, int(experiment[1]), experiment[2], data)
     match = re.fullmatch(r"/api/sessions/([0-9]{1,18})/([a-z-]+)", route)
+    if match and match[2] == "loop-history" and data is None:
+        _member(actor)
+        return loops.owner(db, actor, int(match[1]), match[2], data)
     if not match or not isinstance(data, dict):
         raise Problem(404, "Unknown session route")
     sid = int(match[1])
@@ -485,4 +527,11 @@ def dispatch(db, actor, route, data):
     ):
         return _agent(db, actor, sid, action, data)
     _member(actor)
-    return _edit(db, owned(db, actor, sid), action, data)
+    if action in ("loop-start", "loop-stop"):
+        return loops.owner(db, actor, sid, action, data)
+    row = owned(db, actor, sid)
+    if loops.active(row):
+        if action == "stop" and data == {}:
+            return loops.owner(db, actor, sid, "loop-stop", {})
+        raise Problem(409, "Stop the autonomous loop before changing this workspace")
+    return _edit(db, row, action, data)

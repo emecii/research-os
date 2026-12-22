@@ -86,6 +86,23 @@ def unpack(text):
     return dict(text=body, files=files, done=done)
 
 
+def _autonomy_enabled(args):
+    return getattr(args, "allow_experiments", False) and getattr(
+        args, "allow_autonomy", False
+    )
+
+
+def _check_job(args, job, maximum):
+    """Apply local consent and runtime limits before invoking either executable."""
+    autonomous = job.get("autonomous", False)
+    if type(autonomous) is not bool or (autonomous and not _autonomy_enabled(args)):
+        raise ValueError("Autonomous execution requires local approval")
+    timeout = job.get("timeout")
+    if type(timeout) is not int or not 1 <= timeout <= maximum:
+        raise ValueError("Invalid assignment timeout")
+    return autonomous, timeout
+
+
 def run_turn(args, job, post):
     lease = job["lease"]
     partial = ""
@@ -101,8 +118,9 @@ def run_turn(args, job, post):
     try:
         if job["model"] != args.model or job["harness"] != args.harness:
             raise ValueError("Mismatched assignment")
+        autonomous, timeout = _check_job(args, job, 180)
         pulse()
-        timeout = min(args.timeout, job["timeout"])
+        timeout = min(args.timeout, timeout)
         if args.harness == "custom":
             text = worker.invoke(
                 [str(args.executable.resolve())],
@@ -123,12 +141,22 @@ def run_turn(args, job, post):
                         "--include-partial-messages",
                     ]
                 )
-            stream = Stream(args.harness, pulse)
+            # Structured proposals are private until the board validates the
+            # complete response. Keep cancellation heartbeats free of draft JSON.
+            stream = Stream(args.harness, (lambda _: None) if autonomous else pulse)
             worker.invoke(
                 command, job["prompt"], timeout, heartbeat=pulse, on_chunk=stream.feed
             )
             text = stream.finish()
-        result = unpack(text)
+            if autonomous and args.harness == "codex" and stream.parts:
+                # A Codex progress message may precede its final JSON response.
+                text = next(reversed(stream.parts.values()))
+        if autonomous:
+            if not isinstance(text, str) or not text.strip() or len(text) > 64000:
+                raise ValueError("Invalid autonomous response")
+            result = dict(text=text, files=[], done=True)
+        else:
+            result = unpack(text)
         pulse()
         post("finish", dict(lease=lease, **result))
     except (Exception, KeyboardInterrupt):
@@ -145,16 +173,23 @@ def run_turn(args, job, post):
         raise
 
 
-def experiment_turn(job, post):
+def experiment_turn(args, job, post):
     import sandbox_run
 
+    def pulse():
+        worker.stopped(args)
+        if not post("experiment-pulse", dict(lease=job["lease"])).get("active"):
+            raise RuntimeError("Experiment interrupted")
+
     try:
-        if job["image_digest"] != sandbox_run.IMAGE:
+        _, timeout = _check_job(args, job, 20)
+        if not args.allow_experiments or job["image_digest"] != sandbox_run.IMAGE:
             raise ValueError("Image mismatch")
+        pulse()
         result = sandbox_run.run_experiment(
             [{"name": "experiment.py", "content": job["script"]}, *job["inputs"]],
-            timeout=20,
-            heartbeat=lambda: post("experiment-pulse", dict(lease=job["lease"])),
+            timeout=timeout,
+            heartbeat=pulse,
         )
     except Exception:
         post(
@@ -184,6 +219,7 @@ def serve(args, request, version):
     def post(action, body):
         return request(args.url, f"sessions/{args.session}/{action}", body)
 
+    capabilities = {"autonomy": True} if _autonomy_enabled(args) else {}
     completed = 0
     end = time.monotonic() + args.watch_seconds
     print(
@@ -192,13 +228,13 @@ def serve(args, request, version):
     while completed < args.limit and (not args.watch_seconds or time.monotonic() < end):
         worker.stopped(args)
         if getattr(args, "allow_experiments", False):
-            experiment = post("experiment-poll", {})["job"]
+            experiment = post("experiment-poll", capabilities)["job"]
             if experiment:
-                experiment_turn(experiment, post)
+                experiment_turn(args, experiment, post)
                 completed += 1
                 print(f"Submitted experiment {experiment['id']}", flush=True)
                 continue
-        job = post("poll", {})["job"]
+        job = post("poll", capabilities)["job"]
         if job:
             run_turn(args, job, post)
             completed += 1

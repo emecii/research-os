@@ -121,6 +121,10 @@ def owner(db, actor, sid, action, data):
     expire(db, sid)
     if action.startswith("experiment/") and data is None:
         return detail(db, sid, int(action.split("/")[1]))
+    import research_loop as loops
+
+    if loops.active(row):
+        raise Problem(409, "Stop the autonomous loop before changing experiments")
     if not isinstance(data, dict):
         raise Problem(400, "Expected a run request")
     parent = None
@@ -239,7 +243,7 @@ def validate(result):
     return {**result, "files": sorted(outputs, key=lambda f: f["name"])}
 
 
-def agent(db, actor, sid, action, data):
+def agent(db, actor, sid, action, data, row):
     schema(db)
     expire(db, sid)
     now = time.time()
@@ -248,7 +252,7 @@ def agent(db, actor, sid, action, data):
     db.execute(
         "INSERT OR REPLACE INTO experiment_presence VALUES(?,?,?)", (sid, worker, now)
     )
-    if action == "experiment-poll" and data == {}:
+    if action == "experiment-poll":
         hit = db.execute(
             "SELECT id,source FROM experiments WHERE session=? AND status='queued'",
             (sid,),
@@ -256,12 +260,26 @@ def agent(db, actor, sid, action, data):
         if not hit:
             return {"job": None}
         rid, source = hit
+        source = json.loads(source)
+        if source.get("autonomous"):
+            import research_loop as loops
+
+            if (
+                not data.get("autonomy")
+                or not loops.active(row)
+                or row["loop"]["id"] != source["loop_id"]
+            ):
+                return {"job": None}
+            source["timeout"] = loops.timeout(row, 20)
+            db.execute(
+                "UPDATE experiments SET source=? WHERE id=?", (json.dumps(source), rid)
+            )
         key = secrets.token_urlsafe(32)
         db.execute(
             "UPDATE experiments SET worker=?,lease=?,deadline=?,status='running' WHERE id=?",
             (worker, digest(key), now + 90, rid),
         )
-        return {"job": dict(id=rid, lease=key, **json.loads(source))}
+        return {"job": dict(id=rid, lease=key, **source)}
     key = data.get("lease")
     if not isinstance(key, str) or len(key) != 43 or not key.isascii():
         raise Problem(400, "Invalid lease")
