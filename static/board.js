@@ -1,36 +1,77 @@
 "use strict";
-
-const $ = (selector) => document.querySelector(selector);
+const $ = (s) => document.querySelector(s);
 const labels = {
   all: "All tasks",
-  open: "Open",
-  running: "Running",
   review: "Needs review",
+  running: "Running",
+  open: "Open",
   accepted: "Accepted",
+  cancelled: "Cancelled",
 };
-let tasks = [],
-  filter = "all",
-  selected = null,
-  snapshot = "",
-  request = 0;
-
-// Treat everything supplied by a worker as plain text, including Markdown.
+const views = {
+  all: ["Research board", "board"],
+  review: ["Review queue", "review"],
+  accepted: ["Findings", "book"],
+  feed: ["Activity", "pulse"],
+};
+const paths = {
+  board: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  review: "M9 4H5v17h14V4h-4 M9 2h6v5H9z M8 14l3 3 5-6",
+  book: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15",
+  pulse: "M2 12h5l3-9 4 18 3-9h5",
+  plus: "M12 5v14M5 12h14",
+  search: "M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+  out: "M10 3H3v18h7 M9 12h12m-5-5 5 5-5 5",
+  refresh: "M20 10a8 8 0 1 0-1 7 M20 4v6h-6",
+  run: "M6 3l15 9-15 9z",
+  cpu: "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
+  worker: "M4 5h16v14H4z M8 9l3 3-3 3M14 15h2",
+  download: "M12 2v13m-5-5 5 5 5-5 M4 16v5h16v-5",
+  sort: "M4 6h12 M4 12h8 M4 18h4 M18 10v10m-4-4 4 4 4-4",
+  check: "M4 12l5 5L20 6",
+  note: "M4 3h16v14h-9l-6 4v-4H4z M8 8h8M8 12h5",
+};
+function icon(key, size = 17) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({
+    viewBox: "0 0 24 24",
+    width: size,
+    height: size,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.8,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  }))
+    svg.setAttribute(k, v);
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", paths[key]);
+  svg.append(path);
+  return svg;
+}
 function el(tag, text, cls) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
 }
-function row(...nodes) {
-  const line = el("div", null, "row");
-  line.append(...nodes);
-  return line;
+function group(cls, ...children) {
+  const e = el("div", null, cls);
+  e.append(...children);
+  return e;
 }
-function taskHeader(t) {
-  return row(
-    el("span", "RES-" + String(t.id).padStart(4, "0"), "ref"),
-    el("span", labels[t.status], "badge " + t.status),
-  );
+function button(label, fn, cls, ico) {
+  const b = el("button", label, cls);
+  b.type = "button";
+  b.onclick = fn;
+  if (ico) b.prepend(icon(ico));
+  return b;
+}
+function submit(label, cls) {
+  const b = el("button", label, cls);
+  b.type = "submit";
+  return b;
 }
 function date(at) {
   return new Date(at).toLocaleString(undefined, {
@@ -38,245 +79,697 @@ function date(at) {
     timeStyle: "short",
   });
 }
+const code = (t) => "RES-" + String(t.id).padStart(4, "0");
+const badge = (t) => el("span", labels[t.status], "badge " + t.status);
+const ref = (t) => el("span", code(t), "ref");
+const key = "research-os-token";
+let actor,
+  token = sessionStorage.getItem(key) || "",
+  tasks = [],
+  view = "all",
+  selected = null,
+  tab = "Overview",
+  latest = true,
+  snapshot = "",
+  version = 0,
+  timer;
+const drafts = new Map();
+const canWrite = () => actor.role !== "worker",
+  lead = () => actor.role === "lead";
+function toast(text) {
+  $("#toast").textContent = text;
+  $("#toast").hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("#toast").hidden = true), 3500);
+}
+function signOut() {
+  sessionStorage.removeItem(key);
+  window.location.reload();
+}
 async function api(path, body) {
-  const response = await fetch(
-    "/api/tasks" + path,
-    body
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : { cache: "no-store" },
-  );
+  const headers = {};
+  if (token) headers.Authorization = "Bearer " + token;
+  if (body) headers["Content-Type"] = "application/json";
+  const response = await fetch("/api/" + path, {
+    cache: "no-store",
+    headers,
+    method: body ? "POST" : "GET",
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: "error",
+  });
+  if (response.status === 401) {
+    if (actor) signOut();
+    $("#connecting").hidden = true;
+    $("#login").hidden = false;
+    $("#token").focus();
+    throw new Error(token ? "The token is invalid or expired." : "");
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
 }
-
-function render() {
-  const empty = tasks.length === 0;
-  $("#board").hidden = empty;
-  $("#welcome").hidden = !empty;
-  $("#filters").hidden = empty;
-  $("#filters").replaceChildren();
-  for (const [key, label] of Object.entries(labels)) {
-    const count = tasks.filter((t) => key === "all" || t.status === key).length;
-    const button = el("button", label);
-    button.append(el("span", count, "count"));
-    button.setAttribute("aria-pressed", key === filter);
-    button.onclick = () => {
-      filter = key;
-      render();
-    };
-    $("#filters").append(button);
+async function connect() {
+  $("#retry").hidden = true;
+  try {
+    actor = await api("session");
+    if (token) sessionStorage.setItem(key, token);
+    $("#project").textContent =
+      actor.project === "local" ? "Local workspace" : actor.project;
+    $("#person").textContent = actor.name;
+    $("#avatar").textContent = actor.name.slice(0, 1).toUpperCase();
+    $("#role").textContent =
+      { lead: "Lab lead", worker: "Worker", researcher: "Researcher" }[
+        actor.role
+      ] || actor.role;
+    $("#logout").hidden = !token;
+    $("#create").hidden = !canWrite();
+    $("#sample").hidden = !lead();
+    $("#app").hidden = false;
+    $("#entry").hidden = true;
+    $("#token").value = "";
+    await refresh(true);
+  } catch (e) {
+    if (!$("#login").hidden) {
+      $("#login .error").textContent = e.message;
+      sessionStorage.removeItem(key);
+    } else {
+      $("#connecting").textContent =
+        "The workspace is unavailable. " + e.message;
+      $("#retry").hidden = false;
+    }
   }
-  const query = $("#search").value.trim().toLowerCase();
-  const visible = tasks.filter(
+}
+async function refresh(force = false) {
+  const seq = ++version;
+  try {
+    const data = await api("tasks");
+    if (seq !== version) return;
+    const hash = JSON.stringify(data);
+    if (force || hash !== snapshot) {
+      tasks = data;
+      snapshot = hash;
+      render();
+    }
+    $("#connection").textContent = "Live · CPU workspace";
+    $("#connection").className = "online";
+    $("#failure").hidden = true;
+  } catch (e) {
+    if (seq !== version) return;
+    $("#connection").textContent = "Disconnected";
+    $("#connection").className = "";
+    $("#failure").hidden = false;
+    $("#failure").textContent =
+      "Refresh failed. Retrying shortly. " + e.message;
+  }
+}
+function navigate(next, id = null) {
+  view = next;
+  selected = id;
+  tab = "Overview";
+  $("#search").value = "";
+  $("#filter").value = "all";
+  render();
+  $("#list").scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+function count(status) {
+  return tasks.filter((t) => status === "all" || t.status === status).length;
+}
+function render() {
+  $("#views").replaceChildren();
+  for (const [id, [label, ico]] of Object.entries(views)) {
+    const b = button(label, () => navigate(id), "", ico);
+    b.setAttribute("aria-current", view === id);
+    if (id === "review" && count(id)) b.append(el("span", count(id), "count"));
+    $("#views").append(b);
+  }
+  $("#page-title").textContent = views[view][0];
+  const available = tasks.filter(
+    (t) => view === "all" || view === "feed" || t.status === view,
+  );
+  $("#feed").hidden = !available.length || view !== "feed";
+  $("#content").hidden = !available.length || view === "feed";
+  $("#zero").hidden = !!available.length;
+  if (!available.length) {
+    const [title, hint] = {
+      review: [
+        "Review queue clear",
+        "Submitted findings will appear here when a worker finishes a task.",
+      ],
+      accepted: [
+        "No accepted findings yet",
+        "Accepted results and their evidence will appear here.",
+      ],
+      feed: [
+        "No activity yet",
+        "Project updates will appear as soon as the first task is posted.",
+      ],
+    }[view] || [
+      "Start with a research question",
+      canWrite()
+        ? "Post a brief with clear success criteria. A compatible CPU worker can claim it and submit findings for review."
+        : "No tasks have been posted to this project yet.",
+    ];
+    $("#zero h2").textContent = title;
+    $("#zero p").textContent = hint;
+    const actions = $("#zero .actions");
+    actions.replaceChildren();
+    if (view !== "all")
+      actions.append(button("View research board", () => navigate("all")));
+    else if (canWrite()) {
+      actions.append(button("Post first task", compose, "primary", "plus"));
+      if (lead()) actions.append(button("Run CPU example", runDemo, "", "run"));
+    }
+    return;
+  }
+  if (view === "feed") return renderFeed();
+  $("#filter").hidden = view !== "all";
+  const query = $("#search").value.trim().toLowerCase(),
+    filter = $("#filter").value;
+  const rows = available.filter(
     (t) =>
       (filter === "all" || t.status === filter) &&
       [
+        code(t),
         t.title,
-        t.description,
         t.worker,
+        t.description,
         t.model,
-        "RES-" + String(t.id).padStart(4, "0"),
+        t.findings,
+        ...t.criteria,
       ]
         .join(" ")
         .toLowerCase()
         .includes(query),
   );
-  const current = visible.find((t) => t.id === selected) || visible[0];
+  if (!latest) rows.reverse();
+  const current = rows.find((t) => t.id === selected) || rows[0];
+  if (selected !== current?.id) tab = "Overview";
   selected = current?.id;
+  $("#result-count").textContent =
+    rows.length + " task" + (rows.length === 1 ? "" : "s");
+  $("#sort").replaceChildren(icon("sort", 14), latest ? "Newest" : "Oldest");
   $("#list").replaceChildren();
-  for (const task of visible) {
-    const button = el("button", null, "task");
-    button.append(
-      taskHeader(task),
-      el("strong", task.title),
-      el(
-        "span",
-        task.worker || (task.model === "any" ? "Any model" : task.model),
+  for (const t of rows) {
+    const b = button(
+      "",
+      () => {
+        selected = t.id;
+        tab = "Overview";
+        render();
+        focusDetail();
+      },
+      "task",
+    );
+    b.setAttribute("aria-current", t.id === selected);
+    const at = t.events.at(-1)?.at;
+    b.append(
+      group("row", ref(t), badge(t)),
+      el("strong", t.title),
+      group(
         "meta",
+        metric(
+          t.worker ? "worker" : "cpu",
+          t.worker || (t.model === "any" ? "Any model" : t.model),
+        ),
+        el(
+          "time",
+          at
+            ? new Date(at).toLocaleDateString(undefined, {
+                month: "short",
+                day: "numeric",
+              })
+            : "",
+        ),
       ),
     );
-    button.setAttribute("aria-current", task.id === selected);
-    button.onclick = () => {
-      selected = task.id;
-      render();
-      $("#detail").focus({ preventScroll: true });
-      if (matchMedia("(max-width:750px)").matches)
-        $("#detail").scrollIntoView();
-    };
-    $("#list").append(button);
+    $("#list").append(b);
   }
   if (!current) {
     $("#list").append(el("p", "No matching tasks", "empty"));
     $("#detail").replaceChildren(
-      el("p", "Change the filter or search to show more tasks.", "muted"),
+      el("p", "Try a different search or status filter.", "muted"),
     );
     $("#detail").removeAttribute("data-task");
     return;
   }
-  renderDetails(current);
+  renderDetail(current);
 }
-
-function report(data) {
-  const block = el("section", null, "findings");
-  block.append(el("h3", "Findings"), el("p", data.findings, "copy"));
-  if (data.artifacts?.length) block.append(el("h3", "Artifacts"));
-  for (const url of data.artifacts || []) {
+function focusDetail() {
+  $("#detail").focus({ preventScroll: true });
+  if (matchMedia("(max-width:760px)").matches) $("#detail").scrollIntoView();
+}
+function metric(ico, text) {
+  const s = el("span", text);
+  s.prepend(icon(ico, 14));
+  return s;
+}
+function eventText(e) {
+  return [e.actor, e.kind === "comment" ? "Comment" : null, e.message]
+    .filter(Boolean)
+    .join(" · ");
+}
+function renderFeed() {
+  const feed = $("#feed");
+  feed.replaceChildren();
+  const events = tasks
+    .flatMap((t) => t.events.map((e) => ({ t, e })))
+    .sort((a, b) => b.e.at.localeCompare(a.e.at));
+  for (const { t, e } of events) {
+    const b = button(
+      "",
+      () => {
+        navigate("all", t.id);
+        tab = "Activity";
+        renderDetail(t);
+        focusDetail();
+      },
+      "activity",
+    );
+    b.append(
+      ref(t),
+      group("", el("strong", eventText(e)), el("small", t.title)),
+      el("time", date(e.at)),
+    );
+    feed.append(b);
+  }
+}
+function report(item) {
+  const box = el("section", null, "findings"),
+    heading = el("h3", "Findings");
+  heading.prepend(icon("book"));
+  box.append(heading, el("p", item.findings, "copy"));
+  for (const url of item.artifacts || []) {
     if (!/^https?:\/\//i.test(url)) continue;
     const link = el("a", url);
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    const line = el("p");
-    line.append(link);
-    block.append(line);
+    box.append(link);
   }
-  return block;
+  return box;
 }
-
-function renderDetails(t) {
-  const detail = $("#detail");
-  const key = JSON.stringify(t);
-  if (detail.dataset.task === key) return;
-  detail.dataset.task = key;
-  const metadata = el("div", null, "meta");
-  metadata.append(
-    el("span", "CPU"),
-    el("span", "Required model · " + t.model),
-    el("span", t.worker ? "Worker · " + t.worker : "Awaiting worker"),
+function renderDetail(t) {
+  const detail = $("#detail"),
+    hash = JSON.stringify([t, tab]);
+  if (detail.dataset.task === hash) return;
+  const active = detail.contains(document.activeElement)
+    ? document.activeElement
+    : null;
+  detail.dataset.task = hash;
+  const meta = group(
+    "meta",
+    metric("cpu", "CPU · " + (t.model === "any" ? "Any model" : t.model)),
   );
-  const list = el("ul", null, "criteria");
-  for (const criterion of t.criteria) list.append(el("li", criterion));
+  if (t.worker) meta.append(metric("worker", t.worker));
+  if (t.events[0]) meta.append(el("span", "Posted " + date(t.events[0].at)));
+  const tabs = group("tabs");
+  for (const name of ["Overview", "Evidence", "Activity"]) {
+    const b = button(name, () => {
+      tab = name;
+      renderDetail(t);
+    });
+    b.setAttribute("aria-pressed", tab === name);
+    tabs.append(b);
+  }
+  const panel = group("stack");
   detail.replaceChildren(
-    taskHeader(t),
+    group("row", ref(t), badge(t)),
     el("h2", t.title),
-    metadata,
-    el("h3", "Research instructions"),
-    el("p", t.description, "copy"),
-    el("h3", "Success criteria"),
-    list,
+    meta,
+    tabs,
+    panel,
   );
-  if (t.findings) detail.append(report(t));
-  if (t.status === "review") detail.append(reviewForm(t.id));
-  const history = (t.submissions || []).slice(0, t.findings ? -1 : undefined);
-  for (const item of history.reverse()) {
-    const prior = el("details");
-    prior.append(
-      el(
-        "summary",
-        "Earlier submission · " + item.worker + " · " + date(item.at),
+  if (tab === "Evidence") return files(t, panel);
+  if (tab === "Activity") {
+    if (canWrite()) panel.append(noteForm(t, false));
+    const list = el("ol", null, "timeline");
+    for (const e of [...t.events].reverse()) {
+      const li = el("li", eventText(e), "event");
+      li.append(el("time", date(e.at)));
+      list.append(li);
+    }
+    panel.append(list);
+  } else {
+    const diagram = window.campaignView?.(t);
+    if (diagram) panel.append(diagram);
+    if (t.findings) panel.append(report(t));
+    const criteria = el("ul", null, "criteria");
+    for (const c of t.criteria) criteria.append(el("li", c));
+    const brief = group(
+      "stack",
+      group(
+        "",
+        el("h3", "Research instructions"),
+        el("p", t.description, "copy"),
       ),
-      report(item),
+      group("", el("h3", "Success criteria"), criteria),
     );
-    detail.append(prior);
+    panel.append(brief);
+    if (t.status === "review" && lead()) panel.append(noteForm(t, true));
+    for (const item of (t.submissions || [])
+      .slice(0, t.findings ? -1 : undefined)
+      .reverse()) {
+      const d = el("details");
+      d.append(
+        el(
+          "summary",
+          "Earlier submission · " + item.worker + " · " + date(item.at),
+        ),
+        report(item),
+      );
+      panel.append(d);
+    }
+    if (lead() && ["open", "running", "review"].includes(t.status))
+      panel.append(
+        group(
+          "actions",
+          button("Cancel task", () => cancelTask(t), "text-btn"),
+        ),
+      );
   }
-  const timeline = el("section", null, "timeline");
-  const events = el("ol");
-  for (const event of [...t.events].reverse()) {
-    const item = el("li", event.message, "event");
-    item.append(el("time", date(event.at)));
-    events.append(item);
+  if (
+    active?.tagName === "TEXTAREA" &&
+    active.id &&
+    panel.querySelector("#" + active.id)
+  ) {
+    const note = panel.querySelector("#" + active.id);
+    note.focus({ preventScroll: true });
+    note.setSelectionRange(active.selectionStart, active.selectionEnd);
   }
-  timeline.append(el("h3", "Activity"), events);
-  detail.append(timeline);
 }
-
-function reviewForm(id) {
+function noteForm(t, review) {
   const form = el("form");
-  form.id = "review";
-  const label = el("label", "Review feedback");
+  form.id = review ? "review" : "comment";
+  const label = el("label", review ? "Review feedback" : "Add a comment");
   const note = el("textarea");
   note.required = true;
   note.maxLength = 4096;
-  note.placeholder =
-    "Explain your decision or what the next run should change.";
+  note.rows = 2;
+  note.placeholder = review
+    ? "Explain your decision or request a change."
+    : "Share an update or ask a question.";
+  note.id = form.id + "-" + t.id;
+  note.value = drafts.get(note.id) || "";
+  note.oninput = () => drafts.set(note.id, note.value);
   label.append(note);
-  const error = el("p", "", "error");
+  const error = el("div", "", "error");
   error.setAttribute("role", "alert");
-  const reopen = el("button", "Reopen task", "secondary");
-  const accept = el("button", "Accept findings", "primary");
-  form.append(label, error, row(reopen, accept));
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (!note.value.trim()) return (error.textContent = "Enter your feedback.");
-    accept.disabled = reopen.disabled = true;
+  const ok = submit(review ? "Accept findings" : "Post comment", "primary");
+  ok.prepend(icon(review ? "check" : "note"));
+  const actions = group("actions");
+  if (review) actions.append(submit("Reopen task"));
+  actions.append(ok);
+  form.append(label, error, actions);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const message = note.value.trim();
+    if (!message) return (error.textContent = "Please enter a note.");
+    const action = review
+      ? e.submitter === ok
+        ? "accept"
+        : "reopen"
+      : "comment";
+    for (const b of actions.children) b.disabled = true;
     try {
-      await api(
-        "/" + id + (event.submitter === accept ? "/accept" : "/reopen"),
-        { message: note.value.trim() },
-      );
-      filter = "all";
+      await api("tasks/" + t.id + "/" + action, { message });
+      drafts.delete(note.id);
+      note.value = "";
+      if (review) {
+        $("#filter").value = "all";
+        if (view !== "review") view = "all";
+      }
       await refresh(true);
-    } catch (e) {
-      error.textContent = e.message;
+      toast(
+        {
+          accept: "Findings accepted",
+          reopen: "Task reopened",
+          comment: "Comment posted",
+        }[action],
+      );
+    } catch (err) {
+      error.textContent = err.message;
     } finally {
-      accept.disabled = reopen.disabled = false;
+      for (const b of actions.children) b.disabled = false;
     }
   };
   return form;
 }
-
-async function refresh(force = false) {
-  const seq = ++request;
-  try {
-    const result = await api("");
-    if (seq !== request) return;
-    const next = JSON.stringify(result);
-    if (force || snapshot !== next) {
-      tasks = result;
-      render();
-      snapshot = next;
+async function files(t, panel) {
+  const path = "tasks/" + t.id + "/files",
+    error = el("div", "", "error");
+  error.setAttribute("role", "alert");
+  const list = group("");
+  panel.append(
+    group(
+      "",
+      el("h3", "Evidence files"),
+      el(
+        "p",
+        "Each upload creates a permanent copy. Files are shared with this project.",
+        "copy",
+      ),
+    ),
+    error,
+    list,
+  );
+  if (canWrite() && !["accepted", "cancelled"].includes(t.status)) {
+    const input = el("input");
+    input.type = "file";
+    input.required = true;
+    const label = el("label", "Attach a file · 350 KiB maximum");
+    label.append(input);
+    const form = el("form"),
+      upload = submit("Upload evidence", "primary");
+    form.append(label, group("actions", upload));
+    panel.insertBefore(form, error);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const file = input.files[0];
+      if (!file || !file.size || file.size > 350 * 1024)
+        return (error.textContent = "Choose a nonempty file up to 350 KiB.");
+      upload.disabled = true;
+      error.textContent = "";
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let raw = "";
+        for (let i = 0; i < bytes.length; i += 8192)
+          raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        await api(path, { name: file.name, content: btoa(raw) });
+        form.reset();
+        toast("Evidence uploaded");
+        await load();
+        await refresh(true);
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        upload.disabled = false;
+      }
+    };
+  }
+  async function load() {
+    try {
+      const items = await api(path);
+      list.replaceChildren();
+      if (!items.length)
+        list.append(el("p", "No files attached yet.", "empty"));
+      for (const file of items) {
+        const download = button(
+          "",
+          async () => {
+            download.disabled = true;
+            try {
+              const data = await api(path + "/" + file.id);
+              const bytes = Uint8Array.from(atob(data.content), (c) =>
+                c.charCodeAt(0),
+              );
+              const a = el("a");
+              a.download = file.name;
+              a.href = URL.createObjectURL(
+                new Blob([bytes], { type: "application/octet-stream" }),
+              );
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            } catch (err) {
+              error.textContent = err.message;
+            } finally {
+              download.disabled = false;
+            }
+          },
+          "",
+          "download",
+        );
+        download.setAttribute("aria-label", "Download " + file.name);
+        const digest = el("details");
+        digest.append(el("summary", "SHA-256"), el("small", file.sha256));
+        list.append(
+          group(
+            "file",
+            group(
+              "",
+              el("strong", file.name),
+              el(
+                "small",
+                file.size + " bytes · " + file.author + " · " + date(file.at),
+              ),
+            ),
+            download,
+          ),
+          digest,
+        );
+      }
+    } catch (err) {
+      error.textContent = err.message;
     }
-    $("#connection").textContent = "Local workspace";
-    $("#connection").className = "online";
-    $("#failure").hidden = true;
+  }
+  await load();
+}
+function cancelTask(t) {
+  const dialog = $("#cancel-dialog"),
+    form = $("#cancel-form"),
+    error = form.querySelector(".error");
+  form.reset();
+  error.textContent = "";
+  dialog.showModal();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const message = form.querySelector("textarea").value.trim();
+    if (!message) return (error.textContent = "Enter a cancellation reason.");
+    e.submitter.disabled = true;
+    try {
+      await api("tasks/" + t.id + "/cancel", { message });
+      dialog.close();
+      await refresh(true);
+      toast("Task cancelled");
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      e.submitter.disabled = false;
+    }
+  };
+}
+function setRecipe() {
+  const immediate = $("#recipe").value === "compare";
+  $("#samples").hidden = !immediate;
+  for (const el of document.querySelectorAll("#samples textarea")) el.disabled = !immediate;
+  for (const name of ["description", "criteria", "model"]) {
+    const el = $("#new-task").elements.namedItem(name);
+    el.disabled = immediate;
+    el.closest("label").hidden = immediate;
+  }
+  $("#new-task button.primary").textContent = immediate ? "Run comparison" : "Post task";
+}
+$("#recipe").onchange = setRecipe;
+function compose() {
+  $("#recipe-label").hidden = !lead();
+  setRecipe();
+  $("#composer").showModal();
+}
+async function showTask(task) {
+  navigate("all", task.id);
+  selected = task.id;
+  await refresh(true);
+  focusDetail();
+}
+async function runDemo() {
+  if ($("#sample").disabled) return;
+  $("#sample").disabled = true;
+  try {
+    const task = await api("demo", {});
+    await showTask(task);
+    toast("CPU example ready for review");
   } catch (e) {
-    if (seq !== request) return;
-    $("#connection").textContent = "Disconnected";
-    $("#connection").className = "";
-    $("#failure").hidden = false;
-    $("#failure").textContent =
-      "Unable to refresh the board. Retrying shortly. " + e.message;
+    toast(e.message);
+  } finally {
+    $("#sample").disabled = false;
   }
 }
-
-$("#search").oninput = render;
-$("#create").onclick = $("#first").onclick = () => $("#composer").showModal();
-$("#close").onclick = () => $("#composer").close();
-$("#new-task").onsubmit = async (event) => {
-  event.preventDefault();
-  const form = event.target;
-  const data = Object.fromEntries(new FormData(form));
-  for (const field in data) data[field] = data[field].trim();
-  const error = form.querySelector(".error");
+$("#new-task").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = e.target,
+    data = Object.fromEntries(new FormData(form)),
+    error = form.querySelector(".error");
+  for (const k in data) data[k] = data[k].trim();
   error.textContent = "";
-  if (Object.values(data).some((value) => !value))
+  if (Object.values(data).some((v) => !v))
     return (error.textContent = "Complete all fields.");
-  data.criteria = data.criteria
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  event.submitter.disabled = true;
+  const immediate = $("#recipe").value === "compare";
+  if (immediate) {
+    for (const name of ["baseline", "candidate"]) {
+      const values = data[name].split(/[,\s]+/);
+      if (values.length < 3 || values.length > 256 ||
+          values.some(v => !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v) || Math.abs(Number(v)) > 1e12)) {
+        error.textContent = "Enter 3–256 numbers per group, with magnitude at most 10¹².";
+        return;
+      }
+      data[name] = values.map(Number);
+    }
+  } else {
+    data.criteria = data.criteria.split("\n").map(line => line.trim()).filter(Boolean);
+  }
+  e.submitter.disabled = true;
   try {
-    const task = await api("", data);
-    selected = task.id;
-    filter = "all";
-    $("#search").value = "";
+    const task = await api(immediate ? "compare" : "tasks", data);
     $("#composer").close();
     form.reset();
-    await refresh(true);
-    $("#list").scrollTop = 0;
-  } catch (e) {
-    error.textContent = e.message;
+    await showTask(task);
+    toast(immediate ? "Comparison ready for review" : "Task posted");
+  } catch (err) {
+    error.textContent = err.message;
   } finally {
-    event.submitter.disabled = false;
+    e.submitter.disabled = false;
   }
 };
-refresh();
+for (const [id, label] of Object.entries(labels))
+  $("#filter").add(new Option(label, id));
+for (const [id, ico] of Object.entries({
+  refresh: "refresh",
+  create: "plus",
+  sample: "run",
+  logout: "out",
+}))
+  $("#" + id).prepend(icon(ico));
+$(".search").prepend(icon("search", 15));
+$("#search").oninput = $("#filter").onchange = render;
+$("#sort").onclick = () => {
+  latest = !latest;
+  render();
+  $("#list").scrollTop = 0;
+};
+$("#refresh").onclick = async () => {
+  $("#refresh").disabled = true;
+  $("#detail").removeAttribute("data-task");
+  await refresh(true);
+  $("#refresh").disabled = false;
+};
+$("#create").onclick = compose;
+$("#close").onclick = () => $("#composer").close();
+$("#keep").onclick = () => $("#cancel-dialog").close();
+$("#sample").onclick = runDemo;
+$("#logout").onclick = signOut;
+$("#login").onsubmit = async (e) => {
+  e.preventDefault();
+  token = $("#token").value.trim();
+  e.submitter.disabled = true;
+  await connect();
+  e.submitter.disabled = false;
+};
+$("#retry").onclick = connect;
+document.addEventListener("keydown", (e) => {
+  if (
+    e.key === "/" &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.target.closest("input,textarea,select,dialog") &&
+    actor &&
+    !$("#content").hidden
+  ) {
+    e.preventDefault();
+    $("#search").focus();
+  }
+});
+connect();
 setInterval(() => {
-  if (!document.hidden) refresh();
+  if (actor && !document.hidden) refresh();
 }, 5000);

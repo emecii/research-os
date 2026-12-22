@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import os
 import secrets
 import sqlite3
 import time
@@ -104,7 +105,8 @@ def transition(db, task_id, action, data, now, actor=LOCAL):
         raise Problem(404, "Unknown task or action")
     if data.keys() - ACTION_FIELDS[action]:
         raise Problem(400, "Unsupported action fields")
-    task, digest, expiry, owner = json.loads(row[0]), *row[1:]
+    payload, digest, expiry, owner = row
+    task = json.loads(payload)
     required = {"claim": "open", "progress": "running", "submit": "running",
                 "release": "running", "accept": "review", "reopen": "review"}
     if action == "comment":
@@ -170,6 +172,9 @@ def transition(db, task_id, action, data, now, actor=LOCAL):
 
 
 def tasks(path, route, data=None, authorization=None, shared=False):
+    if route == "/api/compare" and data is not None:
+        from comparison import compare
+        return compare(path, data, authorization, shared)
     if route == "/api/demo" or route.endswith("/files") or "/files/" in route:
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
@@ -220,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(413, "Invalid or excessive content length")
         try:
             data = json.loads(self.rfile.read(int(length)).decode())
-            json.dumps(data, ensure_ascii=False).encode()
+            json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
         except (ValueError, RecursionError):
             raise Problem(400, "Invalid JSON") from None
         if not isinstance(data, dict):
@@ -229,6 +234,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def request_task(self):
         port = self.server.server_port
+        if any(len(self.headers.get_all(name, [])) > 1 for name in
+               ("Host", "Origin", "Authorization", "Content-Length", "Content-Type")):
+            raise Problem(400, "Duplicate request headers")
         host = self.headers.get("Host")
         origin = self.server.origin
         hosts = (urlsplit(origin).netloc,) if origin else (f"localhost:{port}", f"127.0.0.1:{port}")
@@ -288,12 +296,14 @@ if __name__ == "__main__":
     parser.add_argument("--shared", action="store_true", help="Require project tokens")
     parser.add_argument("--origin", help="Exact HTTPS origin for a trusted reverse proxy")
     args = parser.parse_args()
+    os.umask(0o077)
     try:
         server = make_server(args.port, args.db, args.shared, args.origin)
     except (Problem, ValueError) as error:
         parser.error(str(error))
     with server as httpd:
-        print(f"Research OS at http://127.0.0.1:{httpd.server_port}", flush=True)
+        address = args.origin or f"http://127.0.0.1:{httpd.server_port}"
+        print(f"Research OS at {address}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

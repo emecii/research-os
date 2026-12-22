@@ -1,8 +1,14 @@
 # Research OS
 
-An internal research board for delegating CPU tasks to local workers and reviewing evidence. The first release runs on one trusted machine. Use synthetic or public data only.
+An internal research board for delegating CPU tasks to local workers and reviewing evidence. Choose a local demo or an authenticated shared lab. This pilot supports CPU research on public or synthetic data.
 
 [Product requirements](docs/PRD.md) · [Architecture and pilot guide](docs/design.md) · [Worker contract](docs/worker.md) · [Milestones](https://github.com/emecii/research-os/milestones)
+
+## Start here
+
+Run `python3 server.py` and open [Research OS](http://127.0.0.1:8765). Choose **New task → Compare two samples now**. Enter 4, 5, 6 as baseline and 1, 2, 20 as candidate. Review the change in direction after omitting each maximum. No provider call is involved. The inline comparison records the completed steps together after computation.
+
+For a shared lab, use the [HTTPS deployment guide](docs/deployment.md), [role and token administration](docs/access.md) and [worker guide](docs/worker.md). Keep local mode on a trusted machine. The two modes use separate databases.
 
 ## Try a complete review in two terminals
 
@@ -21,7 +27,16 @@ python3 worker.py run --harness demo
 
 Review the ten synthetic timings. The mean is 13.000 ms. Enter “What happens if we omit the maximum?” and click **Reopen task**. Repeat the run command. The fixed demo check returns 12.667 ms and preserves the earlier result. Accept the finding or request another pass. The demo performs descriptive statistics only. It does not interpret arbitrary instructions.
 
-![Professor review of a synthetic CPU task](docs/board.png)
+![Professor review of a synthetic CPU campaign](docs/board.png)
+
+## Run an autonomous CPU campaign
+
+```sh
+python3 campaign.py post
+python3 worker.py run --harness campaign --watch-seconds 900 --limit 4 --stop-file .runs/STOP
+```
+
+This dispatch window accepts up to four matching campaigns. The example completes seven dependent operations and returns both estimates for review. The [recipe format and limits](docs/worker.md) cover checkpoint recovery, cancellation and custom inputs. Workers execute a predefined plan. Generating novel plans and enforcing provider cost budgets remain open work.
 
 ## Connect an agent
 
@@ -44,4 +59,4 @@ python3 -m unittest discover -s tests -v
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The default database is research.db in the working directory. Use --db to separate sessions. There is no login or isolation between local users. Do not expose the port through a tunnel or shared network. Artifact references are links. File uploads, distributed scheduling, campaign budgets and harness installation are future milestones.
+Local mode uses research.db by default. Pass --db to isolate sessions. Use the Evidence tab for project files. [Export accepted results](docs/deployment.md#evidence-archive) to a ZIP or explicitly publish to an approved private GitHub repository. GPU workloads, a public harness exchange and persistent agent identities remain outside this release.

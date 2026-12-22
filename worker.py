@@ -171,12 +171,14 @@ def stopped(args):
         raise RuntimeError("Worker stop file present")
 
 
-def drain(args):
+def drain(args, deadline=None):
     stopped(args)
     tasks = api(args.url)
     count = 0
     for row in reversed(tasks):
         stopped(args)
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         if row["status"] != "open" or (args.id is not None and row["id"] != args.id):
             continue
         if row["model"] != args.model and not (row["model"] == "any" and args.harness not in ("demo", "campaign")):
@@ -192,6 +194,9 @@ def drain(args):
         try:
             api(args.url, path + "progress", lease=lease, message=f"Running {args.harness} on CPU")
             stopped(args)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Dispatch window closed while claiming")
+
             def progress(message="Worker heartbeat"):
                 stopped(args)
                 api(args.url, path + "progress", lease=lease, message=message)
@@ -213,8 +218,23 @@ def drain(args):
         count += 1
         if count >= args.limit:
             break
-    if not count:
+    if not count and deadline is None:
         print("No compatible open tasks.")
+    return count
+
+
+def watch(args):
+    """A bounded dispatch window. The limit covers all queue snapshots together."""
+    deadline = time.monotonic() + args.watch_seconds
+    while args.limit and time.monotonic() < deadline:
+        args.limit -= drain(args, deadline)
+        next_poll = min(deadline, time.monotonic() + args.poll_interval)
+        while args.limit:
+            stopped(args)
+            remaining = next_poll - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(1, remaining))
 
 
 def main():
@@ -224,6 +244,8 @@ def main():
     commands.add_parser("list")
     commands.add_parser("post").add_argument("file", type=Path)
     run = commands.add_parser("run")
+    run.add_argument("--watch-seconds", type=int, default=0)
+    run.add_argument("--poll-interval", type=int, default=10)
     run.add_argument("--stop-file", type=Path)
     run.add_argument("--checkpoint-dir", type=Path, default=Path(".runs"))
     run.add_argument("--worker", default="local-cpu")
@@ -250,7 +272,12 @@ def main():
             parser.error("External execution requires --allow-external and a concrete --model")
         if args.harness == "custom" and not args.executable:
             parser.error("Custom execution requires --executable")
-        drain(args)
+        if not 0 <= args.watch_seconds <= 3600 or not 2 <= args.poll_interval <= 300:
+            parser.error("Use --watch-seconds 0..3600 and --poll-interval 2..300 seconds")
+        if args.watch_seconds:
+            watch(args)
+        else:
+            drain(args)
 
 
 if __name__ == "__main__":

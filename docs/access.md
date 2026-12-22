@@ -1,0 +1,43 @@
+# Project access and incident response
+
+Use a new shared database for a small, trusted lab. An operator with shell access to the server is the administrator. No enrollment or token management endpoint is exposed over HTTP.
+
+## Configure a project
+
+Run the commands from the repository root under the account that owns the database. Set a private file creation mask, keep the data directory outside the static web root and use a distinct credential for every person or worker.
+
+```sh
+umask 077
+mkdir -p "$HOME/research-os-data"
+DB="$HOME/research-os-data/lab.db"
+python3 lab_access.py --db "$DB" issue --project optics --name "Lab lead" --role lead --days 30
+python3 lab_access.py --db "$DB" issue --project optics --name "Researcher 1" --role researcher
+python3 lab_access.py --db "$DB" issue --project optics --name "CPU worker 1" --role worker --days 7
+python3 lab_access.py --db "$DB" list --project optics
+```
+
+Each issue command prints a new secret once. Run it privately and transfer the value through an approved secret manager. A project is created by issuing a credential for its slug. Names are labels, and token IDs distinguish different credentials with identical labels. Choose lowercase letters, digits, underscores or hyphens for the project slug. The reserved local project cannot receive tokens. Lifetimes are 1–365 days and default to 30.
+
+For a loopback smoke test use `python3 server.py --shared --db "$DB" --port 8766`. Open [the test board](http://127.0.0.1:8766) and sign in with the appropriate token. For shared deployment use the ASGI gateway behind HTTPS with the exact public origin, a private interface, rate limits and a 512 KiB request limit. The built-in development server always binds to loopback. Never expose unauthenticated local mode.
+
+For a worker, supply `RESEARCH_OS_TOKEN` from the secret manager and set `RESEARCH_OS_URL` to the HTTPS origin. API clients must send `Authorization: Bearer <token>` on every request. Check the resulting project, name and role with `GET /api/session`. Never place tokens in URLs. Credentials are stored as SHA-256 digests of 256-bit random values. The underlying SQLite contents, including research data, are plaintext. Restrict filesystem and backup access accordingly.
+
+## Permission boundary
+
+| Capability | Lead | Researcher | Worker |
+| --- | --- | --- | --- |
+| Read all project tasks, events, findings and attachments | Yes | Yes | Yes |
+| Claim tasks and update the credential's own runs | Yes | Yes | Yes |
+| Post tasks, comment and attach evidence | Yes | Yes | No |
+| Run the built-in sample, accept, reopen or cancel | Yes | No | No |
+
+A bearer grants access to one entire project. Use a separate project for any distinct data-sharing boundary. The server derives project membership from the credential and rejects client-supplied identity overrides. Task IDs are globally allocated and may have gaps. Event records identify both the credential ID and display name. Worker names and model IDs are self-reported. The event history is for operational traceability and can be modified by a database administrator.
+
+## Rotate, revoke and recover
+
+1. Issue a replacement. Confirm its session, project and role.
+2. Run `python3 lab_access.py --db "$DB" list` to locate the old numeric ID. Revoke immediately on suspected exposure, even before provisioning a replacement.
+3. Run `python3 lab_access.py --db "$DB" revoke TOKEN_ID`, substituting that ID. Verify the old session returns 401. All its outstanding leases reopen in the same transaction. Credential expiry also denies access immediately and reopens work on the next successful project request.
+4. Stop the worker process separately if necessary. Revocation and cancellation block subsequent board operations. They cannot undo executed work, recall downloaded data or guarantee cancellation of a provider job.
+
+Local and shared databases have different mode markers. Existing prototype boards stay local. Keep backups made with the SQLite online backup API, verify recovery in isolation and use the same access mode on restore. A restored backup may predate revocations. Revoke old tokens and reissue credentials before reconnecting clients. Never run legacy board binaries against a shared database.

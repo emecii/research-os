@@ -4,15 +4,17 @@
 
 ```mermaid
 flowchart LR
-  P[Professor board] -->|Post and review| A[Loopback JSON API]
+  P[Professor board] -->|Post and review| A[Project-scoped JSON API]
   M[Agent client] -->|stdio| B[MCP bridge]
   B --> A
   F[research.md] --> W[Local worker CLI]
   W -->|Claim, update, submit| A
-  W --> D[CPU statistics]
+  W --> D[CPU campaigns and checkpoints]
+  P --> C[Inline comparison] --> A
   W -. explicit opt-in .-> H[Codex, Claude or trusted executable]
   A --> S[(SQLite)]
-  P -. follow evidence links .-> E[GitHub or Drive]
+  A --> U[Evidence store]
+  U -. explicit archive .-> E[Private GitHub repo]
 ```
 
 The API owns the task state. A worker reads a queue snapshot, selects the oldest matching open tasks and runs them sequentially within its limit. A claim is atomic. The server stores the digest of a random lease. Progress renews the 30-minute lease. Only the holder can submit, report or release. An expired claim returns to the queue on the next read or eligible operation. Recovery prevents a stale submission but cannot stop an old process from consuming compute.
@@ -29,7 +31,11 @@ The API owns the task state. A worker reads a queue snapshot, selects the oldest
 
 GET /api/tasks lists newest first. Send action requests to POST /api/tasks/{id}/{action} with application/json. Claim returns a lease alongside the task. The MCP bridge keeps that secret in memory per stdio session. Reopening preserves earlier submissions. Model matching uses a declared string. No hardware enforcement or model attestation exists.
 
-## From local to shared
+## Shared pilot
+
+Use the [gateway](deployment.md) for a single shared host. Each credential belongs to one project. Lead decisions, cancellation and comments are attributed. The server verifies claim ownership and revocation inside the same transaction as each update. Attachments share the project boundary. The CPU comparison endpoint accepts two small samples and runs a fixed seven-step recipe. It rechecks authorization before recording the result. For asynchronous campaigns, the local worker executes the recipe and reports progress between steps.
+
+## Scaling beyond the pilot
 
 Separate the project, task definition, attempt, evidence revision and review decision before enabling concurrent replication. Retain the API state transitions. Move coordination to a transactional shared store with per-project access checks, idempotent writes and scoped short-lived worker credentials. Workers initiate outbound connections. Each permitted attempt receives an expiring resource reservation, a read scope for inputs and a write scope for its own outputs. Only reviewed package versions can execute unattended.
 
@@ -52,4 +58,4 @@ A shared harness catalog should let a researcher inspect a recipe, compare requi
 | [Worker](https://github.com/emecii/research-os/issues/3) | Markdown and harness adapters | Submission contract |
 | [Integration](https://github.com/emecii/research-os/issues/4) | MCP, docs and tests | CLI and stdio round trips |
 
-Next, run professor observation, project access controls and artifact versioning in parallel. Shared access depends on the last two passing their isolation tests. See [the backlog](https://github.com/emecii/research-os/issues).
+Next, observe professor sessions and test recovery with an institutional deployment. See [the backlog](https://github.com/emecii/research-os/issues).
