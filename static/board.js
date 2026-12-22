@@ -197,7 +197,27 @@ async function refresh(force = false) {
       "Refresh failed. Retrying shortly. " + e.message;
   }
 }
+const workspaceSwitch = $("#workspace-switch");
+function closeNavigation() {
+  if (workspaceSwitch.getAttribute("aria-expanded") === "true") {
+    workspaceSwitch.setAttribute("aria-expanded", "false");
+    workspaceSwitch.focus({ preventScroll: true });
+  }
+}
+workspaceSwitch.onclick = () => {
+  workspaceSwitch.setAttribute(
+    "aria-expanded",
+    String(workspaceSwitch.getAttribute("aria-expanded") !== "true"),
+  );
+};
+$("aside").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeNavigation();
+});
+matchMedia("(max-width: 760px)").addEventListener("change", () => {
+  workspaceSwitch.setAttribute("aria-expanded", "false");
+});
 function navigate(next, id = null) {
+  closeNavigation();
   view = next;
   const url = new URL(location.href);
   for (const [key, owner] of [
@@ -224,13 +244,24 @@ function count(status) {
   return tasks.filter((t) => status === "all" || t.status === status).length;
 }
 function render() {
-  $("#views").replaceChildren();
+  const nav = $("#views");
+  const focused = [...nav.children].indexOf(document.activeElement);
+  workspaceSwitch.replaceChildren(
+    icon(views[view][1]),
+    el("span", views[view][0]),
+  );
+  workspaceSwitch.setAttribute(
+    "aria-label",
+    "Switch workspace view, current view " + views[view][0],
+  );
+  nav.replaceChildren();
   for (const [id, [label, ico]] of Object.entries(views)) {
     const b = button(label, () => navigate(id), "", ico);
     b.setAttribute("aria-current", view === id);
     if (id === "review" && count(id)) b.append(el("span", count(id), "count"));
     $("#views").append(b);
   }
+  if (focused >= 0) nav.children[focused].focus({ preventScroll: true });
   $("#page-title").textContent = views[view][0];
   const special = research.isView(view);
   $("#new-objective").hidden =

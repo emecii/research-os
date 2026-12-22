@@ -276,6 +276,9 @@ aside button {
 aside button:hover {
   background: #214145;
 }
+#workspace-switch {
+  display: none;
+}
 #views {
   display: grid;
   gap: 4px;
@@ -768,12 +771,14 @@ dialog::backdrop {
   }
   #views {
     grid-area: 2/1/3/-1;
-    display: flex;
-    overflow: auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-width: 0;
   }
   #views button {
-    width: auto;
-    white-space: nowrap;
+    gap: 7px;
+    padding: 9px;
+    font-size: 13px;
+    text-align: left;
   }
   #sample {
     grid-column: 3;
@@ -792,16 +797,51 @@ dialog::backdrop {
   aside {
     padding: 12px;
     gap: 10px;
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .workspace {
-    grid-area: 2/1/3/3;
-    border: 0;
-    padding: 0;
+    grid-area: 1/2;
+    min-width: 0;
+    color: #b0c8c6;
+    padding: 0 0 0 8px;
     font-size: 12px;
+  }
+  #workspace-switch {
+    grid-area: 2/1/3/3;
+    display: flex;
+    background: #305451;
+    color: white;
+    font-size: 13px;
+    gap: 8px;
+    text-align: left;
+    padding: 10px;
+    min-height: 44px;
+  }
+  #workspace-switch svg {
+    color: #a0e7c2;
+  }
+  #workspace-switch::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    flex: none;
+    margin: -4px 4px 0 auto;
+    border-right: 2px solid;
+    border-bottom: 2px solid;
+    transform: rotate(45deg);
+  }
+  #workspace-switch[aria-expanded="true"]::after {
+    transform: rotate(225deg);
+    margin-top: 4px;
+  }
+  #workspace-switch[aria-expanded="false"] + #views {
+    display: none;
   }
   #views {
     grid-area: 3/1/4/-1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid #ffffff24;
+    padding-top: 8px;
   }
   #sample {
     grid-area: 2/3/3/4;
@@ -810,15 +850,15 @@ dialog::backdrop {
     min-height: auto;
   }
   footer {
-    grid-area: 1/2/2/4;
+    grid-area: 1/3;
+    justify-self: end;
   }
   #views button {
     font-size: 12px;
     gap: 6px;
     padding: 7px;
-    min-height: 34px;
+    min-height: 44px;
   }
-  #views svg,
   #views .count,
   .identity strong,
   kbd {
@@ -894,5 +934,21 @@ dialog::backdrop {
   }
   #review .actions button {
     padding-inline: 9px;
+  }
+}
+
+@media (max-width: 420px) {
+  aside .identity, #views svg {
+    display: none;
+  }
+  #sample {
+    gap: 5px;
+  }
+  aside .brand {
+    gap: 5px;
+    font-size: 16px;
+  }
+  aside {
+    column-gap: 6px;
   }
 }
