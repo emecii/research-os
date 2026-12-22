@@ -262,6 +262,13 @@ def allocation(db, actor, now, data=None):
     running = db.execute(
         "SELECT count(*) FROM dispatches WHERE project=?", (project,)
     ).fetchone()[0]
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_leases'"
+    ).fetchone():
+        running += db.execute(
+            "SELECT COUNT(*) FROM session_leases WHERE project=? AND expires>?",
+            (project, now),
+        ).fetchone()[0]
     return dict(
         daily_limit=limit, concurrency=concurrency, day=day, used=used, running=running
     )

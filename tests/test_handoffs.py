@@ -1,0 +1,271 @@
+"""A role boundary on each hop, immutable evidence, and independent branches."""
+
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import sessions
+from lab_access import Problem, authorized, issue, revoke
+from server import tasks
+
+CLAUDE = {"harness": "claude", "model": "sonnet"}
+
+
+class Handoffs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "lab.db"
+        self.auth = {
+            name: "Bearer " + issue(self.db, project, name, role)
+            for project, name, role in [
+                ("lab", "Lead", "lead"),
+                ("lab", "Kim", "researcher"),
+                ("lab", "Lee", "researcher"),
+                ("lab", "Bot", "worker"),
+                ("other", "Away", "lead"),
+            ]
+        }
+        self.members = {m["name"]: m["id"] for m in self.call("sessions")["members"]}
+        self.parent = self.call(
+            "sessions", {"title": "Base case", "harness": "codex", "model": "gpt-test"}
+        )["id"]
+        with authorized(self.db, self.auth["Lead"]) as (db, actor):
+            row = sessions.owned(db, actor, self.parent)
+            sessions.append_message(row, "user", "Private user question")
+            sessions.append_message(row, "assistant", "Established for n = 4")
+            row["files"] = [
+                {"name": "proof.tex", "content": "Base case proof"},
+                {"name": "notes.md", "content": "Private user notes"},
+            ]
+            sessions.save(db, row)
+        self.select = {
+            "session_id": self.parent,
+            "title": "Generalize to n",
+            "criteria": "Prove or disprove",
+            "message_ids": [2],
+            "files": ["proof.tex"],
+        }
+        self.draft = self.call("handoffs/draft", self.select)
+        self.save = dict(
+            self.select,
+            source_digest=self.draft["digest"],
+            markdown="A new research brief",
+        )
+        self.cp = self.call("handoffs/checkpoints", self.save)
+
+    def call(self, route, data=None, as_user="Lead"):
+        return tasks(
+            self.db,
+            "/api/" + route,
+            data,
+            authorization=self.auth[as_user],
+            shared=True,
+        )
+
+    def denied(self, status, route, data, as_user="Lead"):
+        with self.assertRaises(Problem) as failure:
+            self.call(route, data, as_user)
+        self.assertEqual(failure.exception.status, status)
+
+    def publish(self, to=None):
+        handoff = self.call(
+            "handoffs",
+            {
+                "checkpoint_id": self.cp["id"],
+                "assignee_id": self.members[to] if to else None,
+            },
+        )
+        return "handoffs/" + str(handoff["id"])
+
+    def test_named_share_no_unselected_content(self):
+        self.assertEqual(set(self.members), {"Lead", "Kim", "Lee"})
+        self.assertEqual(self.call("sessions", None, "Kim")["checkpoints"], [])
+        self.assertEqual(self.call("sessions", None, "Kim")["handoffs"], [])
+        self.assertIn("Established for n = 4", self.draft["markdown"])
+        self.assertNotIn("Private", self.draft["markdown"])
+        self.assertEqual(
+            self.cp["files"][0]["sha256"],
+            hashlib.sha256(b"Base case proof").hexdigest(),
+        )
+        self.call(
+            f"sessions/{self.parent}/file", {"name": "proof.tex", "content": "Changed"}
+        )
+        self.denied(409, "handoffs/checkpoints", self.save)
+        route = self.publish("Kim")
+        self.assertEqual(self.publish("Kim"), route)
+        for user in ["Lee", "Away"]:
+            self.assertEqual(self.call("sessions", None, user)["handoffs"], [])
+            self.denied(404, route + "/continue", CLAUDE, user)
+        self.denied(403, route + "/continue", CLAUDE, "Bot")
+        self.denied(404, "handoffs", {"checkpoint_id": self.cp["id"]}, "Kim")
+        self.denied(404, "handoffs/draft", self.select, "Kim")
+        self.denied(404, f"sessions/{self.parent}/send", {"text": "secret"}, "Kim")
+        view = self.call("sessions", None, "Kim")
+        self.assertNotIn("Private", json.dumps(view))
+        self.assertEqual(view["handoffs"][0]["assignee"], "Kim")
+        self.assertFalse(view["handoffs"][0]["mine"])
+        branch = self.call(
+            route + "/continue", dict(CLAUDE, prompt="Try induction"), "Kim"
+        )
+        self.assertEqual(branch["parent"]["digest"], self.cp["digest"])
+        self.assertEqual(branch["harness"], "claude")
+        self.assertEqual(branch["status"], "queued")
+        files = {f["name"]: f["content"] for f in branch["files"]}
+        self.assertEqual(files["research.md"], self.cp["markdown"])
+        self.assertIn("A new research brief", files["research.md"])
+        self.assertIn("Prove or disprove", files["research.md"])
+        self.assertIn("Established for n = 4", files["handoff-transcript.md"])
+        self.assertEqual(files["proof.tex"], "Base case proof")
+        self.assertNotIn("Private", json.dumps(branch))
+        self.denied(
+            409,
+            route + "/submit",
+            {"session_id": branch["id"], "summary": "not done"},
+            "Kim",
+        )
+
+    def test_parallel_retries_and_branch_confidentiality(self):
+        route = self.publish()
+
+        def start(user):
+            return self.call(route + "/continue", CLAUDE, user)["id"]
+
+        with ThreadPoolExecutor(3) as pool:
+            a, b, c = pool.map(start, ["Kim", "Lee", "Kim"])
+        self.assertNotEqual(a, b)
+        self.assertEqual(a, c)
+        self.denied(
+            404, route + "/submit", {"session_id": b, "summary": "borrowed"}, "Kim"
+        )
+        self.call(route + "/submit", {"session_id": a, "summary": "Kim's draft"}, "Kim")
+        visible = self.call("sessions", None, "Lee")["handoffs"][0]
+        self.assertEqual(visible["branches"], [{"name": "Lee", "session_id": b}])
+        self.assertEqual(visible["contributions"], [])
+        self.assertEqual(len(self.call("sessions")["handoffs"][0]["branches"]), 2)
+        self.assertEqual(self.call("sessions", None, "Away")["handoffs"], [])
+        self.denied(404, f"sessions/{a}/send", {"text": "another branch"}, "Lee")
+
+    def test_revisions_preserve_prior_submission_and_parent(self):
+        route = self.publish()
+        sid = self.call(route + "/continue", CLAUDE, "Kim")["id"]
+        edit = f"sessions/{sid}/file"
+        self.call(edit, {"name": "private.md", "content": "Hidden branch file"}, "Kim")
+        submit = {"session_id": sid, "summary": "Incomplete"}
+        first = self.call(route + "/submit", submit, "Kim")["contributions"][0]
+        self.denied(409, route + "/submit", submit, "Kim")
+        change = {
+            "contribution_id": first["id"],
+            "decision": "revise",
+            "note": "Please show the induction step.",
+        }
+        self.denied(403, route + "/review", change, "Lee")
+        self.denied(403, route + "/review", change, "Kim")
+        self.denied(400, route + "/review", dict(change, note=""))
+        self.call(route + "/review", change)
+        self.call(edit, {"name": "proof.tex", "content": "Induction"}, "Kim")
+        revised = self.call(
+            route + "/submit",
+            dict(submit, summary="Inductive step", files=["proof.tex"]),
+            "Kim",
+        )
+        prior, current = revised["contributions"]
+        self.assertEqual(prior["digest"], first["digest"])
+        self.assertEqual(prior["note"], change["note"])
+        self.assertEqual(prior["status"], "revise")
+        self.call(edit, {"name": "proof.tex", "content": "Subsequent changes"}, "Kim")
+        self.assertEqual(len(self.call("sessions")["sessions"][0]["files"]), 2)
+        review = dict(
+            change, decision="accept", contribution_id=current["id"], note="OK"
+        )
+        self.call(f"sessions/{self.parent}/send", {"text": "Research running"})
+        self.denied(409, route + "/review", review)
+        self.call(f"sessions/{self.parent}/stop", {})
+        result = self.call(route + "/review", review)
+        self.assertEqual(result["contributions"][-1]["status"], "accepted")
+        self.denied(409, route + "/review", review)
+        self.denied(409, route + "/submit", submit, "Kim")
+        board = self.call("sessions")
+        self.assertNotIn("Hidden branch file", json.dumps(board))
+        self.assertNotIn("Subsequent changes", json.dumps(board))
+        parent = board["sessions"][0]
+        files = {f["name"]: f["content"] for f in parent["files"]}
+        self.assertEqual(files["proof.tex"], "Base case proof")
+        self.assertEqual(files[f"contribution-{current['id']}-proof.tex"], "Induction")
+        self.assertIn(current["digest"], files[f"contribution-{current['id']}.md"])
+        self.assertEqual(parent["messages"][-1]["role"], "system")
+        self.assertEqual(board["checkpoints"][0], self.cp)
+
+    def test_repeated_handoff_preserves_selected_prior_brief(self):
+        route = self.publish("Kim")
+        branch = self.call(route + "/continue", CLAUDE, "Kim")
+        private = self.call(
+            "handoffs/checkpoints",
+            {
+                "session_id": branch["id"],
+                "title": "Follow-up",
+                "markdown": "    second brief\n",
+                "files": ["research.md"],
+            },
+            "Kim",
+        )
+        self.assertEqual(private["markdown"], "    second brief\n")
+        next_handoff = self.call(
+            "handoffs",
+            {"checkpoint_id": private["id"], "assignee_id": self.members["Lee"]},
+            "Kim",
+        )
+        next_route = "handoffs/" + str(next_handoff["id"])
+        second = self.call(next_route + "/continue", CLAUDE, "Lee")
+        files = {f["name"]: f["content"] for f in second["files"]}
+        self.assertEqual(
+            files,
+            {"research.md": private["markdown"], "1-research.md": self.cp["markdown"]},
+        )
+        self.denied(404, next_route + "/continue", CLAUDE)
+        self.assertNotIn("proof.tex", [f["name"] for f in second["files"]])
+
+    def test_local_personal_checkpoint_and_no_implicit_files(self):
+        db = self.db.with_name("local.db")
+        from lab_access import initialize
+
+        initialize(db, shared=False)
+        row = tasks(db, "/api/sessions", dict(CLAUDE, title="Local research"))
+        cp = tasks(
+            db,
+            "/api/handoffs/checkpoints",
+            dict(session_id=row["id"], markdown="Notes"),
+        )
+        handoff = tasks(
+            db, "/api/handoffs", {"checkpoint_id": cp["id"], "assignee_id": 0}
+        )
+        second = tasks(db, f"/api/handoffs/{handoff['id']}/continue", CLAUDE)
+        self.assertNotEqual(row["id"], second["id"])
+        self.assertEqual(second["files"], [{"name": "research.md", "content": "Notes"}])
+
+    def test_validation_revocation_and_tamper_checks(self):
+        for extra, status in [
+            ({"message_ids": [True]}, 400),
+            ({"files": ["proof.tex"] * 2}, 400),
+            ({"files": ["missing"]}, 409),
+            ({"message_ids": [999]}, 409),
+            ({"status": "accepted"}, 400),
+        ]:
+            self.denied(status, "handoffs/draft", {**self.select, **extra})
+        revoke(self.db, self.members["Kim"])
+        self.denied(
+            404,
+            "handoffs",
+            {"checkpoint_id": self.cp["id"], "assignee_id": self.members["Kim"]},
+        )
+        self.publish("Lee")
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "UPDATE research_checkpoints SET body=replace(body,'proof.tex','fake.tex')"
+            )
+        self.denied(409, "sessions", None, "Lee")
+        self.assertEqual(self.call("sessions", None, "Away")["handoffs"], [])

@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             if toggle.is_visible():
                 toggle.click()
             expect(nav).to_be_visible()
-            expect(nav.locator("button")).to_have_count(8)
+            expect(nav.locator("button")).to_have_count(9)
             assert nav.evaluate(
                 """n=>n.scrollWidth <= n.clientWidth && [...n.children].every(b=>b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=innerWidth)"""
             ), width
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
                 expect(nav).to_be_hidden()
                 expect(toggle).to_be_focused()
         page.set_viewport_size({"width": 375, "height": 812})
-        for i in range(8):
+        for i in range(9):
             toggle.click()
             button = nav.locator("button").nth(i)
             label = button.inner_text()
@@ -47,4 +47,4 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             expect(page.locator("#page-title")).to_have_text(label)
         browser.close()
         srv.shutdown()
-        print("All 8 views and 12 viewport widths passed.")
+        print("All 9 views and 12 viewport widths passed.")

@@ -181,6 +181,14 @@ def tasks(path, route, data=None, authorization=None, shared=False):
     with authorized(path, authorization, shared, stage_access=True) as (db, actor):
         import pairing
         pairing.enforce(actor, route, data)
+        if route == "/api/sessions" or route.startswith("/api/sessions/"):
+            if route.endswith(("/key", "/disconnect")):
+                return pairing.session_key(db, actor, route, data, shared)
+            import sessions
+            return sessions.dispatch(db, actor, route, data)
+        if route == "/api/handoffs" or route.startswith("/api/handoffs/"):
+            import handoffs
+            return handoffs.dispatch(db, actor, route, data)
         if route == "/api/agent-keys" or route.startswith("/api/agent-keys/"):
             return pairing.dispatch(db, actor, route, data, shared)
         if route == "/api/harnesses" or route.startswith("/api/harnesses/"):

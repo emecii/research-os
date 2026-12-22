@@ -9,6 +9,7 @@ const labels = {
   cancelled: "Cancelled",
 };
 const views = {
+  sessions: ["Research sessions", "sessions"],
   all: ["Research board", "board"],
   objectives: ["Objectives", "goal"],
   graph: ["Knowledge graph", "graph"],
@@ -19,6 +20,7 @@ const views = {
   feed: ["Activity", "pulse"],
 };
 const paths = {
+  sessions: "M4 4h16v13H9l-5 4z M8 9h8 M8 13h5",
   graph:
     "M10 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M17 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16l5-9m3 0 4 9M7 18h10",
   store:
@@ -150,6 +152,7 @@ async function connect() {
       { lead: "Lab lead", worker: "Worker", researcher: "Researcher" }[
         actor.role
       ] || actor.role;
+    if (!canWrite() && view === "sessions") view = "all";
     $("#logout").hidden = !token;
     $("#create").hidden = !canWrite();
     $("#sample").hidden = !lead();
@@ -221,6 +224,7 @@ function navigate(next, id = null) {
   view = next;
   const url = new URL(location.href);
   for (const [key, owner] of [
+    ["session", "sessions"],
     ["node", "graph"],
     ["harness", "store"],
     ["task", "all"],
@@ -256,6 +260,7 @@ function render() {
   );
   nav.replaceChildren();
   for (const [id, [label, ico]] of Object.entries(views)) {
+    if (id === "sessions" && !canWrite()) continue;
     const b = button(label, () => navigate(id), "", ico);
     b.setAttribute("aria-current", view === id);
     if (id === "review" && count(id)) b.append(el("span", count(id), "count"));
@@ -860,6 +865,8 @@ document.addEventListener("keydown", (e) => {
   }
 });
 connect();
-setInterval(() => {
-  if (actor && !document.hidden) refresh();
-}, 5000);
+async function autoRefresh() {
+  if (actor && !document.hidden) await refresh();
+  setTimeout(autoRefresh, view === "sessions" ? 1500 : 5000);
+}
+setTimeout(autoRefresh, view === "sessions" ? 1500 : 5000);

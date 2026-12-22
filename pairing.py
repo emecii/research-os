@@ -21,6 +21,7 @@ def runner():
     with ZipFile(data, "w") as archive:
         for name in (
             "node",
+            "session_runner",
             "worker",
             "reasoning",
             "fleet",
@@ -43,6 +44,13 @@ def enforce(actor, route, data):
         return
     if route == "/api/session" and data is None:
         return
+    if "session_id" in scope:
+        if data is not None and route in {
+            f"/api/sessions/{scope['session_id']}/{action}"
+            for action in ("poll", "pulse", "finish", "fail")
+        }:
+            return
+        raise Problem(403, "This key only serves its private session")
     if data is None or route not in {
         "/api/workers/" + action
         for action in ("register", "poll", "heartbeat", "submit", "fail")
@@ -71,7 +79,7 @@ def dispatch(db, actor, route, data, shared):
     if route == "/api/agent-keys":
         rows = db.execute(
             """SELECT c.id,c.name,c.expires,a.scope FROM agent_keys a
-         JOIN credentials c ON c.id=a.id WHERE c.project=? AND c.revoked IS NULL AND c.expires>?
+         JOIN credentials c ON c.id=a.id WHERE json_extract(a.scope,'$.session_id') IS NULL AND c.project=? AND c.revoked IS NULL AND c.expires>?
          ORDER BY c.id DESC""",
             (project, now),
         ).fetchall()
@@ -133,7 +141,7 @@ def dispatch(db, actor, route, data, shared):
         key = int(m[1])
         changed = db.execute(
             """UPDATE credentials SET revoked=? WHERE project=? AND id=? AND revoked IS NULL
-         AND id IN (SELECT id FROM agent_keys)""",
+         AND id IN (SELECT id FROM agent_keys WHERE json_extract(scope,'$.session_id') IS NULL)""",
             (now, project, key),
         )
         if not changed.rowcount:
@@ -144,3 +152,42 @@ def dispatch(db, actor, route, data, shared):
         objectives.reap(db, project, now, shared)
         return dict(id=key, revoked=True)
     raise Problem(404, "Unknown agent key action")
+
+
+def session_key(db, actor, route, data, shared):
+    """Rotate or disable the only runner credential for this private session."""
+    import sessions
+
+    m = re.fullmatch(r"/api/sessions/([0-9]{1,18})/(key|disconnect)", route)
+    if not m or data != {} or not shared or actor["role"] not in ("lead", "researcher"):
+        raise Problem(403, "A shared session owner is required")
+    sessions.schema(db)
+    sid = int(m[1])
+    row = sessions.owned(db, actor, sid)
+    now = time.time()
+    db.execute(
+        """UPDATE credentials SET revoked=? WHERE revoked IS NULL AND id IN
+       (SELECT id FROM agent_keys WHERE issuer=? AND json_extract(scope,'$.session_id')=?)""",
+        (now, actor["id"], sid),
+    )
+    if m[2] == "disconnect":
+        return {"revoked": True}
+    expires = min(
+        now + 7200,
+        db.execute(
+            "SELECT expires FROM credentials WHERE id=?", (actor["id"],)
+        ).fetchone()[0],
+    )
+    scope = dict(
+        session_id=sid, issuer=actor["id"], harness=row["harness"], model=row["model"]
+    )
+    token = "ros_agent_" + secrets.token_urlsafe(32)
+    key = db.execute(
+        """INSERT INTO credentials(project,name,role,digest,issued,expires)
+        VALUES(?,?,'worker',?,?,?)""",
+        (actor["project"], "Session " + str(sid), digest(token), now, expires),
+    ).lastrowid
+    db.execute(
+        "INSERT INTO agent_keys VALUES(?,?,?)", (key, actor["id"], json.dumps(scope))
+    )
+    return dict(id=key, token=token, expires_at=stamp(expires))

@@ -45,6 +45,20 @@ class Pairing(unittest.TestCase):
             self.call(route, data, token or self.token)
         self.assertEqual(ctx.exception.status, status)
 
+    def test_rotation_preserves_private_workspace_and_invalidates_keys(self):
+        from lab_access import rotate_member
+
+        session = self.call(
+            "sessions", dict(title="Private", model="demo-model", harness="codex")
+        )
+        runner = self.call(f"sessions/{session['id']}/key", {})["token"]
+        replacement = rotate_member(self.db, session["owner"])
+        for old in (runner, self.lead, self.token):
+            self.denied("session", token=old, status=401)
+        self.assertEqual(
+            self.call("sessions", token=replacement)["sessions"][0]["title"], "Private"
+        )
+
     def test_minimal_routes(self):
         self.assertEqual(
             self.call("session", token=self.token)["scope"]["stages"],

@@ -25,8 +25,13 @@ const research = (() => {
     const v = new URLSearchParams(location.search).get("view");
     return isView(v) ? v : "all";
   };
-  const extras = { store: "harnesses", graph: "knowledge" };
-  const isView = (v) => ["objectives", "workers", "graph", "store"].includes(v);
+  const extras = {
+    sessions: "sessions",
+    store: "harnesses",
+    graph: "knowledge",
+  };
+  const isView = (v) =>
+    ["sessions", "objectives", "workers", "graph", "store"].includes(v);
   const pages = new Map();
   const fetchData = (v) =>
     Object.hasOwn(extras, v)
@@ -104,6 +109,7 @@ const research = (() => {
     if (Object.hasOwn(extras, v)) {
       const page = pages.get(v);
       if (!page) return area.replaceChildren(el("p", "Loading…", "empty"));
+      if (v === "sessions") return researchSessions.render(area, page.payload);
       return (v === "store" ? harnessStore : knowledgeGraph).render(
         area,
         page.payload,

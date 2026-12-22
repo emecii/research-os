@@ -177,7 +177,7 @@ def provider_command(harness, model, schema=None):
     raise ValueError("Unknown research harness")
 
 
-def _exchange(proc, payload, timeout, heartbeat):
+def _exchange(proc, payload, timeout, heartbeat, on_chunk=None):
     """Pump both pipes, including large briefs, without unbounded communicate() buffers."""
     deadline = time.monotonic() + timeout
     pulse = time.monotonic() + HEARTBEAT_SECONDS
@@ -223,12 +223,14 @@ def _exchange(proc, payload, timeout, heartbeat):
                     output.extend(chunk)
                     if len(output) > MAX_HARNESS_OUTPUT:
                         raise ValueError("Harness output exceeds 1 MiB")
+                    if chunk and on_chunk:
+                        on_chunk(chunk)
     if proc.returncode:
         raise RuntimeError(f"Harness exited with status {proc.returncode}")
     return output.decode("utf-8").strip()
 
 
-def invoke(command, payload, timeout, heartbeat=None, *, output_schema=None):
+def invoke(command, payload, timeout, heartbeat=None, *, output_schema=None, on_chunk=None):
     with tempfile.TemporaryDirectory() as workdir:
         if output_schema is not None:
             (Path(workdir) / "stage.schema.json").write_text(
@@ -246,7 +248,7 @@ def invoke(command, payload, timeout, heartbeat=None, *, output_schema=None):
             env=env,
         ) as proc:
             try:
-                return _exchange(proc, payload, timeout, heartbeat)
+                return _exchange(proc, payload, timeout, heartbeat, on_chunk)
             except BaseException:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)

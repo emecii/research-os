@@ -94,6 +94,24 @@ def release_owned(db, owner, now, reason):
                    (json.dumps(task), task_id))
 
 
+def rotate_member(path, token_id, days=30):
+    """Keep the same member and workspace ownership while replacing their secret."""
+    if not 1 <= days <= 365:
+        raise ValueError("Choose a lifetime of 1 to 365 days")
+    token = "ros_" + secrets.token_urlsafe(32)
+    with transaction(path) as db:
+        check_mode(db, True)
+        now = time.time()
+        updated = db.execute("""UPDATE credentials SET digest=?,issued=?,expires=?
+            WHERE id=? AND role IN ('lead','researcher') AND revoked IS NULL""",
+            (digest(token), now, now + 86400*days, token_id))
+        if not updated.rowcount:
+            raise ValueError("Choose an existing, non-revoked lead or researcher")
+        db.execute("""UPDATE credentials SET revoked=? WHERE revoked IS NULL AND
+                    id IN (SELECT id FROM agent_keys WHERE issuer=?)""", (now, token_id))
+    return token
+
+
 def revoke(path, token_id):
     with transaction(path) as db:
         check_mode(db, True)
@@ -151,11 +169,16 @@ def main():
     add.add_argument("--name", required=True)
     add.add_argument("--days", type=int, default=30)
     actions.add_parser("list").add_argument("--project")
+    rotate = actions.add_parser("rotate-member", help="Replace a member key and preserve their private sessions")
+    rotate.add_argument("token_id", type=int)
+    rotate.add_argument("--days", type=int, default=30)
     actions.add_parser("revoke").add_argument("token_id", type=int)
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "issue":
         print(issue(args.db, args.project, args.name, args.role, args.days))
+    elif args.command == "rotate-member":
+        print(rotate_member(args.db, args.token_id, args.days))
     elif args.command == "revoke":
         revoke(args.db, args.token_id)
     else:

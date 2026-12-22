@@ -1,0 +1,473 @@
+"""Frozen research checkpoints, selective delegation and contribution review.
+
+All calls run inside the authorized board transaction. A checkpoint is immutable.
+Neither the parent session nor other contributors' private branches are projected
+into a recipient's handoff. Only explicitly selected evidence crosses that boundary.
+"""
+
+import hashlib
+import json
+import re
+import time
+from datetime import datetime, timezone
+
+import sessions
+from lab_access import Problem
+
+
+def schema(db):
+    sessions.schema(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS research_checkpoints (
+        id INTEGER PRIMARY KEY, project TEXT NOT NULL, owner INTEGER NOT NULL,
+        body TEXT NOT NULL)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS research_checkpoint_owner
+        ON research_checkpoints(project,owner,id)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_handoffs (
+        id INTEGER PRIMARY KEY, project TEXT NOT NULL, owner INTEGER NOT NULL,
+        author TEXT NOT NULL, checkpoint INTEGER NOT NULL, recipient INTEGER,
+        assignee TEXT, created TEXT NOT NULL)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS research_handoff_scope
+        ON research_handoffs(project,recipient,owner)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_branches (
+        handoff INTEGER NOT NULL, owner INTEGER NOT NULL, name TEXT NOT NULL,
+        session INTEGER NOT NULL UNIQUE, PRIMARY KEY(handoff,owner))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_contributions (
+        id INTEGER PRIMARY KEY, handoff INTEGER NOT NULL, owner INTEGER NOT NULL,
+        body TEXT NOT NULL)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS research_contribution_owner
+        ON research_contributions(handoff,owner,id)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_decisions (
+        contribution INTEGER PRIMARY KEY, status TEXT NOT NULL, note TEXT NOT NULL,
+        reviewed_by INTEGER NOT NULL, reviewed_at TEXT NOT NULL)""")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _hash(record):
+    raw = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _freeze(record):
+    return {**record, "digest": _hash(record)}
+
+
+def _read(record_id, body):
+    try:
+        record = json.loads(body)
+        if not isinstance(record, dict):
+            raise ValueError()
+        digest = record.pop("digest")
+        if digest != _hash(record):
+            raise ValueError()
+    except (KeyError, ValueError, TypeError, RecursionError):
+        raise Problem(409, "Saved evidence failed its integrity check") from None
+    return dict(record, id=record_id, digest=digest)
+
+
+def _text(value, limit, optional=False):
+    if (
+        not isinstance(value, str)
+        or len(value) > limit
+        or "\0" in value
+        or (not optional and not value.strip())
+    ):
+        raise Problem(400, f"Expected text up to {limit} characters")
+    try:
+        value.encode()
+    except UnicodeError:
+        raise Problem(400, "Invalid text encoding") from None
+    return value.strip()
+
+
+def _id(value):
+    if type(value) is not int or not 0 <= value < 2**63:
+        raise Problem(400, "Invalid record ID")
+    return value
+
+
+def _fields(data, *allowed):
+    if not isinstance(data, dict) or data.keys() - set(allowed):
+        raise Problem(400, "Unexpected handoff fields")
+
+
+def _members(db, actor):
+    if actor["project"] == "local":
+        return [dict(id=actor["id"], name=actor["name"])]
+    return [
+        dict(id=i, name=name)
+        for i, name in db.execute(
+            """SELECT id,name FROM credentials
+        WHERE project=? AND role IN ('lead','researcher') AND revoked IS NULL
+        AND expires>? ORDER BY name,id""",
+            (actor["project"], time.time()),
+        )
+    ]
+
+
+def _select(values, records, key, kind):
+    if (
+        not isinstance(values, list)
+        or any(type(v) is not kind for v in values)
+        or len(set(values)) != len(values)
+    ):
+        raise Problem(400, "Select distinct messages or files")
+    selected = set(values)
+    # Snapshot in source order even if the client selects items in reverse order.
+    result = [record for record in records if record[key] in selected]
+    if len(result) != len(values):
+        raise Problem(
+            409, "A selected source is missing. Refresh the research session."
+        )
+    return result
+
+
+def _files(row, data):
+    return [
+        dict(
+            name=f["name"],
+            content=f["content"],
+            sha256=hashlib.sha256(f["content"].encode()).hexdigest(),
+        )
+        for f in _select(data.get("files", []), row["files"], "name", str)
+    ]
+
+
+def _snapshot(db, actor, data, draft):
+    _fields(
+        data,
+        "session_id",
+        "title",
+        "criteria",
+        "message_ids",
+        "files",
+        "markdown",
+        "source_digest",
+    )
+    row = sessions.owned(db, actor, _id(data.get("session_id")))
+    title = _text(data.get("title", row["title"]), 180)
+    criteria = _text(data.get("criteria", ""), 8000, True)
+    fields = ("id", "role", "text", "at")
+    messages = [
+        {k: m[k] for k in fields}
+        for m in _select(data.get("message_ids", []), row["messages"], "id", int)
+    ]
+    files = _files(row, data)
+    source = dict(
+        session_id=row["id"],
+        messages=messages,
+        files=files,
+        harness=row["harness"],
+        model=row["model"],
+    )
+    stamp = _hash(source)
+    if draft:
+        # Deterministic excerpts avoid sending private context to a third party.
+        def excerpts(role):
+            texts = [m["text"] for m in messages if m["role"] == role]
+            return "\n\n".join(
+                t[:1400] + ("…" if len(t) > 1400 else "") for t in texts[-3:]
+            )
+
+        sections = [f"# {title}"]
+        for heading, body in [
+            ("Research question and follow-ups", excerpts("user")),
+            ("Agent observations to verify", excerpts("assistant")),
+            ("Research notes", excerpts("system")),
+            ("Selected files", "\n".join("- " + f["name"] for f in files)),
+        ]:
+            if body:
+                sections.append(f"## {heading}\n\n{body}")
+        if criteria:
+            sections.append("## Success criteria\n\n" + criteria)
+        return dict(markdown="\n\n".join(sections), digest=stamp)
+    if data.get("source_digest", stamp) != stamp:
+        raise Problem(
+            409, "Selected evidence changed. Regenerate the draft before saving."
+        )
+    markdown = data.get("markdown")
+    _text(markdown, 64000)  # Preserve Markdown indentation and trailing newlines.
+    if criteria and criteria not in markdown:
+        markdown += "\n\n## Success criteria\n\n" + criteria
+    cp = _freeze(
+        dict(
+            **source,
+            title=title,
+            markdown=markdown,
+            criteria=criteria,
+            created_at=_now(),
+            author=actor["name"],
+        )
+    )
+    _workspace(cp)
+    cid = db.execute(
+        "INSERT INTO research_checkpoints(project,owner,body) VALUES(?,?,?)",
+        (actor["project"], actor["id"], json.dumps(cp)),
+    ).lastrowid
+    return dict(cp, id=cid)
+
+
+def _add(files, name, content):
+    # Preserve originals when a handoff or contribution is continued repeatedly.
+    taken = {f["name"].casefold() for f in files}
+    candidate = name
+    n = 1
+    while candidate.casefold() in taken:
+        candidate = (f"{n}-" + name)[:180]
+        n += 1
+    files.append(dict(name=candidate, content=content))
+    return candidate
+
+
+def _workspace(cp):
+    files = [dict(name="research.md", content=cp["markdown"])]
+    if cp["messages"]:
+        transcript = "\n\n".join(
+            f"## {m['role']} · {m['at']}\n\n{m['text']}" for m in cp["messages"]
+        )
+        _add(files, "handoff-transcript.md", transcript)
+    for f in cp["files"]:
+        _add(files, f["name"], f["content"])
+    return sessions.validate_files(files)
+
+
+def _publish(db, actor, data):
+    _fields(data, "checkpoint_id", "assignee_id")
+    cid = _id(data.get("checkpoint_id"))
+    project, owner = actor["project"], actor["id"]
+    if not db.execute(
+        "SELECT 1 FROM research_checkpoints WHERE id=? AND project=? AND owner=?",
+        (cid, project, owner),
+    ).fetchone():
+        raise Problem(404, "Checkpoint not found")
+    recipient = data.get("assignee_id")
+    name = None
+    if recipient is not None:
+        name = {m["id"]: m["name"] for m in _members(db, actor)}.get(_id(recipient))
+        if name is None:
+            raise Problem(404, "Select an active project member")
+    previous = db.execute(
+        """SELECT id FROM research_handoffs WHERE project=? AND owner=?
+        AND checkpoint=? AND recipient IS ?""",
+        (project, owner, cid, recipient),
+    ).fetchone()
+    if previous:
+        return previous[0]
+    return db.execute(
+        """INSERT INTO research_handoffs(project,owner,author,checkpoint,recipient,assignee,created)
+        VALUES(?,?,?,?,?,?,?)""",
+        (project, owner, actor["name"], cid, recipient, name, _now()),
+    ).lastrowid
+
+
+def _view(db, actor, hid):
+    row = db.execute(
+        """SELECT h.owner,h.author,h.assignee,h.created,c.id,c.body
+        FROM research_handoffs h JOIN research_checkpoints c
+        ON c.id=h.checkpoint AND c.project=h.project AND c.owner=h.owner
+        WHERE h.project=? AND h.id=? AND (h.owner=? OR h.recipient IS NULL OR h.recipient=?)""",
+        (actor["project"], hid, actor["id"], actor["id"]),
+    ).fetchone()
+    if not row:
+        raise Problem(404, "Handoff not found")
+    owner, author, assignee, created, cid, body = row
+    cp = _read(cid, body)
+    mine = owner == actor["id"]
+    params = (hid, mine, actor["id"])
+    branches = [
+        dict(session_id=sid, name=name)
+        for sid, name in db.execute(
+            """SELECT session,name FROM research_branches
+        WHERE handoff=? AND (? OR owner=?) ORDER BY session""",
+            params,
+        )
+    ]
+    contributions = [
+        dict(
+            _read(i, payload),
+            status=status or "review",
+            note=note or "",
+            reviewed_at=at,
+        )
+        for i, payload, status, note, at in db.execute(
+            """SELECT c.id,c.body,d.status,d.note,d.reviewed_at
+            FROM research_contributions c LEFT JOIN research_decisions d ON d.contribution=c.id
+            WHERE c.handoff=? AND (? OR c.owner=?) ORDER BY c.id""",
+            params,
+        )
+    ]
+    return dict(
+        id=hid,
+        title=cp["title"],
+        owner=author,
+        assignee=assignee,
+        mine=mine,
+        checkpoint=cp,
+        created_at=created,
+        branches=branches,
+        contributions=contributions,
+    )
+
+
+def listing(db, actor):
+    if actor["role"] not in ("lead", "researcher"):
+        return dict(handoffs=[], checkpoints=[], members=[])
+    schema(db)
+    project, owner = actor["project"], actor["id"]
+    cps = [
+        _read(i, b)
+        for i, b in db.execute(
+            """SELECT id,body FROM research_checkpoints
+        WHERE project=? AND owner=? ORDER BY id DESC""",
+            (project, owner),
+        )
+    ]
+    tasks = [
+        _view(db, actor, i)
+        for (i,) in db.execute(
+            """SELECT id FROM research_handoffs WHERE
+        project=? AND (owner=? OR recipient IS NULL OR recipient=?) ORDER BY id DESC""",
+            (project, owner, owner),
+        )
+    ]
+    return dict(handoffs=tasks, checkpoints=cps, members=_members(db, actor))
+
+
+def _continue(db, actor, handoff, data):
+    _fields(data, "harness", "model", "mode", "prompt", "turns")
+    hid = handoff["id"]
+    previous = db.execute(
+        "SELECT session FROM research_branches WHERE handoff=? AND owner=?",
+        (hid, actor["id"]),
+    ).fetchone()
+    if previous:
+        # A retried continuation must never silently trigger a second model call.
+        return sessions.owned(db, actor, previous[0])
+    cp = handoff["checkpoint"]
+    parent = dict(handoff_id=hid, title=cp["title"], digest=cp["digest"])
+    branch = sessions.create(
+        db, actor, dict(data, title=cp["title"]), parent=parent, files=_workspace(cp)
+    )
+    db.execute(
+        "INSERT INTO research_branches(handoff,owner,name,session) VALUES(?,?,?,?)",
+        (hid, actor["id"], actor["name"], branch["id"]),
+    )
+    return branch
+
+
+def _idle(row):
+    if row["status"] in ("queued", "running"):
+        raise Problem(
+            409, "Wait for the current turn or stop it before changing this session."
+        )
+
+
+def _submit(db, actor, handoff, data):
+    _fields(data, "session_id", "summary", "files")
+    sid = _id(data.get("session_id"))
+    if not db.execute(
+        """SELECT 1 FROM research_branches
+        WHERE handoff=? AND owner=? AND session=?""",
+        (handoff["id"], actor["id"], sid),
+    ).fetchone():
+        raise Problem(404, "Research branch not found")
+    row = sessions.owned(db, actor, sid)
+    _idle(row)
+    if any(
+        c["session_id"] == sid and c["status"] != "revise"
+        for c in handoff["contributions"]
+    ):
+        raise Problem(409, "This branch already has a pending or accepted contribution")
+    proposal = _freeze(
+        dict(
+            session_id=sid,
+            author=actor["name"],
+            summary=_text(data.get("summary"), 32000),
+            files=_files(row, data),
+            created_at=_now(),
+            harness=row["harness"],
+            model=row["model"],
+            checkpoint_digest=handoff["checkpoint"]["digest"],
+        )
+    )
+    db.execute(
+        "INSERT INTO research_contributions(handoff,owner,body) VALUES(?,?,?)",
+        (handoff["id"], actor["id"], json.dumps(proposal)),
+    )
+
+
+def _review(db, actor, handoff, data):
+    if not handoff["mine"]:
+        raise Problem(403, "Only the original researcher can review this handoff")
+    _fields(data, "contribution_id", "decision", "note")
+    cid = _id(data.get("contribution_id"))
+    result = next((c for c in handoff["contributions"] if c["id"] == cid), None)
+    if not result:
+        raise Problem(404, "Contribution not found")
+    if result["status"] != "review":
+        raise Problem(409, "This contribution has already been reviewed")
+    decision = data.get("decision")
+    if decision not in ("accept", "revise"):
+        raise Problem(400, "Choose accept or revise")
+    note = _text(data.get("note", ""), 8000, decision == "accept")
+    if decision == "accept":
+        row = sessions.owned(db, actor, handoff["checkpoint"]["session_id"])
+        _idle(row)
+        files = list(row["files"])
+        prefix = f"contribution-{cid}"
+        doc = _add(
+            files,
+            prefix + ".md",
+            f"# {handoff['title']}\n\n"
+            f"Submitted by {result['author']} · {result['created_at']}\n\n"
+            f"Checkpoint SHA-256 {result['checkpoint_digest']}\n\n"
+            f"Contribution SHA-256 {result['digest']}\n\n{result['summary']}",
+        )
+        for f in result["files"]:
+            _add(files, (prefix + "-" + f["name"])[:180], f["content"])
+        row["files"] = sessions.validate_files(files)
+        sessions.append_message(
+            row,
+            "system",
+            f"Accepted contribution #{cid} from {result['author']}. See {doc} in the workspace.",
+        )
+        sessions.save(db, row)
+    db.execute(
+        "INSERT INTO research_decisions VALUES(?,?,?,?,?)",
+        (
+            cid,
+            "accepted" if decision == "accept" else "revise",
+            note,
+            actor["id"],
+            _now(),
+        ),
+    )
+
+
+def dispatch(db, actor, route, data):
+    if actor["role"] not in ("lead", "researcher"):
+        raise Problem(403, "Only researchers and leads can share research sessions")
+    schema(db)
+    if route == "/api/handoffs":
+        if data is None:
+            return listing(db, actor)
+        return _view(db, actor, _publish(db, actor, data))
+    if (
+        route in ("/api/handoffs/draft", "/api/handoffs/checkpoints")
+        and data is not None
+    ):
+        return _snapshot(db, actor, data, route.endswith("/draft"))
+    match = re.fullmatch(r"/api/handoffs/([0-9]{1,18})/(continue|submit|review)", route)
+    if not match or data is None:
+        raise Problem(404, "Unknown handoff action")
+    hid, action = match.groups()
+    handoff = _view(db, actor, int(hid))
+    if action == "continue":
+        return _continue(db, actor, handoff, data)
+    if action == "submit":
+        _submit(db, actor, handoff, data)
+    else:
+        _review(db, actor, handoff, data)
+    return _view(db, actor, int(hid))

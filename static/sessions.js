@@ -1,0 +1,1033 @@
+"use strict";
+const researchSessions = (() => {
+  let host,
+    data,
+    inbox = false,
+    currentId = 0;
+  const drafts = new Map();
+  const titleOf = {
+    codex: "Codex",
+    claude: "Claude Code",
+    custom: "Custom agent",
+  };
+  const busy = (s) => ["running", "queued"].includes(s.status);
+  const field = (name, label, type = "text", value = "", required = true) => {
+    const box = el("label", label);
+    const control = el(
+      type === "textarea"
+        ? "textarea"
+        : Array.isArray(type)
+          ? "select"
+          : "input",
+    );
+    if (Array.isArray(type))
+      for (const [v, l] of type) control.add(new Option(l, v));
+    else if (type === "textarea") control.rows = 4;
+    else control.type = type;
+    control.name = name;
+    control.value = value;
+    control.required = required;
+    box.append(control);
+    return box;
+  };
+  const text = (str) => renderResearchText(str);
+  const fileSize = (f) =>
+    new Blob([f.content]).size.toLocaleString() + " bytes";
+  const nameOf = (s) => titleOf[s.harness] || s.harness;
+  const tag = (str) => el("span", str, "ref");
+  function download(name, content) {
+    const a = el("a");
+    a.download = name;
+    a.href = URL.createObjectURL(
+      new Blob([content], { type: "text/plain;charset=utf-8" }),
+    );
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  function dialog(title) {
+    const d = el("dialog", null, "rs-dialog"),
+      f = el("form"),
+      error = el("div", null, "error");
+    const actions = group("rs-submit");
+    const body = group("rs-body");
+    const close = button("Cancel", () => d.close());
+    actions.append(close);
+    error.setAttribute("role", "alert");
+    d.setAttribute("aria-label", title);
+    f.append(el("h2", title), body, error, actions);
+    f.autocomplete = "off";
+    d.append(f);
+    d.onclose = () => d.remove();
+    document.body.append(d);
+    let pending = false;
+    d.oncancel = (e) => {
+      if (pending) e.preventDefault();
+    };
+    function action(label, fn, cls = "primary") {
+      const b = submit(label, cls);
+      b.addEventListener("click", () => {
+        error.textContent = "";
+      });
+      b.run = fn;
+      actions.append(b);
+      return b;
+    }
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (pending || !e.submitter?.run) return;
+      pending = true;
+      error.textContent = "";
+      const formData = new FormData(f);
+      const controls = [...f.elements].filter((x) => !x.disabled);
+      controls.forEach((x) => (x.disabled = true));
+      try {
+        const after = await e.submitter.run(
+          Object.fromEntries(formData),
+          formData,
+        );
+        d.close();
+        if (typeof after === "function") await after();
+      } catch (err) {
+        if (!d.open) toast(err.message);
+        else {
+          error.textContent = err.message;
+          error.scrollIntoView({ block: "nearest" });
+        }
+      } finally {
+        controls.forEach((x) => (x.disabled = false));
+        pending = false;
+      }
+    };
+    return { body, action, d, f, close, error, actions };
+  }
+  function selectSession(id) {
+    currentId = Number(id);
+    inbox = false;
+    const url = new URL(location.href);
+    url.searchParams.set("session", currentId);
+    history.replaceState(null, "", url);
+  }
+  async function visit(session) {
+    selectSession(session.id);
+    if (data.sessions.some((s) => s.id === session.id)) paint();
+    else await refresh(true);
+  }
+  function start(handoff) {
+    const { body, action, d, f } = dialog(
+      handoff ? "Continue research" : "New research",
+    );
+    if (handoff)
+      body.append(
+        group(
+          "rs-notice",
+          el("strong", handoff.title),
+          el(
+            "span",
+            "A private branch starts with the shared checkpoint. Your work stays private until you submit a contribution.",
+          ),
+        ),
+      );
+    else body.append(field("title", "Research title"));
+    const harness = handoff ? "claude" : "codex";
+    body.append(
+      group(
+        "rs-pair",
+        field("harness", "Harness", Object.entries(titleOf), harness),
+        field(
+          "model",
+          "Model ID",
+          "text",
+          handoff ? "sonnet" : "gpt-6.3-astra",
+        ),
+      ),
+      field(
+        "prompt",
+        handoff ? "First follow-up (optional)" : "Research question (optional)",
+        "textarea",
+        "",
+        false,
+      ),
+      group(
+        "rs-pair",
+        field(
+          "mode",
+          "Session mode",
+          [
+            ["interactive", "Interactive"],
+            ["autonomous", "Autonomous"],
+          ],
+          "interactive",
+        ),
+        field(
+          "turns",
+          "Agent turns",
+          [1, 2, 3, 4].map((n) => [n, n + " turn" + (n === 1 ? "" : "s")]),
+          2,
+        ),
+      ),
+      el(
+        "small",
+        "After creation, connect a runner on your computer. Your provider receives the session context and workspace files. Leave the question blank to add files first.",
+      ),
+    );
+    const fields = f.elements;
+    fields.prompt.placeholder = "What should the agent investigate?";
+    fields.harness.onchange = () => {
+      fields.model.value =
+        { claude: "sonnet", codex: "gpt-6.3-astra" }[fields.harness.value] ||
+        "";
+    };
+    fields.mode.onchange = () => {
+      fields.turns.parentElement.hidden = fields.mode.value === "interactive";
+    };
+    fields.mode.onchange();
+    action(handoff ? "Start branch" : "Start research", async (v) => {
+      if (v.mode === "interactive") delete v.turns;
+      else v.turns = Number(v.turns);
+      if (!v.prompt.trim()) delete v.prompt;
+      const s = await api(
+        handoff ? "handoffs/" + handoff.id + "/continue" : "sessions",
+        v,
+      );
+      return () => visit(s);
+    });
+    d.showModal();
+  }
+  function editFile(s, record) {
+    const { body, d, f, action, error } = dialog(
+      record ? "Workspace file" : "Add file",
+    );
+    if (!record) {
+      const browse = el("input");
+      browse.type = "file";
+      browse.setAttribute("aria-label", "Upload a text file");
+      browse.onchange = async () => {
+        const file = browse.files[0];
+        if (!file) return;
+        try {
+          if (file.size > 256000) throw Error("Choose a smaller text file.");
+          const contents = new TextDecoder("utf-8", { fatal: true }).decode(
+            await file.arrayBuffer(),
+          );
+          if (contents.includes("\0") || contents.length > 64000)
+            throw Error("Choose a UTF-8 text file up to 64,000 characters.");
+          f.elements.namedItem("name").value = file.name;
+          f.elements.content.value = contents;
+          error.textContent = "";
+        } catch (err) {
+          error.textContent = err.message;
+        }
+      };
+      body.append(
+        el(
+          "small",
+          "Upload a UTF-8 text file or write a new file below. Files are sent to the connected agent.",
+        ),
+        browse,
+      );
+    }
+    body.append(
+      field("name", "File name", "text", record?.name),
+      field("content", "Contents", "textarea", record?.content),
+    );
+    const name = f.elements.namedItem("name"),
+      content = f.elements.content;
+    name.placeholder = "proof.tex";
+    name.readOnly = !!record;
+    content.rows = 10;
+    content.maxLength = 64000;
+    content.className = "rs-code";
+    if (record) {
+      if (/\.(md|markdown|tex)$/i.test(record.name)) {
+        const preview = el("details");
+        preview.append(el("summary", "Preview"));
+        const rendered = group("");
+        preview.append(rendered);
+        preview.ontoggle = () => {
+          if (preview.open) rendered.replaceChildren(text(content.value));
+        };
+        content.oninput = () => {
+          preview.open = false;
+        };
+        body.append(preview);
+      }
+      body.append(
+        button(
+          "Download",
+          () => download(record.name, content.value),
+          "",
+          "download",
+        ),
+      );
+      if (!busy(s))
+        action(
+          "Remove file",
+          async () => {
+            if (!confirm("Remove " + record.name + " from this workspace?"))
+              throw Error("File kept.");
+            await api("sessions/" + s.id + "/remove-file", {
+              name: record.name,
+            });
+            return () => refresh(true);
+          },
+          "",
+        );
+    }
+    if (busy(s)) content.readOnly = true;
+    else
+      action("Save file", async (v) => {
+        if (!record && s.files.some((file) => file.name === v.name.trim()))
+          throw Error("This file exists. Open it to edit its contents.");
+        await api("sessions/" + s.id + "/file", v);
+        return () => refresh(true);
+      });
+    d.showModal();
+  }
+  function checks(name, items) {
+    const box = group("rs-picker");
+    for (const [value, caption] of items) {
+      const c = el("input");
+      c.type = "checkbox";
+      c.name = name;
+      c.value = value;
+      const label = el("label", null, "rs-check");
+      label.append(c, el("span", caption));
+      box.append(label);
+    }
+    return box;
+  }
+  const selectedFiles = (s) =>
+    checks(
+      "files",
+      s.files.map((f) => [f.name, f.name + " · " + fileSize(f)]),
+    );
+  function delegate(s) {
+    const { body, d, action, f } = dialog("Delegate research");
+    body.append(
+      field("title", "Task title", "text", s.title),
+      field("criteria", "Success criteria", "textarea"),
+      el(
+        "small",
+        "Only the selected messages and files will accompany the brief. Check for sensitive material before sharing.",
+      ),
+    );
+    f.elements.criteria.placeholder =
+      "What must the collaborator show or rule out?";
+    if (s.messages.length)
+      body.append(
+        tag("Conversation"),
+        checks(
+          "message_ids",
+          s.messages.map((m) => [
+            m.id,
+            (m.role === "user"
+              ? "You"
+              : m.role === "assistant"
+                ? nameOf(s)
+                : "System") +
+              " · " +
+              m.text.slice(0, 160) +
+              (m.text.length > 160 ? "…" : ""),
+          ]),
+        ),
+      );
+    if (s.files.length) body.append(tag("Files"), selectedFiles(s));
+    action("Generate brief", async (v, fd) => {
+      const selection = {
+        title: v.title,
+        criteria: v.criteria,
+        session_id: s.id,
+        message_ids: fd.getAll("message_ids").map(Number),
+        files: fd.getAll("files"),
+      };
+      const draft = await api("handoffs/draft", selection);
+      return () => publish(null, selection, draft);
+    });
+    d.showModal();
+  }
+  function publish(checkpoint, selection, draft) {
+    const { body, d, action, f } = dialog(
+      checkpoint ? "Publish checkpoint" : "Review handoff",
+    );
+    const cp = checkpoint || selection;
+    body.append(el("strong", cp.title), el("p", cp.criteria));
+    if (!checkpoint) {
+      body.append(field("markdown", "research.md", "textarea", draft.markdown));
+      f.elements.markdown.rows = 9;
+      f.elements.markdown.className = "rs-code";
+    } else body.append(text(cp.markdown));
+    const messages = checkpoint
+      ? cp.messages.length
+      : selection.message_ids.length;
+    const files = checkpoint ? cp.files.map((f) => f.name) : selection.files;
+    body.append(
+      el(
+        "small",
+        "Shared in full, even if you edit the brief · " +
+          messages +
+          " messages · " +
+          (files.length ? files.join(", ") : "No files"),
+      ),
+      field(
+        "assignee_id",
+        "Assign to",
+        [
+          ["", "Choose who can access this task"],
+          ["project", "Anyone in the project"],
+          ...data.members.map((m) => [m.id, m.name + " · #" + m.id]),
+        ],
+        "",
+        false,
+      ),
+    );
+    let stored = checkpoint;
+    async function save(v) {
+      if (
+        !stored ||
+        (v.markdown !== undefined && stored.markdown !== v.markdown)
+      )
+        stored = await api("handoffs/checkpoints", {
+          ...selection,
+          source_digest: draft.digest,
+          markdown: v.markdown,
+        });
+      return stored;
+    }
+    if (!checkpoint)
+      action(
+        "Save checkpoint",
+        async (v) => {
+          await save(v);
+          return async () => {
+            toast("Private checkpoint saved");
+            await refresh(true);
+          };
+        },
+        "",
+      );
+    action("Publish task", async (v) => {
+      if (!v.assignee_id)
+        throw Error(
+          "Choose a collaborator or explicitly share with the project.",
+        );
+      const saved = await save(v);
+      await api("handoffs", {
+        checkpoint_id: saved.id,
+        assignee_id: v.assignee_id === "project" ? null : Number(v.assignee_id),
+      });
+      return async () => {
+        toast("Task published in Shared with me");
+        await refresh(true);
+      };
+    });
+    d.showModal();
+  }
+  function evidence(file) {
+    const row = el("details");
+    row.append(
+      el("summary", file.name + " · " + fileSize(file)),
+      el("pre", file.content),
+      el("small", "SHA-256 · " + file.sha256),
+      button(
+        "Download",
+        () => download(file.name, file.content),
+        "",
+        "download",
+      ),
+    );
+    return row;
+  }
+  function inspect(cp, handoff) {
+    const { d, body, actions, close } = dialog(cp.title);
+    close.textContent = "Close";
+    body.append(
+      el(
+        "small",
+        "Checkpoint #" +
+          cp.id +
+          " · " +
+          cp.author +
+          " · " +
+          date(cp.created_at),
+      ),
+      text(cp.markdown),
+      el("small", "SHA-256 · " + cp.digest),
+    );
+    if (cp.criteria && !cp.markdown.includes(cp.criteria))
+      body.append(tag("Success criteria"), el("p", cp.criteria, "rs-plain"));
+    body.append(
+      button(
+        "Download research.md",
+        () => download("research.md", cp.markdown),
+        "",
+        "download",
+      ),
+    );
+    if (cp.messages.length) {
+      const msgs = el("details");
+      msgs.append(el("summary", cp.messages.length + " shared messages"));
+      for (const m of cp.messages)
+        msgs.append(el("small", m.role + " · " + date(m.at)), text(m.text));
+      body.append(msgs);
+    }
+    body.append(...cp.files.map(evidence));
+    if (handoff) {
+      actions.append(continueButton(handoff, () => d.close()));
+    } else
+      actions.append(
+        button(
+          "Publish task",
+          () => {
+            d.close();
+            publish(cp);
+          },
+          "primary",
+        ),
+      );
+    d.showModal();
+  }
+  function contribution(s, h) {
+    const { body, d, f, action } = dialog("Submit contribution");
+    body.append(
+      group(
+        "rs-notice",
+        el("strong", h.title),
+        el("span", h.checkpoint.criteria),
+      ),
+      field("summary", "Contribution summary", "textarea"),
+      el(
+        "small",
+        "The task owner receives your summary and the files you select. Your private conversation stays in this session.",
+      ),
+    );
+    f.elements.summary.rows = 7;
+    f.elements.summary.placeholder =
+      "Describe the result, supporting evidence, limitations and open questions.";
+    const last = s.messages.filter((x) => x.role === "assistant").at(-1);
+    if (last)
+      body.append(
+        button("Use latest reply", () => {
+          if (
+            !f.elements.summary.value.trim() ||
+            confirm("Replace your summary with the latest agent reply?")
+          )
+            f.elements.summary.value = last.text;
+        }),
+      );
+    if (s.files.length) body.append(tag("Include files"), selectedFiles(s));
+    action("Submit for review", async (v, fd) => {
+      await api("handoffs/" + h.id + "/submit", {
+        session_id: s.id,
+        summary: v.summary,
+        files: fd.getAll("files"),
+      });
+      return async () => {
+        toast("Contribution submitted");
+        await refresh(true);
+      };
+    });
+    d.showModal();
+  }
+  function review(h, c) {
+    const { d, body, f, action, close } = dialog("Contribution #" + c.id);
+    body.append(
+      el("small", c.author + " · " + date(c.created_at) + " · " + c.status),
+      group(
+        "rs-notice",
+        el("strong", h.title),
+        el("span", h.checkpoint.criteria),
+      ),
+      text(c.summary),
+      ...c.files.map(evidence),
+      el("small", "SHA-256 · " + c.digest),
+    );
+    if (c.note)
+      body.append(el("strong", "Review note"), el("p", c.note, "rs-plain"));
+    if (c.status === "review" && h.mine) {
+      body.append(
+        el(
+          "small",
+          "Accepting adds the contribution and its files to your original session. Your agent can read them on the next turn.",
+        ),
+        field("note", "Review note", "textarea", "", false),
+      );
+      f.elements.note.placeholder = "Required when requesting changes";
+      for (const [decision, title] of [
+        ["revise", "Request changes"],
+        ["accept", "Accept contribution"],
+      ]) {
+        action(
+          title,
+          async (v) => {
+            if (decision === "revise" && !v.note.trim())
+              throw Error("Describe what needs to change.");
+            await api("handoffs/" + h.id + "/review", {
+              contribution_id: c.id,
+              decision,
+              note: v.note,
+            });
+            return async () => {
+              toast(
+                decision === "accept"
+                  ? "Contribution accepted"
+                  : "Changes requested",
+              );
+              await refresh(true);
+            };
+          },
+          decision === "accept" ? "primary" : "",
+        );
+      }
+    } else close.textContent = "Close";
+    d.showModal();
+  }
+  function continueButton(h, close = () => {}) {
+    const branch = data.sessions.find((s) => s.parent?.handoff_id === h.id);
+    return button(
+      branch ? "Resume branch" : "Continue research",
+      () => {
+        close();
+        if (branch) visit(branch);
+        else start(h);
+      },
+      "primary",
+      "run",
+    );
+  }
+  function contributionButton(h, c) {
+    const pending = h.mine && c.status === "review";
+    return button(
+      pending
+        ? "Review contribution"
+        : {
+            review: "In review",
+            accepted: "Accepted",
+            revise: "Changes requested",
+          }[c.status] +
+            " · #" +
+            c.id,
+      () => review(h, c),
+      pending ? "primary" : "",
+    );
+  }
+  function shared() {
+    const panel = group("rs-inbox");
+    for (const mine of [false, true]) {
+      const items = data.handoffs.filter((h) => h.mine === mine);
+      if (!items.length) continue;
+      panel.append(tag(mine ? "Sent by you" : "Available to you"));
+      for (const h of items) {
+        const cp = h.checkpoint;
+        const item = group(
+          "surface rs-card",
+          group("row", el("h2", h.title), el("small", date(h.created_at))),
+          el(
+            "small",
+            h.owner +
+              " → " +
+              (h.assignee || "Entire project") +
+              " · Checkpoint #" +
+              cp.id,
+          ),
+          el("p", cp.criteria || cp.markdown.slice(0, 280), "rs-plain"),
+        );
+        const actions = group(
+          "actions",
+          button("View checkpoint", () => inspect(cp, h), "", "book"),
+        );
+        if (h.mine)
+          actions.append(
+            button("Original session", () => visit({ id: cp.session_id })),
+          );
+        actions.append(continueButton(h));
+        item.append(actions);
+        if (h.branches.length)
+          item.append(
+            el(
+              "small",
+              "Started by " + h.branches.map((b) => b.name).join(", "),
+            ),
+          );
+        for (const c of [...h.contributions].reverse())
+          item.append(
+            group(
+              "row rs-notice",
+              el("strong", c.author + " · #" + c.id),
+              el("span", c.summary.slice(0, 220)),
+              contributionButton(h, c),
+            ),
+          );
+        panel.append(item);
+      }
+    }
+    if (!data.handoffs.length)
+      panel.append(
+        group(
+          "surface rs-splash",
+          icon("note", 32),
+          el("h2", "No shared work yet"),
+          el(
+            "p",
+            "Delegate a task from a session or ask a collaborator to share a checkpoint with you.",
+          ),
+        ),
+      );
+    return panel;
+  }
+  function sidebar(s) {
+    const right = group("rs-side");
+    if (s.parent) {
+      const h = data.handoffs.find((x) => x.id === s.parent.handoff_id);
+      const parent = group(
+        "surface rs-block",
+        tag("Branched from"),
+        el("strong", s.parent.title),
+      );
+      if (h) {
+        const c = h.contributions.filter((x) => x.session_id === s.id).at(-1);
+        parent.append(
+          button("View checkpoint", () => inspect(h.checkpoint, h), "", "book"),
+        );
+        if (c) {
+          parent.append(contributionButton(h, c));
+          if (c.note) parent.append(el("p", c.note, "rs-notice"));
+        }
+        if (!c || c.status === "revise") {
+          const send = button(
+            "Submit contribution",
+            () => contribution(s, h),
+            "primary",
+          );
+          send.disabled = busy(s);
+          parent.append(send);
+        }
+      }
+      right.append(parent);
+    }
+    const add = button("Add file", () => editFile(s), "", "plus");
+    add.disabled = busy(s);
+    const files = group(
+      "surface rs-block",
+      group("row", el("h3", "Files · " + s.files.length), add),
+    );
+    if (!s.files.length)
+      files.append(
+        el("small", "Add text, LaTeX, source code or CSV data for your agent."),
+      );
+    for (const f of s.files) {
+      const b = button(f.name, () => editFile(s, f), "rs-item", "note");
+      b.title = fileSize(f);
+      files.append(b);
+    }
+    right.append(files);
+    const list = data.checkpoints.filter((c) => c.session_id === s.id);
+    const cpPanel = group(
+      "surface rs-block",
+      el("h3", "Checkpoints · " + list.length),
+    );
+    if (!list.length)
+      cpPanel.append(
+        el(
+          "small",
+          "Use Delegate to save a private checkpoint or share selected evidence.",
+        ),
+      );
+    for (const cp of list) {
+      const b = button("", () => inspect(cp), "rs-item", "book");
+      b.append(
+        group(
+          "",
+          el("strong", cp.title),
+          el("small", "#" + cp.id + " · " + date(cp.created_at)),
+        ),
+      );
+      cpPanel.append(b);
+    }
+    right.append(cpPanel);
+    const sent = data.handoffs.filter(
+      (h) => h.mine && h.checkpoint.session_id === s.id,
+    );
+    if (sent.length) {
+      const work = group(
+        "surface rs-block",
+        el("h3", "Delegated · " + sent.length),
+      );
+      for (const h of sent) {
+        work.append(
+          button(h.title, () => inspect(h.checkpoint, h), "rs-item", "graph"),
+          el(
+            "small",
+            (h.assignee || "Entire project") +
+              " · " +
+              h.branches.length +
+              " branches",
+          ),
+        );
+        for (const c of [...h.contributions].reverse())
+          work.append(contributionButton(h, c));
+      }
+      right.append(work);
+    }
+    return right;
+  }
+  function composer(s) {
+    const form = el("form", null, "rs-compose");
+    const prompt = el("textarea");
+    prompt.required = true;
+    prompt.rows = 3;
+    prompt.name = "text";
+    prompt.maxLength = 64000;
+    prompt.placeholder = s.messages.length
+      ? "Ask a follow-up or change direction…"
+      : "What would you like to investigate?";
+    prompt.setAttribute("aria-label", "Message your agent");
+    prompt.value = drafts.get(s.id) || "";
+    prompt.oninput = () => drafts.set(s.id, prompt.value);
+    const send = submit("Send", "primary");
+    const error = el("p", null, "error");
+    prompt.onkeydown = (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        form.requestSubmit(send);
+      }
+    };
+    form.append(
+      prompt,
+      error,
+      group(
+        "row",
+        el(
+          "small",
+          (s.mode === "autonomous"
+            ? "Up to " + s.turn_limit + " turns"
+            : "One turn") + " · Includes all workspace files",
+        ),
+        send,
+      ),
+    );
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (send.disabled || !prompt.value.trim()) return;
+      send.disabled = true;
+      prompt.readOnly = true;
+      try {
+        await api("sessions/" + s.id + "/send", { text: prompt.value });
+        drafts.delete(s.id);
+        prompt.value = "";
+        await refresh(true);
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        send.disabled = false;
+        prompt.readOnly = false;
+      }
+    };
+    return form;
+  }
+  function session(s) {
+    const agent = button("Connect agent", () => connectSession(s), "", "cpu");
+    const head = group(
+      "rs-heading",
+      group(
+        "row",
+        el("h2", s.title),
+        group(
+          "actions",
+          agent,
+          button("Delegate", () => delegate(s), "primary", "graph"),
+        ),
+      ),
+      group(
+        "rs-connection",
+        icon("worker"),
+        el("strong", nameOf(s)),
+        el("span", s.model + " · " + s.mode),
+        el(
+          "span",
+          s.connected ? "Connected" : "Disconnected",
+          "badge " + (s.connected ? "accepted" : ""),
+        ),
+      ),
+    );
+    const thread = group("rs-thread");
+    thread.setAttribute("role", "log");
+    thread.setAttribute("aria-label", "Session history");
+    if (!s.messages.length)
+      thread.append(
+        group(
+          "rs-notice",
+          el(
+            "strong",
+            s.parent
+              ? "Continue from the checkpoint"
+              : "A private research session",
+          ),
+          el(
+            "span",
+            s.parent
+              ? "Review research.md in Files before sending your first message."
+              : "Add files or send a question. When you delegate, you decide which messages and files to share.",
+          ),
+        ),
+      );
+    if (!s.connected && !busy(s))
+      thread.append(
+        el(
+          "small",
+          "Use Connect agent to run this session on your computer. New messages wait until your runner connects.",
+        ),
+      );
+    for (const m of s.messages) {
+      const entry = el(
+        "article",
+        null,
+        "rs-turn rs-" + (m.role === "user" ? "user" : "agent"),
+      );
+      const header = el("header");
+      if (m.role === "assistant") header.append(icon("worker"));
+      header.append(
+        el(
+          "strong",
+          m.role === "user"
+            ? "You"
+            : m.role === "assistant"
+              ? nameOf(s)
+              : "Research OS",
+        ),
+        el("time", date(m.at)),
+      );
+      entry.append(header, text(m.text));
+      thread.append(entry);
+    }
+    async function change(action) {
+      try {
+        await api("sessions/" + s.id + "/" + action, {});
+        await refresh(true);
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+    if (busy(s)) {
+      const state =
+        s.status === "running"
+          ? "Working"
+          : s.connected
+            ? "Queued"
+            : "Waiting for a runner · Choose Connect agent";
+      thread.append(
+        group(
+          "row rs-notice",
+          el("strong", state),
+          button("Stop", () => change("stop")),
+        ),
+      );
+      if (s.partial) thread.append(el("div", s.partial, "rs-plain"));
+    }
+    if (["failed", "stopped"].includes(s.status))
+      thread.append(
+        group(
+          "row rs-notice",
+          el("span", s.error || "Stopped"),
+          button("Retry", () => change("retry")),
+        ),
+      );
+    const consolePanel = group("surface rs-console", head, thread);
+    if (!busy(s)) consolePanel.append(composer(s));
+    const layout = group("rs-layout", consolePanel, sidebar(s));
+    layout.dataset.session = s.id;
+    return layout;
+  }
+  function paint() {
+    const old = host.querySelector(".rs-layout");
+    const prior = old?.querySelector(".rs-thread");
+    const position =
+      prior && prior.scrollHeight - prior.scrollTop - prior.clientHeight > 60
+        ? prior.scrollTop
+        : null;
+    const focus = old?.querySelector(".rs-compose textarea");
+    const keepFocus = focus && document.activeElement === focus;
+    const s = data.sessions.find((x) => x.id === currentId) || data.sessions[0];
+    currentId = s?.id || 0;
+    const toolbar = group("rs-toolbar");
+    const picker = el("select");
+    picker.setAttribute("aria-label", "My sessions");
+    if (inbox || !s) picker.add(new Option("My sessions", ""));
+    for (const item of data.sessions)
+      picker.add(new Option(item.title + " · #" + item.id, item.id));
+    picker.value = inbox ? "" : String(currentId);
+    picker.disabled = !s;
+    picker.onchange = () => {
+      if (picker.value) {
+        selectSession(picker.value);
+        paint();
+      }
+    };
+    const sharedButton = button(
+      "Shared with me",
+      () => {
+        inbox = !inbox;
+        paint();
+      },
+      "",
+      "note",
+    );
+    const pending = data.handoffs.filter((h) =>
+      h.mine
+        ? h.contributions.some((c) => c.status === "review")
+        : !h.contributions.length || h.contributions.at(-1).status === "revise",
+    ).length;
+    if (pending) {
+      const counter = el("span", String(pending), "rs-count");
+      counter.setAttribute("aria-hidden", "true");
+      sharedButton.title = pending + " shared tasks need attention";
+      sharedButton.append(counter);
+    }
+    sharedButton.setAttribute("aria-pressed", String(inbox));
+    toolbar.append(
+      picker,
+      group(
+        "actions",
+        sharedButton,
+        button("New research", () => start(), "primary", "plus"),
+      ),
+    );
+    const root = group("rs-workspace", toolbar);
+    if (inbox) root.append(shared());
+    else if (s) root.append(session(s));
+    else
+      root.append(
+        group(
+          "surface rs-splash",
+          icon("graph", 42),
+          el("h2", "Start your first session"),
+          el(
+            "p",
+            "Bring a question to Codex or Claude Code. Work privately, then share a checkpoint so a collaborator can take the next step.",
+          ),
+          button("Start a session", () => start(), "primary", "plus"),
+        ),
+      );
+    host.replaceChildren(root);
+    const next = root.querySelector(".rs-thread");
+    if (next) {
+      const same = Number(old?.dataset.session) === currentId;
+      next.scrollTop = same && position !== null ? position : next.scrollHeight;
+      if (same && keepFocus) {
+        const t = root.querySelector(".rs-compose textarea");
+        t?.focus({ preventScroll: true });
+        t?.setSelectionRange(focus.selectionStart, focus.selectionEnd);
+      }
+    }
+  }
+  function render(area, payload) {
+    if (!area.querySelector(".rs-workspace")) {
+      currentId =
+        Number(new URL(location.href).searchParams.get("session")) || 0;
+      inbox = false;
+    }
+    host = area;
+    data = payload;
+    paint();
+  }
+  return { render };
+})();

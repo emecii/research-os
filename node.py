@@ -272,6 +272,9 @@ def main():
         action="store_true",
         help="Read the Research OS key securely from a terminal",
     )
+    parser.add_argument(
+        "--session", type=int, help="Serve one private research session"
+    )
     parser.add_argument("--name")
     parser.add_argument("--stages", default=",".join(STAGES))
     parser.add_argument("--harness", choices=HARNESSES, default="cpu")
@@ -343,7 +346,17 @@ def main():
             ):
                 raise NodeError("Enter a valid Research OS worker key")
             marker = _prompted_token.set(token)
-        count = serve(args)
+        if args.session is not None:
+            import session_runner
+
+            if args.session < 1 or args.harness == "cpu" or args.allow_literature:
+                raise NodeError(
+                    "Choose a research session and a text harness without literature search"
+                )
+            version = local_check(args, args.doctor)
+            count = session_runner.serve(args, _request, version)
+        else:
+            count = serve(args)
         if not args.doctor:
             print(f"Completed {count} stage(s).")
     except (

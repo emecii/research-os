@@ -1,0 +1,50 @@
+.session-pair {
+  padding: 22px;
+  max-height: 90dvh;
+  max-width: calc(100vw - 24px);
+}
+.session-pair code,
+.research-text pre {
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+  background: #edf3f1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.6 var(--mono);
+}
+.session-pair code {
+  user-select: all;
+}
+.research-text {
+  line-height: 1.65;
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.research-text :is(p, ul, ol, pre, blockquote, h1, h2, h3, table) {
+  margin: 0 0 0.7em;
+}
+.research-text :last-child {
+  margin-bottom: 0;
+}
+.research-text :is(h1, h2, h3) {
+  font-size: 1.1em;
+}
+.research-text :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.research-text table {
+  border-collapse: collapse;
+}
+.research-text :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+}
+.research-text math {
+  font-size: 1.12em;
+}
+.research-text math[display="block"] {
+  margin: 0.8em 0;
+}
