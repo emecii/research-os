@@ -49,9 +49,9 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as p:
         press("Evaluate")
         press("Approve")
         press("Update to v1.0.1")
-        pg.locator(".hs-dialog select").select_option(index=1)
+        pg.locator(".hs-dialog[open] select").select_option(index=1)
         press("Roll back to v1.0.0")
-        pg.locator(".hs-dialog").get_by_role("button", name="Use harness", exact=True).click()
+        pg.locator(".hs-dialog[open]").get_by_role("button", name="Use harness", exact=True).click()
         pg.wait_for_selector("#objective-dialog[open]")
         assert (
             "timing review · v1.0.0"
