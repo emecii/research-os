@@ -1,0 +1,9 @@
+.DS_Store
+._*
+*.db*
+*.sqlite*
+__pycache__/
+.venv/
+.env*
+*.log
+.runs/
