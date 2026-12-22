@@ -10,11 +10,14 @@ const labels = {
 };
 const views = {
   all: ["Research board", "board"],
+  objectives: ["Objectives", "goal"],
+  workers: ["Worker network", "cpu"],
   review: ["Review queue", "review"],
   accepted: ["Findings", "book"],
   feed: ["Activity", "pulse"],
 };
 const paths = {
+  goal: "M20 12a8 8 0 1 1-8-8 M16 12a4 4 0 1 1-4-4 M12 12l9-9m-4 0v4h4",
   board: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   review: "M9 4H5v17h14V4h-4 M9 2h6v5H9z M8 14l3 3 5-6",
   book: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15",
@@ -86,7 +89,7 @@ const key = "research-os-token";
 let actor,
   token = sessionStorage.getItem(key) || "",
   tasks = [],
-  view = "all",
+  view = research.initialView(),
   selected = null,
   tab = "Overview",
   latest = true,
@@ -162,15 +165,21 @@ async function connect() {
 async function refresh(force = false) {
   const seq = ++version;
   try {
-    const data = await api("tasks");
+    const [data, extra] = await Promise.all([
+      api("tasks"),
+      research.fetchData(view),
+    ]);
     if (seq !== version) return;
+    const updated = research.update(extra);
     const hash = JSON.stringify(data);
-    if (force || hash !== snapshot) {
+    if (force || updated || hash !== snapshot) {
       tasks = data;
       snapshot = hash;
       render();
     }
-    $("#connection").textContent = "Live · CPU workspace";
+    $("#connection").textContent =
+      "Live · " +
+      (actor.project === "local" ? "Local workspace" : "Lab workspace");
     $("#connection").className = "online";
     $("#failure").hidden = true;
   } catch (e) {
@@ -184,6 +193,10 @@ async function refresh(force = false) {
 }
 function navigate(next, id = null) {
   view = next;
+  const url = new URL(location.href);
+  if (research.isView(view)) url.searchParams.set("view", view);
+  else url.searchParams.delete("view");
+  history.replaceState(null, "", url);
   selected = id;
   tab = "Overview";
   $("#search").value = "";
@@ -191,6 +204,7 @@ function navigate(next, id = null) {
   render();
   $("#list").scrollTop = 0;
   window.scrollTo(0, 0);
+  if (research.isView(view)) refresh(true);
 }
 function count(status) {
   return tasks.filter((t) => status === "all" || t.status === status).length;
@@ -204,6 +218,17 @@ function render() {
     $("#views").append(b);
   }
   $("#page-title").textContent = views[view][0];
+  const special = research.isView(view);
+  $("#new-objective").hidden =
+    !lead() || !["all", "objectives", "workers"].includes(view);
+  $("#new-objective").className = special ? "primary" : "";
+  $("#create").hidden = !canWrite() || special;
+  $("#research").hidden = !special;
+  if (special) {
+    for (const selector of ["#content", "#feed", "#zero"])
+      $(selector).hidden = true;
+    return research.render(view);
+  }
   const available = tasks.filter(
     (t) => view === "all" || view === "feed" || t.status === view,
   );
@@ -651,13 +676,16 @@ function cancelTask(t) {
 function setRecipe() {
   const immediate = $("#recipe").value === "compare";
   $("#samples").hidden = !immediate;
-  for (const el of document.querySelectorAll("#samples textarea")) el.disabled = !immediate;
+  for (const el of document.querySelectorAll("#samples textarea"))
+    el.disabled = !immediate;
   for (const name of ["description", "criteria", "model"]) {
     const el = $("#new-task").elements.namedItem(name);
     el.disabled = immediate;
     el.closest("label").hidden = immediate;
   }
-  $("#new-task button.primary").textContent = immediate ? "Run comparison" : "Post task";
+  $("#new-task button.primary").textContent = immediate
+    ? "Run comparison"
+    : "Post task";
 }
 $("#recipe").onchange = setRecipe;
 function compose() {
@@ -697,15 +725,26 @@ $("#new-task").onsubmit = async (e) => {
   if (immediate) {
     for (const name of ["baseline", "candidate"]) {
       const values = data[name].split(/[,\s]+/);
-      if (values.length < 3 || values.length > 256 ||
-          values.some(v => !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v) || Math.abs(Number(v)) > 1e12)) {
-        error.textContent = "Enter 3–256 numbers per group, with magnitude at most 10¹².";
+      if (
+        values.length < 3 ||
+        values.length > 256 ||
+        values.some(
+          (v) =>
+            !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v) ||
+            Math.abs(Number(v)) > 1e12,
+        )
+      ) {
+        error.textContent =
+          "Enter 3–256 numbers per group, with magnitude at most 10¹².";
         return;
       }
       data[name] = values.map(Number);
     }
   } else {
-    data.criteria = data.criteria.split("\n").map(line => line.trim()).filter(Boolean);
+    data.criteria = data.criteria
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
   e.submitter.disabled = true;
   try {
@@ -743,6 +782,7 @@ $("#refresh").onclick = async () => {
   $("#refresh").disabled = false;
 };
 $("#create").onclick = compose;
+research.bind();
 $("#close").onclick = () => $("#composer").close();
 $("#keep").onclick = () => $("#cancel-dialog").close();
 $("#sample").onclick = runDemo;

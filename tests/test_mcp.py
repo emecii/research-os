@@ -24,11 +24,14 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 async with stdio_client(config) as streams, ClientSession(*streams) as client:
                     await client.initialize()
                     names = {tool.name for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(names), 6)
+                    self.assertEqual(len(names), 9)
                     async def call(name, **kwargs):
                         result = await client.call_tool(name, kwargs)
                         self.assertFalse(result.isError, result.content)
                         return result.content[0].text
+                    await call("post_objective", objective="Mean of these observations?", context="Sample: 1, 2, 3")
+                    self.assertIn("planning", await call("list_objectives"))
+                    self.assertIn("daily_limit", await call("worker_capacity"))
                     await call("post_task", title="Test", description="Count", criteria=["n"], model="any")
                     self.assertIn("Test", await call("list_tasks"))
                     for action in ("release_task", "submit_findings"):

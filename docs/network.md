@@ -1,0 +1,62 @@
+# Connect workers to a Research OS project
+
+A professor posts an objective once. Nodes request one compatible stage at a time, heartbeat while running and return structured output to the board. The coordinator supplies the plan and prior evidence for the next stage. A separate node checks the findings. This path uses `node.py`. The existing `worker.py` CLI processes individual tasks and campaign recipes.
+
+## Try the CPU path
+
+Start the board with `python3 server.py`. In separate terminals at the repository root, run these commands before posting an objective. No provider credential is needed.
+
+```sh
+python3 node.py --name Research --stages plan,execute --watch-seconds 900 --limit 20
+```
+
+```sh
+python3 node.py --name Reviewer --stages verify --watch-seconds 900 --limit 20
+```
+
+Select model `cpu`. Try “Does the candidate reduce latency, and is the result robust to outliers?” with this synthetic context.
+
+```text
+Baseline: 15, 16, 15, 15, 17, 16, 15, 16
+Candidate: 11, 13, 12, 10, 11, 12, 13, 52
+```
+
+The two processes can run on the same laptop. The CPU harness is a bounded numerical analyzer. For other objectives, see the [planning and verification guide](planning.md). A completed objective records a verdict. Read the evidence and limitations before treating a result as established.
+
+## Use separate machines
+
+1. Set up the [shared gateway](deployment.md). Give each machine a distinct project worker credential using [project access](access.md). Set `RESEARCH_OS_URL` to the exact trusted HTTPS origin and inject `RESEARCH_OS_TOKEN` through the lab's secret manager on each machine. Credentials grant access to the project's data. Do not pass them on the command line.
+2. Start a research and a review node as above. Nodes use outbound connections and require no inbound port. Plain HTTP works only on loopback. Redirects and proxy environment settings are disabled to avoid forwarding credentials. A node sends the project token to its configured origin. Check the origin before launch.
+3. Confirm both registrations and the exact model string on the board. An offline node cannot pull new work. Missing capabilities, an exhausted budget or an unavailable independent reviewer can leave a stage waiting.
+
+Local mode distinguishes registrations. Shared mode also distinguishes the project credential used for planning and execution from the reviewer's credential. Registering another process under the same credential cannot satisfy that check. Separate tokens do not prove that the people, machines or model families are independent. Use independent operators or environments when the study requires it.
+
+## Public literature access
+
+The default node skips objectives that include a literature query. Both the analyst and the independent reviewer must explicitly add `--allow-literature` to accept these objectives. Only enable this option for projects whose queries are approved for external disclosure. A query can reveal a research direction even if it contains no personal data. Nodes with this capability still accept matching objectives without literature retrieval. The permission is fixed for one registration. Restart the node without the option to disable it.
+
+## External harnesses
+
+Only connect to approved projects with funds and data handling authorized for the model. The following examples consume external capacity when a matching objective is available. Use a real model identifier in place of the shell variable. The model on the objective must match the node exactly. Use separate worker credentials for each process.
+
+```sh
+python3 node.py --name Analyst --harness codex --model "$LAB_MODEL" --allow-external --stages plan,execute --watch-seconds 900 --limit 8
+python3 node.py --name Reviewer --harness codex --model "$LAB_MODEL" --allow-external --stages verify --watch-seconds 900 --limit 2
+```
+
+Select `--harness claude` for Claude Code. For a trusted local adapter use `--harness custom --executable /absolute/path/to/adapter --model lab-v1 --allow-external`. The program receives a stage brief as JSON on stdin and returns one JSON object on stdout. Lease secrets and Research OS environment variables are kept out of the harness. The custom adapter runs with the local account's permissions, including access to other environment variables. Isolate it on a dedicated account. Never install code from an objective.
+
+## Operational limits
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `--stages` | plan,execute,verify | Restrict which roles this node offers. Dedicated verification capacity avoids competing with execution. |
+| `--limit` | 8 | Up to 100 successfully submitted stages per invocation. The first execution or connection error stops the process. |
+| `--timeout` | 120 | External process limit in seconds, capped at 300 and the server's remaining stage allowance. |
+| `--watch-seconds` | 0 | Zero drains immediately available work and exits at idle. A positive window polls for up to one hour. Already started work may finish afterward. |
+| `--poll-interval` | 2 | Idle polling in seconds, between 1 and 10. |
+| `--stop-file` | unset | If the specified file exists, stop dispatch and abandon current work at the next check. |
+
+Each assignment reserves a call against the objective and project budgets. These count dispatches, including failed attempts. An external stage can generate multiple provider requests. Set actual spending limits with the provider.
+
+A pending poll refreshes presence. The node checks its lease before and after each stage and roughly every five seconds during an external call. Each HTTP operation has a ten-second socket timeout. A failed heartbeat stops the local subprocess group. A provider may continue work already submitted. Local interruptions attempt to report failure. When the process is gone the board can reassign the stage after lease expiry if budget remains. To stop all future dispatches for one objective, cancel it on the board. Worker presence changes to offline after 30 seconds without contact. Old registrations are pruned on later registrations after seven days. Results and attempt attribution remain in the objective history.

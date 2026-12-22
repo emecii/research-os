@@ -4,9 +4,23 @@ An internal research board for delegating CPU tasks to local workers and reviewi
 
 [Product requirements](docs/PRD.md) · [Architecture and pilot guide](docs/design.md) · [Worker contract](docs/worker.md) · [Milestones](https://github.com/emecii/research-os/milestones)
 
-## Start here
+## Post one research objective
 
-Run `python3 server.py` and open [Research OS](http://127.0.0.1:8765). Choose **New task → Compare two samples now**. Enter 4, 5, 6 as baseline and 1, 2, 20 as candidate. Review the change in direction after omitting each maximum. No provider call is involved. The inline comparison records the completed steps together after computation.
+From this directory, run `python3 studio.py` and open [Objectives](http://127.0.0.1:8765/?view=objectives). Select **New objective → Load CPU example → Post objective**. Leave the terminal open. A local analyst plans the work and runs each step. A second process recomputes the findings and reports agreement, disagreement or insufficient evidence. The board shows the original inputs, calculations, worker history and a downloadable report.
+
+![Completed objective with independent arithmetic check](docs/objectives.png)
+
+The studio starts two bounded workers for up to one hour or 100 stages each. The board stays available after either worker exits. Restart the studio to renew this local session. It never starts a provider CLI. For optional bibliography checks, start with `python3 studio.py --allow-literature` and enter a public Crossref search phrase in the objective. This switches the workflow to bibliographic screening. Only use approved search terms.
+
+For **general questions**, connect approved Codex, Claude or custom nodes and select their model IDs. The planner can create up to six sequential steps using the evidence in the brief. Execution results feed the next step. A different credential must verify shared-lab work. A lead can specify a different verifier model. The offline CPU worker uses a bounded numerical recipe and cannot investigate arbitrary subjects.
+
+[How the planner checks evidence](docs/planning.md) · [Connect distributed workers](docs/network.md) · [Dispatch and failure handling](docs/objectives.md)
+
+![Worker network and project capacity](docs/workers.png)
+
+## Run a standalone comparison
+
+With the studio already running, or after starting `python3 server.py` for the board alone, open [Research OS](http://127.0.0.1:8765). Choose **New task → Compare two samples now**. Enter 4, 5, 6 as baseline and 1, 2, 20 as candidate. Review the change in direction after omitting each maximum. No provider call is involved. The inline comparison records the completed steps together after computation.
 
 For a shared lab, use the [HTTPS deployment guide](docs/deployment.md), [role and token administration](docs/access.md) and [worker guide](docs/worker.md). Keep local mode on a trusted machine. The two modes use separate databases.
 
@@ -36,7 +50,7 @@ python3 campaign.py post
 python3 worker.py run --harness campaign --watch-seconds 900 --limit 4 --stop-file .runs/STOP
 ```
 
-This dispatch window accepts up to four matching campaigns. The example completes seven dependent operations and returns both estimates for review. The [recipe format and limits](docs/worker.md) cover checkpoint recovery, cancellation and custom inputs. Workers execute a predefined plan. Generating novel plans and enforcing provider cost budgets remain open work.
+This dispatch window accepts up to four matching campaigns. The example completes seven dependent operations and returns both estimates for review. The [recipe format and limits](docs/worker.md) cover checkpoint recovery, cancellation and custom inputs. This older campaign path runs a fixed recipe. Use Objectives for agent-generated plans. Provider spending controls remain external.
 
 ## Connect an agent
 
@@ -49,7 +63,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-mcp.txt
 ```
 
-Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. The bridge offers list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
+Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. The bridge offers post_objective, list_objectives, worker_capacity, list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
 
 ## Verify
 

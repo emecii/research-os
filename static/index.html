@@ -8,6 +8,8 @@
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/campaign.css" />
     <script src="/campaign-view.js" defer></script>
+    <link rel="stylesheet" href="/objectives.css" />
+    <script src="/objectives.js" defer></script>
     <script src="/board.js" defer></script>
   </head>
   <body>
@@ -100,10 +102,12 @@
               aria-label="Refresh workspace"
               title="Refresh workspace"
             ></button
+            ><button id="new-objective" hidden>New objective</button
             ><button id="create" class="primary" hidden>New task</button>
           </div>
         </div>
         <div id="failure" role="alert" hidden></div>
+        <section id="research" hidden></section>
         <div id="content">
           <section class="queue surface" aria-label="Task queue">
             <div class="tools">
@@ -188,16 +192,39 @@
             ×
           </button>
         </div>
-        <label id="recipe-label" hidden>Workflow
+        <label id="recipe-label" hidden
+          >Workflow
           <select id="recipe">
             <option value="queue">Post to the worker queue</option>
             <option value="compare">Compare two samples now</option>
           </select>
         </label>
         <div id="samples" class="stack" hidden>
-          <p>Enter 3–256 independent observations per group in the same units, separated by commas or spaces. The CPU runner compares means and repeats the analysis without each maximum.</p>
-          <label>Baseline<textarea name="baseline" rows="2" required disabled maxlength="6000" placeholder="15, 16, 15, 15, 17, 16, 15, 16"></textarea></label>
-          <label>Candidate<textarea name="candidate" rows="2" required disabled maxlength="6000" placeholder="11, 13, 12, 10, 11, 12, 13, 52"></textarea></label>
+          <p>
+            Enter 3–256 independent observations per group in the same units,
+            separated by commas or spaces. The CPU runner compares means and
+            repeats the analysis without each maximum.
+          </p>
+          <label
+            >Baseline<textarea
+              name="baseline"
+              rows="2"
+              required
+              disabled
+              maxlength="6000"
+              placeholder="15, 16, 15, 15, 17, 16, 15, 16"
+            ></textarea>
+          </label>
+          <label
+            >Candidate<textarea
+              name="candidate"
+              rows="2"
+              required
+              disabled
+              maxlength="6000"
+              placeholder="11, 13, 12, 10, 11, 12, 13, 52"
+            ></textarea>
+          </label>
         </div>
         <label
           >Title<input
@@ -254,6 +281,158 @@
         <div class="row">
           <button type="button" id="keep">Keep task</button
           ><button class="danger">Confirm cancellation</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="objective-dialog" aria-labelledby="objective-title">
+      <form id="objective-form">
+        <div class="row">
+          <h2 id="objective-title">New objective</h2>
+          <button
+            type="button"
+            class="icon"
+            aria-label="Close objective"
+            data-close
+          >
+            ×
+          </button>
+        </div>
+        <div class="row">
+          <span class="ref">Research brief</span
+          ><button type="button" id="load-example">Load CPU example</button>
+        </div>
+        <label
+          >Research objective<textarea
+            name="objective"
+            rows="3"
+            placeholder="Which claim should the agents investigate?"
+            maxlength="4000"
+            required
+          ></textarea>
+        </label>
+        <label
+          >Context and data <small>Optional</small
+          ><textarea
+            name="context"
+            rows="4"
+            maxlength="32000"
+            placeholder="Include observations, assumptions and the evidence needed for a decision."
+          ></textarea>
+        </label>
+        <label
+          >Execution
+          <select id="objective-mode">
+            <option value="cpu">CPU · Numeric sample analysis</option>
+            <option value="external">Agent · Specific model</option>
+          </select>
+        </label>
+        <label hidden id="external-label"
+          >Required model ID<input
+            name="model"
+            placeholder="Exact model ID on participating workers"
+            disabled
+            required
+            maxlength="128"
+        /></label>
+        <label id="verifier-label" hidden>Verifier model ID <small>Optional</small>
+          <input name="verifier_model" maxlength="128" disabled placeholder="Same model on a separate worker" />
+        </label>
+        <p id="mode-advice" class="muted"></p>
+        <details id="literature-options">
+          <summary>Optional literature search</summary>
+          <label
+            >Crossref query<input
+              name="literature_query"
+              maxlength="300"
+              placeholder="Public search terms only"
+          /></label>
+          <p class="muted">
+            Entering a query switches to bibliography screening. Workers send this exact query to Crossref to
+            check bibliographic and DOI metadata. This does not verify paper
+            claims. Allow at least 30 seconds per call.
+          </p>
+        </details>
+        <div class="number-fields">
+          <label
+            >Max steps<input
+              type="number"
+              min="1"
+              max="6"
+              value="4"
+              name="max_steps"
+              required
+          /></label>
+          <label
+            >Call budget<input
+              type="number"
+              min="3"
+              max="15"
+              value="8"
+              name="budget"
+              required
+          /></label>
+          <label
+            >Seconds per call<input
+              type="number"
+              min="10"
+              max="300"
+              value="90"
+              name="timeout"
+              required
+          /></label>
+        </div>
+        <p class="muted">
+          Reserve one call each for planning and independent verification.
+          Retries also use the budget. Provider charges are separate.
+        </p>
+        <div role="alert" class="error"></div>
+        <div class="row">
+          <button type="button" data-close>Cancel</button
+          ><button class="primary">Post objective</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="budget-dialog" aria-labelledby="budget-title">
+      <form id="budget-form">
+        <h2 id="budget-title">Project limits</h2>
+        <p>
+          Limits apply across the project's objectives. Each dispatch counts,
+          including a failed attempt. These limits do not cap provider charges.
+        </p>
+        <label
+          >Daily calls<input
+            name="daily_limit"
+            type="number"
+            min="1"
+            max="10000"
+            required
+        /></label>
+        <label
+          >Concurrent jobs<input
+            name="concurrency"
+            type="number"
+            min="1"
+            max="32"
+            required
+        /></label>
+        <div role="alert" class="error"></div>
+        <div class="row">
+          <button type="button" data-close>Cancel</button
+          ><button class="primary">Save limits</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="stop-dialog" aria-labelledby="stop-title">
+      <form id="stop-form">
+        <h2 id="stop-title">Stop this objective?</h2>
+        <p>
+          This prevents further dispatches. External providers may continue
+          processing requests already sent.
+        </p>
+        <div role="alert" class="error"></div>
+        <div class="row">
+          <button type="button" data-close>Keep running</button
+          ><button class="danger">Stop objective</button>
         </div>
       </form>
     </dialog>

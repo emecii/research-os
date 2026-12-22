@@ -27,6 +27,7 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install playwright
       - run: PYTHONPATH=. python checks/browser.py
+      - run: PYTHONPATH=. python checks/professor.py
   container:
     runs-on: ubuntu-latest
     env:

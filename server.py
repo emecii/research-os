@@ -179,6 +179,9 @@ def tasks(path, route, data=None, authorization=None, shared=False):
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
     with authorized(path, authorization, shared) as (db, actor):
+        if route.startswith(("/api/objectives", "/api/workers", "/api/budget")):
+            from objectives import dispatch
+            return dispatch(db, actor, route, data, shared)
         if route == "/api/session" and data is None:
             return {key: actor[key] for key in ("project", "name", "role")}
         now = time.time()

@@ -59,13 +59,17 @@ def parse_spec(text):
 
 
 def api(url, path="", **body):
+    return board_request(url, "/api/tasks" + path, body or None)
+
+
+def board_request(url, path, body=None):
     origin = validate_url(url)
     headers = {"Content-Type": "application/json"}
     if token := os.environ.get("RESEARCH_OS_TOKEN"):
         if not token.isascii() or not token.isprintable() or " " in token:
             raise ValueError("Malformed board token")
         headers["Authorization"] = "Bearer " + token
-    request = Request(origin + "/api/tasks" + path,
+    request = Request(origin + path,
                       data=json.dumps(body).encode() if body else None, headers=headers)
     # Do not forward credentials to redirects or environment-configured HTTP proxies.
     opener = build_opener(ProxyHandler({}), NoRedirect())
