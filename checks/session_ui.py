@@ -39,17 +39,27 @@ def exercise(db, origin, browser):
         key = call(user, path + "key", {})["token"]
         job = call(key, path + "poll", {})["job"]
         assert job["harness"] == harness
-        call(
-            key,
-            path + "pulse",
-            dict(lease=job["lease"], partial="Checking the statement"),
-        )
-        pg.evaluate("refresh(true)")
-        expect(pg.locator(".rs-thread")).to_contain_text("Checking the statement")
+        def pulse(content):
+            call(key, path + "pulse", dict(lease=job["lease"], partial=content))
+            pg.evaluate("refresh(true)")
+
+        draft = pg.locator('.rs-agent[aria-busy="true"]')
+        pulse("## Research on the latest RSI papers\n\n- **Recursive Self-Improvement**")
+        expect(draft.locator("h2")).to_have_text("Research on the latest RSI papers")
+        expect(draft.locator("li strong")).to_have_text("Recursive Self-Improvement")
+        expect(draft.get_by_role("button", name="Stop")).to_be_visible()
+        pulse("**Progress:** Checking the statement\n\n<img src=x onerror=alert(1)>")
+        expect(draft.locator("p strong")).to_have_text("Progress:")
+        expect(draft.locator("img")).to_have_count(0)
+        pulse(text)
+        expect(draft.locator(".research-text")).to_have_text(text)
+        preview = draft.locator(".research-text").inner_html()
         call(key, path + "finish", dict(lease=job["lease"], text=text, done=True))
         call(user, path + "disconnect", {})
         pg.evaluate("refresh(true)")
+        expect(draft).to_have_count(0)
         expect(pg.locator(".rs-thread")).to_contain_text(text)
+        assert pg.locator(".rs-agent .research-text").last.inner_html() == preview
         return str(job["prompt"])
 
     a = open_page(owner, 1320)

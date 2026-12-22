@@ -876,7 +876,7 @@ const researchSessions = (() => {
       );
     if (!s.connected && !busy(s))
       thread.append(el("small", desktopLaunch.intro()));
-    for (const m of s.messages) {
+    function appendTurn(m, controls = null) {
       const entry = el(
         "article",
         null,
@@ -893,14 +893,18 @@ const researchSessions = (() => {
               ? nameOf(s)
               : "Research OS",
         ),
-        el("time", date(m.at)),
       );
+      if (controls) {
+        entry.setAttribute("aria-busy", "true");
+        header.append(...controls);
+      } else header.append(el("time", date(m.at)));
       entry.append(
         header,
         m.role === "assistant" ? readableReply(m.text) : text(m.text),
       );
       thread.append(entry);
     }
+    for (const message of s.messages) appendTurn(message);
     async function change(action) {
       try {
         await api("sessions/" + s.id + "/" + action, {});
@@ -916,14 +920,13 @@ const researchSessions = (() => {
           : s.connected
             ? "Queued"
             : desktopLaunch.waiting(s);
-      thread.append(
-        group(
-          "row rs-notice",
-          el("strong", state),
-          button("Stop", () => change("stop")),
-        ),
-      );
-      if (s.partial) thread.append(el("div", s.partial, "rs-plain"));
+      const stop = button("Stop", () => change("stop"));
+      if (s.partial) {
+        appendTurn({ role: "assistant", text: s.partial }, [
+          el("small", state),
+          stop,
+        ]);
+      } else thread.append(group("row rs-notice", el("strong", state), stop));
     }
     if (["failed", "stopped"].includes(s.status))
       thread.append(
