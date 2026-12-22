@@ -74,10 +74,55 @@ def create(db, actor, data, now):
         "budget",
         "timeout",
         "request_key",
+        "harness_id",
+        "harness_digest",
+        "knowledge_ids",
         "verifier_model",
         "literature_query",
     }:
         raise Problem(400, "Unknown objective option")
+    harness = None
+    sources = []
+    if "harness_id" in data or "harness_digest" in data:
+        from harness_store import resolve
+
+        recipe = resolve(db, actor, number(data, "harness_id", 1, 2**63 - 1))
+        if recipe["digest"] != data.get("harness_digest"):
+            raise Problem(
+                409, "The selected harness does not match the installed release"
+            )
+        data = dict(data)
+        for k in ("model", "objective", "literature_query"):
+            if data.get(k, recipe[k]) != recipe[k]:
+                raise Problem(
+                    400,
+                    "Publish a new version to change the harness instructions, model or query",
+                )
+            data[k] = recipe[k]
+        if data.get("verifier_model", recipe["model"]) != recipe["model"]:
+            raise Problem(400, "The verifier must use the approved harness model")
+        for k in ("max_steps", "timeout", "budget"):
+            if type(data.setdefault(k, recipe[k])) is not int or data[k] > recipe[k]:
+                raise Problem(400, "Cannot increase approved harness limits")
+        data.setdefault("context", recipe["context"])
+        harness = {
+            k: recipe[k]
+            for k in (
+                "id",
+                "slug",
+                "title",
+                "version",
+                "digest",
+                "cpu_cores",
+                "memory_mib",
+                "entry_point",
+                "license",
+            )
+        }
+    if "knowledge_ids" in data:
+        from knowledge import snapshots
+
+        sources = snapshots(db, actor, data["knowledge_ids"])
     model = data.get("model", "cpu")
     if (
         not isinstance(model, str)
@@ -107,6 +152,24 @@ def create(db, actor, data, now):
     context = data.get("context", "")
     if not isinstance(context, str) or len(context) > 32000:
         raise Problem(400, "Context must be text up to 32,000 characters")
+    if sources and (model == "cpu" or query.strip()):
+        raise Problem(
+            400,
+            "Use a text-capable agent without bibliography mode for linked evidence",
+        )
+    if sources:
+        context = (
+            context.strip()
+            + "\n\n"
+            + "\n\n".join(
+                f"Source {item['id']} ({item['kind']}, {item['status']}) · {item['title']}\n{item['body']}"
+                for item in sources
+            )
+        )
+        if len(context) > 32000:
+            raise Problem(
+                400, "Selected evidence exceeds the 32,000 character context limit"
+            )
     budget = number(data, "budget", 3, 15, 8)
     steps = number(data, "max_steps", 1, 6, min(4, budget - 2))
     if budget < steps + 2:
@@ -133,6 +196,8 @@ def create(db, actor, data, now):
         created_at=iso(now),
         attempts=[],
         author=actor["name"],
+        harness=harness,
+        knowledge_sources=sources,
     )
     project = actor["project"]
     key = field(data, "request_key", 128) if "request_key" in data else None
@@ -144,12 +209,15 @@ def create(db, actor, data, now):
         if prior:
             saved = json.loads(prior[0])
             if any(
-                saved.get(k, "") != row[k]
+                saved.get(k, {"harness": None, "knowledge_sources": []}.get(k, ""))
+                != row[k]
                 for k in (
                     "objective",
                     "context",
                     "literature_query",
                     "verifier_model",
+                    "harness",
+                    "knowledge_sources",
                     "model",
                     "budget",
                     "max_steps",
@@ -222,6 +290,25 @@ def failed(db, row, now, reason):
     save(db, row)
 
 
+def stop_revoked(db, project, harness_id):
+    """Invalidate active leases in the same transaction as registry revocation."""
+    schema(db)
+    now = time.time()
+    queued = db.execute(
+        "SELECT body FROM objectives WHERE project=? AND state IN ('planning','executing','verifying')",
+        (project,),
+    ).fetchall()
+    for (body,) in queued:
+        row = json.loads(body)
+        if (row.get("harness") or {}).get("id") != harness_id:
+            continue
+        if row["active"]:
+            end_attempt(db, row, now, "stopped")
+        row.update(status="stopped", reason="Harness release revoked by a lab lead")
+        log(row, row["reason"], now)
+        save(db, row)
+
+
 def reap(db, project, now, shared):
     for oid, owner, expires in db.execute(
         "SELECT objective,owner,expires FROM dispatches WHERE project=?", (project,)
@@ -248,6 +335,13 @@ def independent(row, worker):
         for a in row["attempts"]
         if a["stage"] != "verify"
     )
+
+
+def fits(worker, row):
+    pin = row.get("harness") or {}
+    return worker.get("cpu_cores", 1) >= pin.get("cpu_cores", 1) and worker.get(
+        "memory_mib", 256
+    ) >= pin.get("memory_mib", 0)
 
 
 def poll(db, actor, worker, now):
@@ -279,11 +373,19 @@ def poll(db, actor, worker, now):
         )
         if (
             not fleet.matches(worker, stage, target)
+            or not fits(worker, row)
             or (row.get("literature_query") and not worker.get("literature"))
             or stage == "verify"
             and not independent(row, worker)
         ):
             continue
+        if row.get("harness"):
+            from harness_store import is_active
+
+            pin = row["harness"]
+            if not is_active(db, project, pin["id"], pin["digest"]):
+                stop_revoked(db, project, pin["id"])
+                continue
         if row["used"] >= row["budget"]:
             continue
         if (
@@ -297,6 +399,7 @@ def poll(db, actor, worker, now):
             if any(
                 w["status"] == "online"
                 and fleet.matches(w, stage, row["model"])
+                and fits(w, row)
                 and (not row.get("literature_query") or w.get("literature"))
                 and any(a["worker_id"] == w["id"] for a in row["attempts"])
                 for w in available

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from lab_access import Problem
 
 TTL = 30
+DEFAULT_CORES = 1
+DEFAULT_MEMORY_MIB = 256
 STAGES = ("plan", "execute", "verify")
 HARNESSES = ("cpu", "codex", "claude", "custom")
 
@@ -18,19 +20,29 @@ def initialize(db):
         id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
         actor_id INTEGER NOT NULL, digest BLOB NOT NULL, name TEXT NOT NULL,
         model TEXT NOT NULL, harness TEXT NOT NULL, stages TEXT NOT NULL,
-        last_seen REAL NOT NULL, literature INTEGER NOT NULL DEFAULT 0)""")
-    if not any(
-        r[1] == "literature" for r in db.execute("PRAGMA table_info(fleet_workers)")
+        last_seen REAL NOT NULL, literature INTEGER NOT NULL DEFAULT 0,
+        cpu_cores INTEGER NOT NULL DEFAULT 1,
+        memory_mib INTEGER NOT NULL DEFAULT 256)""")
+    fields = {r[1] for r in db.execute("PRAGMA table_info(fleet_workers)")}
+    for column, default in (
+        ("literature", 0),
+        ("cpu_cores", DEFAULT_CORES),
+        ("memory_mib", DEFAULT_MEMORY_MIB),
     ):
-        db.execute(
-            "ALTER TABLE fleet_workers ADD COLUMN literature INTEGER NOT NULL DEFAULT 0"
-        )
+        if column not in fields:
+            db.execute(
+                f"ALTER TABLE fleet_workers ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}"
+            )
     db.execute("""CREATE INDEX IF NOT EXISTS fleet_presence
                   ON fleet_workers(project, last_seen DESC)""")
 
 
 def capabilities(data):
-    if not isinstance(data, dict) or set(data) - {"literature"} != {
+    if not isinstance(data, dict) or set(data) - {
+        "literature",
+        "cpu_cores",
+        "memory_mib",
+    } != {
         "name",
         "model",
         "harness",
@@ -39,6 +51,13 @@ def capabilities(data):
         raise Problem(400, "Expected name, model, harness and stages")
     if type(data.get("literature", False)) is not bool:
         raise Problem(400, "Literature permission must be a boolean")
+    for key, default, low, high in (
+        ("cpu_cores", DEFAULT_CORES, 1, 256),
+        ("memory_mib", DEFAULT_MEMORY_MIB, 64, 1048576),
+    ):
+        value = data.get(key, default)
+        if type(value) is not int or not low <= value <= high:
+            raise Problem(400, f"{key} must be an integer from {low} to {high}")
     for key, limit in (("name", 80), ("model", 128)):
         text = data[key]
         if (
@@ -85,8 +104,8 @@ def register(db, actor, data, now):
     digest = hashlib.sha256(secret.encode()).digest()
     worker_id = db.execute(
         """INSERT INTO fleet_workers
-        (project,actor_id,digest,name,model,harness,stages,literature,last_seen)
-        VALUES (?,?,?,?,?,?,?,?,?)""",
+        (project,actor_id,digest,name,model,harness,stages,literature,cpu_cores,memory_mib,last_seen)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (
             project,
             actor["id"],
@@ -96,6 +115,8 @@ def register(db, actor, data, now):
             data["harness"],
             json.dumps(data["stages"]),
             data.get("literature", False),
+            data.get("cpu_cores", DEFAULT_CORES),
+            data.get("memory_mib", DEFAULT_MEMORY_MIB),
             now,
         ),
     ).lastrowid
@@ -103,7 +124,18 @@ def register(db, actor, data, now):
 
 
 def _public(row, now):
-    worker_id, actor_id, name, model, harness, stages, literature, seen = row
+    (
+        worker_id,
+        actor_id,
+        name,
+        model,
+        harness,
+        stages,
+        literature,
+        cpu_cores,
+        memory_mib,
+        seen,
+    ) = row
     return {
         "id": worker_id,
         "actor_id": actor_id,
@@ -112,6 +144,8 @@ def _public(row, now):
         "harness": harness,
         "stages": json.loads(stages),
         "literature": bool(literature),
+        "cpu_cores": cpu_cores,
+        "memory_mib": memory_mib,
         "status": "online" if now - seen < TTL else "offline",
         "last_seen": datetime.fromtimestamp(seen, timezone.utc).isoformat(),
     }
@@ -129,7 +163,7 @@ def identify(db, actor, data, now):
     ):
         raise Problem(403, "Invalid worker session")
     row = db.execute(
-        """SELECT id, actor_id, name, model, harness, stages, literature, last_seen, digest
+        """SELECT id, actor_id, name, model, harness, stages, literature, cpu_cores, memory_mib, last_seen, digest
         FROM fleet_workers WHERE project=? AND actor_id=? AND id=?""",
         (actor["project"], actor["id"], worker_id),
     ).fetchone()
@@ -151,7 +185,7 @@ def list_workers(db, actor, now):
         (SELECT id FROM credentials WHERE project=:project AND revoked IS NULL AND expires>:now)"""
     )
     rows = db.execute(
-        f"""SELECT id,actor_id,name,model,harness,stages,literature,last_seen
+        f"""SELECT id,actor_id,name,model,harness,stages,literature,cpu_cores,memory_mib,last_seen
         FROM fleet_workers WHERE project=:project {valid}
         ORDER BY last_seen DESC,id DESC""",
         {"project": actor["project"], "now": now},

@@ -24,13 +24,23 @@ const research = (() => {
     const v = new URLSearchParams(location.search).get("view");
     return isView(v) ? v : "all";
   };
-  const isView = (v) => v === "objectives" || v === "workers";
+  const extras = { store: "harnesses", graph: "knowledge" };
+  const isView = (v) => ["objectives", "workers", "graph", "store"].includes(v);
+  const pages = new Map();
   const fetchData = (v) =>
-    isView(v)
-      ? Promise.all([api("objectives"), api("workers"), api("budget")])
-      : null;
+    Object.hasOwn(extras, v)
+      ? api(extras[v]).then((payload) => ({ page: v, payload }))
+      : isView(v)
+        ? Promise.all([api("objectives"), api("workers"), api("budget")])
+        : null;
   function update(data) {
     if (!data) return false;
+    if (data.page) {
+      const hash = JSON.stringify(data.payload);
+      if (pages.get(data.page)?.hash === hash) return false;
+      pages.set(data.page, { hash, payload: data.payload });
+      return true;
+    }
     // Heartbeats should not steal focus or collapse evidence in the objective inspector.
     data[1].sort((a, b) => a.id - b.id);
     const key = JSON.stringify(data, (k, v) =>
@@ -81,6 +91,14 @@ const research = (() => {
   }
   function render(v) {
     const area = $("#research");
+    if (Object.hasOwn(extras, v)) {
+      const page = pages.get(v);
+      if (!page) return area.replaceChildren(el("p", "Loading…", "empty"));
+      return (v === "store" ? harnessStore : knowledgeGraph).render(
+        area,
+        page.payload,
+      );
+    }
     const expanded = new Set(
       [...area.querySelectorAll("details[open]")].map((d) => d.dataset.key),
     );
@@ -153,7 +171,12 @@ const research = (() => {
         el("strong", o.objective),
         group(
           "meta",
-          metric("cpu", o.verifier_model && o.verifier_model !== o.model ? o.model + " → " + o.verifier_model : o.model),
+          metric(
+            "cpu",
+            o.verifier_model && o.verifier_model !== o.model
+              ? o.model + " → " + o.verifier_model
+              : o.model,
+          ),
           el("span", o.used + " / " + o.budget + " calls"),
         ),
       );
@@ -182,13 +205,38 @@ const research = (() => {
       el("h2", o.objective),
       group(
         "meta",
-        metric("cpu", o.verifier_model && o.verifier_model !== o.model ? o.model + " → " + o.verifier_model : o.model),
+        metric(
+          "cpu",
+          o.verifier_model && o.verifier_model !== o.model
+            ? o.model + " → " + o.verifier_model
+            : o.model,
+        ),
         metric("pulse", o.used + " of " + o.budget + " calls"),
         el("span", o.timeout + "s per call"),
         el("span", o.author),
         el("time", date(o.created_at)),
       ),
     );
+    const provenance = group("actions");
+    const related = (label, url) => {
+      const a = el("a", label, "ref");
+      a.href = url;
+      provenance.append(a);
+    };
+    if (o.harness)
+      related(
+        o.harness.title +
+          " v" +
+          o.harness.version +
+          " · " +
+          (o.harness.cpu_cores ?? 1) +
+          " CPU · " +
+          (o.harness.memory_mib ?? 256) +
+          " MiB",
+        "?view=store&harness=" + o.harness.id,
+      );
+    related("Explore evidence ↗", "?view=graph&node=objective:" + o.id);
+    article.append(provenance);
     const stages = group("stage-strip");
     for (const [i, label] of ["Plan", "Execute", "Verify"].entries()) {
       const done = [
@@ -234,11 +282,13 @@ const research = (() => {
         executing: "execute",
         verifying: "verify",
       }[o.status];
-      const target = stage === "verify" ? (o.verifier_model || o.model) : o.model;
+      const target = stage === "verify" ? o.verifier_model || o.model : o.model;
       const eligible = workers.some(
         (w) =>
           w.status !== "offline" &&
           w.model === target &&
+          (w.cpu_cores ?? 1) >= (o.harness?.cpu_cores ?? 1) &&
+          (w.memory_mib ?? 256) >= (o.harness?.memory_mib ?? 0) &&
           w.stages.includes(stage) &&
           (!o.literature_query || w.literature),
       );
@@ -352,17 +402,56 @@ const research = (() => {
     }
     if (o.verification) {
       const actions = group("actions");
-      actions.append(button("Download report", () => {
-        const lines = [idText(o), o.objective, o.created_at, "Independent assessment · "+o.verification.verdict,
-          o.verification.summary, o.verification.evidence, "Original context", o.context, o.literature_query || ""];
-        o.steps.forEach((s,i) => lines.push((i+1)+". "+s.title, s.instruction, o.results[i].summary, o.results[i].evidence));
-        lines.push("Worker calls", ...o.attempts.map(a => [a.started_at,a.stage,a.name,a.model,a.outcome].join(" · ")));
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([lines.join("\n\n")], {type:"text/plain;charset=utf-8"}));
-        a.download = idText(o)+"-report.txt";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 15000);
-      }, "", "download"));
+      actions.append(
+        button(
+          "Download report",
+          () => {
+            const lines = [
+              idText(o),
+              o.objective,
+              o.created_at,
+              "Independent assessment · " + o.verification.verdict,
+              o.verification.summary,
+              o.verification.evidence,
+              "Original context",
+              o.context,
+              o.literature_query || "",
+            ];
+            if (o.harness)
+              lines.push(
+                "Harness · " + o.harness.slug + " v" + o.harness.version,
+                "SHA-256 · " + o.harness.digest,
+              );
+            for (const ref of o.knowledge_sources || [])
+              lines.push("Evidence snapshot · " + ref.id + " · " + ref.status);
+            o.steps.forEach((s, i) =>
+              lines.push(
+                i + 1 + ". " + s.title,
+                s.instruction,
+                o.results[i].summary,
+                o.results[i].evidence,
+              ),
+            );
+            lines.push(
+              "Worker calls",
+              ...o.attempts.map((a) =>
+                [a.started_at, a.stage, a.name, a.model, a.outcome].join(" · "),
+              ),
+            );
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(
+              new Blob([lines.join("\n\n")], {
+                type: "text/plain;charset=utf-8",
+              }),
+            );
+            a.download = idText(o) + "-report.txt";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+          },
+          "",
+          "download",
+        ),
+      );
       article.append(actions);
     }
     const timeline = el("ol", null, "timeline");
@@ -439,7 +528,17 @@ const research = (() => {
       const info = group(
         "worker-name",
         el("strong", w.name),
-        el("small", w.harness + " · " + w.model),
+        el(
+          "small",
+          w.harness +
+            " · " +
+            w.model +
+            " · " +
+            w.cpu_cores +
+            " CPU · " +
+            w.memory_mib +
+            " MiB",
+        ),
       );
       const row = group(
         "worker-entry",
@@ -524,6 +623,66 @@ const research = (() => {
       ? "Workers matching this model may send the brief and evidence to a provider. Use approved data and a model available to an independent verifier."
       : "Use one or two labeled numeric samples in the context. Two distinct CPU workers are needed for independent verification.";
   }
+  let pin = null,
+    citation = null;
+  function prepareBrief(recipe = null, source = null) {
+    const f = $("#objective-form");
+    if (pin || citation || recipe || source) f.reset();
+    pin = recipe;
+    citation = source;
+    const label = $("#attached-source");
+    label.hidden = !pin && !citation;
+    label.textContent = pin
+      ? pin.title + " · v" + pin.version + " · " + pin.digest.slice(0, 12)
+      : citation
+        ? "Attached evidence · " + source.title + " · " + source.status
+        : "";
+    $("#load-example").hidden = !!(pin || citation);
+    $("#objective-mode").disabled = !!pin || !!citation;
+    $("#literature-options").hidden = !!citation;
+    for (const key of [
+      "objective",
+      "model",
+      "verifier_model",
+      "literature_query",
+    ])
+      f.elements[key].readOnly = !!pin;
+    for (const [key, limit] of [
+      ["timeout", 300],
+      ["budget", 15],
+      ["max_steps", 6],
+    ])
+      f.elements[key].max = pin ? pin[key] : limit;
+    if (pin) {
+      for (const key of [
+        "objective",
+        "context",
+        "model",
+        "literature_query",
+        "timeout",
+        "budget",
+        "max_steps",
+      ])
+        f.elements[key].value = pin[key];
+      $("#objective-mode").value = pin.model === "cpu" ? "cpu" : "external";
+      $("#literature-options").open = !!pin.literature_query;
+    }
+    if (citation) {
+      $("#objective-mode").value = "external";
+      f.elements.context.placeholder =
+        "The selected source will be appended with its ID, status and evidence. Add optional context here.";
+    } else
+      f.elements.context.placeholder =
+        "Include observations, assumptions and the evidence needed for a decision.";
+  }
+  window.launchHarness = (row) => {
+    prepareBrief(row);
+    compose(false, true);
+  };
+  window.useKnowledge = (node) => {
+    prepareBrief(null, node);
+    compose(false, true);
+  };
   function loadExample() {
     const f = $("#objective-form");
     f.reset();
@@ -534,7 +693,8 @@ const research = (() => {
     $("#objective-mode").value = "cpu";
     mode();
   }
-  function compose(sample = false) {
+  function compose(sample = false, prepared = false) {
+    if (!prepared) prepareBrief();
     const f = $("#objective-form");
     f.querySelector(".error").textContent = "";
     $("#literature-options summary").textContent =
@@ -597,12 +757,18 @@ const research = (() => {
       else if (!data.model.trim() || data.model.trim() === "cpu")
         throw new Error("Choose a specific external model.");
       data.model = data.model.trim();
-      if (data.verifier_model?.trim()) data.verifier_model = data.verifier_model.trim();
+      if (data.verifier_model?.trim())
+        data.verifier_model = data.verifier_model.trim();
       else delete data.verifier_model;
       data.literature_query = data.literature_query.trim();
       if (!data.literature_query) delete data.literature_query;
       else if (data.timeout < 30)
         throw new Error("Allow at least 30 seconds per call for Crossref.");
+      if (pin) {
+        data.harness_id = pin.id;
+        data.harness_digest = pin.digest;
+      }
+      if (citation) data.knowledge_ids = [citation.id];
       const payload = JSON.stringify(data);
       if (pendingPayload !== payload) {
         pendingPayload = payload;

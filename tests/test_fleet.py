@@ -65,7 +65,9 @@ class FleetTests(unittest.TestCase):
             "INSERT INTO fleet_workers VALUES(1,'local',0,?,'Node','cpu','cpu','[]',1)",
             (b"x",),
         )
-        self.assertIs(fleet.list_workers(self.db, LOCAL, 10)[0]["literature"], False)
+        prior = fleet.list_workers(self.db, LOCAL, 10)[0]
+        self.assertIs(prior["literature"], False)
+        self.assertEqual((prior["cpu_cores"], prior["memory_mib"]), (1, 256))
         session = fleet.register(self.db, LOCAL, dict(REG, literature=True), 11)
         self.assertIs(fleet.identify(self.db, LOCAL, session, 12)["literature"], True)
         self.assertIs(fleet.list_workers(self.db, LOCAL, 13)[0]["literature"], True)
@@ -93,6 +95,23 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(
             call("workers/poll", offline)["job"]["objective"], "Compare mean values"
         )
+
+    def test_resources_are_fixed_at_registration(self):
+        for cores, memory in [(1, 64), (4, 4096), (256, 1048576)]:
+            config = {**REG, "cpu_cores": cores, "memory_mib": memory}
+            session = fleet.register(self.db, LOCAL, config, 10)
+            row = fleet.identify(
+                self.db, LOCAL, {**session, "cpu_cores": 9, "memory_mib": 500}, 11
+            )
+            self.assertEqual((row["cpu_cores"], row["memory_mib"]), (cores, memory))
+            self.assertIn(row, fleet.list_workers(self.db, LOCAL, 11))
+        for key, invalid in [
+            ("cpu_cores", [0, 257, None, True, "2", 1.0]),
+            ("memory_mib", [63, 1048577, None, False, "512", 512.0]),
+        ]:
+            for value in invalid:
+                with self.subTest(key=key, value=value), self.assertRaises(Problem):
+                    fleet.register(self.db, LOCAL, {**REG, key: value}, 12)
 
     def test_invalid_registration(self):
         for changes in (
@@ -153,6 +172,16 @@ class NodeTests(unittest.TestCase):
             watch_seconds=0,
         )
         self.session = {"id": 1, "secret": "private-secret"}
+
+    @patch("node.post")
+    def test_cli_resource_declaration(self, post):
+        post.side_effect = [self.session, {"job": None}]
+        with patch.object(
+            sys, "argv", ["node.py", "--cpu-cores", "8", "--memory-mib", "8192"]
+        ):
+            node.main()
+        data = post.call_args_list[0].args[2]
+        self.assertEqual((data["cpu_cores"], data["memory_mib"]), (8, 8192))
 
     @patch("node.post")
     def test_independent_dispatch_and_limit(self, post):

@@ -31,6 +31,16 @@ The two processes can run on the same laptop. The CPU harness is a bounded numer
 
 Local mode distinguishes registrations. Shared mode also distinguishes the project credential used for planning and execution from the reviewer's credential. Registering another process under the same credential cannot satisfy that check. Separate tokens do not prove that the people, machines or model families are independent. Use independent operators or environments when the study requires it.
 
+## Declare CPU and memory capacity
+
+Decide how much compute this worker can offer for one assignment. For example, to offer four cores and 4 GiB for up to fifteen minutes, run
+
+```sh
+python3 node.py --name Analyst --stages plan,execute --cpu-cores 4 --memory-mib 4096 --watch-seconds 900
+```
+
+These integer declarations are fixed for the registration. Restart the node to change them. The coordinator uses them to match a harness's resource requirements. The node does not inspect the host, reserve hardware, or enforce process limits. Use an operating system or container limit when enforcement matters. Avoid double-counting shared resources across processes. Older registrations and clients that omit the fields offer one core and 256 MiB.
+
 ## Public literature access
 
 The default node skips objectives that include a literature query. Both the analyst and the independent reviewer must explicitly add `--allow-literature` to accept these objectives. Only enable this option for projects whose queries are approved for external disclosure. A query can reveal a research direction even if it contains no personal data. Nodes with this capability still accept matching objectives without literature retrieval. The permission is fixed for one registration. Restart the node without the option to disable it.
@@ -50,6 +60,8 @@ Select `--harness claude` for Claude Code. For a trusted local adapter use `--ha
 
 | Option | Default | Behavior |
 | --- | --- | --- |
+| `--cpu-cores` | 1 | Declare 1–256 CPU cores available per job. |
+| `--memory-mib` | 256 | Declare 64–1,048,576 MiB of memory available per job. |
 | `--stages` | plan,execute,verify | Restrict which roles this node offers. Dedicated verification capacity avoids competing with execution. |
 | `--limit` | 8 | Up to 100 successfully submitted stages per invocation. The first execution or connection error stops the process. |
 | `--timeout` | 120 | External process limit in seconds, capped at 300 and the server's remaining stage allowance. |

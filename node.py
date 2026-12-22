@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from fleet import HARNESSES, STAGES, capabilities
+from fleet import DEFAULT_CORES, DEFAULT_MEMORY_MIB, HARNESSES, STAGES, capabilities
 from lab_access import Problem
 from worker import BoardError, NoRedirect, board_url, stopped, validate_url
 
@@ -107,6 +107,8 @@ def serve(args):
         "harness": args.harness,
         "stages": args.stages,
         "literature": getattr(args, "allow_literature", False),
+        "cpu_cores": getattr(args, "cpu_cores", DEFAULT_CORES),
+        "memory_mib": getattr(args, "memory_mib", DEFAULT_MEMORY_MIB),
     }
     session = post(args.url, "register", capabilities(registration))
     session = {key: session[key] for key in ("id", "secret")}
@@ -138,6 +140,18 @@ def main():
     parser.add_argument("--stages", default=",".join(STAGES))
     parser.add_argument("--harness", choices=HARNESSES, default="cpu")
     parser.add_argument("--model")
+    parser.add_argument(
+        "--cpu-cores",
+        type=int,
+        default=DEFAULT_CORES,
+        help="Declare 1–256 CPU cores available for a job (default 1)",
+    )
+    parser.add_argument(
+        "--memory-mib",
+        type=int,
+        default=DEFAULT_MEMORY_MIB,
+        help="Declare 64–1048576 MiB available for a job (default 256)",
+    )
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--watch-seconds", type=int, default=0)

@@ -1,0 +1,92 @@
+# Research OS
+
+An internal research board for delegating CPU tasks to local workers and reviewing evidence. Choose a local demo or an authenticated shared lab. This pilot supports CPU research on public or synthetic data.
+
+[Product requirements](docs/PRD.md) · [Architecture and pilot guide](docs/design.md) · [Worker contract](docs/worker.md) · [Milestones](https://github.com/emecii/research-os/milestones)
+
+## Post one research objective
+
+From this directory, run `python3 studio.py` and open [Objectives](http://127.0.0.1:8765/?view=objectives). Select **New objective → Load CPU example → Post objective**. Leave the terminal open. A local analyst plans the work and runs each step. A second process recomputes the findings and reports agreement, disagreement or insufficient evidence. The board shows the original inputs, calculations, worker history and a downloadable report.
+
+![Completed objective with independent arithmetic check](docs/objectives.png)
+
+The studio starts two bounded workers for up to one hour or 100 stages each. The board stays available after either worker exits. Restart the studio to renew this local session. It never starts a provider CLI. For optional bibliography checks, start with `python3 studio.py --allow-literature` and enter a public Crossref search phrase in the objective. This switches the workflow to bibliographic screening. Only use approved search terms.
+
+For **general questions**, connect approved Codex, Claude or custom nodes and select their model IDs. The planner can create up to six sequential steps using the evidence in the brief. Execution results feed the next step. A different credential must verify shared-lab work. A lead can specify a different verifier model. The offline CPU worker uses a bounded numerical recipe and cannot investigate arbitrary subjects.
+
+[How the planner checks evidence](docs/planning.md) · [Connect distributed workers](docs/network.md) · [Dispatch and failure handling](docs/objectives.md)
+
+![Worker network and project capacity](docs/workers.png)
+
+## Share a method and trace its results
+
+In the [Harness Store](http://127.0.0.1:8765/?view=store), install **Outlier sensitivity** and select **Use harness** as a lead. Post the example unchanged to reproduce it or substitute your observations. The scheduler checks the declared model, CPU, memory and permissions before assigning each stage. See the [publishing and review guide](docs/store.md).
+
+![Shared CPU recipes and personal installations](docs/store.png)
+
+Open **Explore evidence** on the run. The [knowledge graph](http://127.0.0.1:8765/?view=graph) connects the exact release, plan, findings and verification. Select a finding to record a challenge or carry its evidence into a follow-up question. See [graph semantics and retention](docs/knowledge.md).
+
+![An objective linked to its method, analysis steps and independent review](docs/graph.png)
+
+## Run a standalone comparison
+
+With the studio already running, or after starting `python3 server.py` for the board alone, open [Research OS](http://127.0.0.1:8765). Choose **New task → Compare two samples now**. Enter 4, 5, 6 as baseline and 1, 2, 20 as candidate. Review the change in direction after omitting each maximum. No provider call is involved. The inline comparison records the completed steps together after computation.
+
+For a shared lab, use the [HTTPS deployment guide](docs/deployment.md), [role and token administration](docs/access.md) and [worker guide](docs/worker.md). Keep local mode on a trusted machine. The two modes use separate databases.
+
+## Try a complete review in two terminals
+
+From the repository root on macOS or Linux with Python 3.11+, start the local server. The board and built-in worker use only the standard library.
+
+```sh
+python3 server.py
+```
+
+Open [the board](http://127.0.0.1:8765). In the second terminal, post the [sample brief](examples/research.md) and run the worker.
+
+```sh
+python3 worker.py post examples/research.md
+python3 worker.py run --harness demo
+```
+
+Review the ten synthetic timings. The mean is 13.000 ms. Enter “What happens if we omit the maximum?” and click **Reopen task**. Repeat the run command. The fixed demo check returns 12.667 ms and preserves the earlier result. Accept the finding or request another pass. The demo performs descriptive statistics only. It does not interpret arbitrary instructions.
+
+![Professor review of a synthetic CPU campaign](docs/board.png)
+
+## Run an autonomous CPU campaign
+
+```sh
+python3 campaign.py post
+python3 worker.py run --harness campaign --watch-seconds 900 --limit 4 --stop-file .runs/STOP
+```
+
+This dispatch window accepts up to four matching campaigns. The example completes seven dependent operations and returns both estimates for review. The [recipe format and limits](docs/worker.md) cover checkpoint recovery, cancellation and custom inputs. This older campaign path runs a fixed recipe. Use Objectives for agent-generated plans. Provider spending controls remain external.
+
+## Connect an agent
+
+For local Codex, Claude Code and trusted custom programs, see the [worker guide](docs/worker.md). External processes require explicit opt-in and may incur costs. No subscription pooling or provider credentials are required for the demo.
+
+For an MCP client, install the optional dependency in an isolated environment.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-mcp.txt
+```
+
+Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. Use `list_harnesses` and `run_harness` for installed methods. Use `search_knowledge` and `knowledge_neighbors` to inspect evidence before passing `knowledge_ids` to `post_objective`. The bridge also offers post_objective, list_objectives, worker_capacity, next_stage, renew_stage, finish_stage, list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
+
+## Verify
+
+```sh
+python3 -m unittest discover -s tests -v
+# Include the optional MCP stdio round trip after installing the dependency
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Local mode uses research.db by default. Pass --db to isolate sessions. Use the Evidence tab for project files. [Export accepted results](docs/deployment.md#evidence-archive) to a ZIP or explicitly publish to an approved private GitHub repository. GPU workloads, a public harness exchange and persistent agent identities remain outside this release.
+
+## Exchange a recipe
+
+Choose **Export JSON** on a release. **Import JSON** opens an editable draft. The receiving project evaluates and approves its own copy. A manifest cannot grant file access or supply commands. Worker operators control the external tools available to their provider.
+
+Agents can inspect `list_harnesses` and launch an installed release with `run_harness(harness_id, digest, request_key, context=None)` under a lead credential. Keep the same request key for retries. Every stage waits for a worker that declares enough CPU cores and memory.

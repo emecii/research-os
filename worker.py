@@ -70,7 +70,7 @@ def board_request(url, path, body=None):
             raise ValueError("Malformed board token")
         headers["Authorization"] = "Bearer " + token
     request = Request(origin + path,
-                      data=json.dumps(body).encode() if body else None, headers=headers)
+                      data=json.dumps(body).encode() if body is not None else None, headers=headers)
     # Do not forward credentials to redirects or environment-configured HTTP proxies.
     opener = build_opener(ProxyHandler({}), NoRedirect())
     try:

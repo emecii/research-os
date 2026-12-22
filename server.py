@@ -179,6 +179,16 @@ def tasks(path, route, data=None, authorization=None, shared=False):
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
     with authorized(path, authorization, shared) as (db, actor):
+        if route == "/api/harnesses" or route.startswith("/api/harnesses/"):
+            import harness_store
+            result = harness_store.dispatch(db, actor, route, data)
+            if data is not None and route.endswith("/revoke"):
+                from objectives import stop_revoked
+                stop_revoked(db, actor["project"], result["id"])
+            return result
+        if route == "/api/knowledge" or route.startswith("/api/knowledge/"):
+            import knowledge
+            return knowledge.dispatch(db, actor, route, data)
         if route.startswith(("/api/objectives", "/api/workers", "/api/budget")):
             from objectives import dispatch
             return dispatch(db, actor, route, data, shared)

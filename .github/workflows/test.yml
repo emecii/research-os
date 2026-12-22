@@ -28,6 +28,9 @@ jobs:
       - run: python -m pip install playwright
       - run: PYTHONPATH=. python checks/browser.py
       - run: PYTHONPATH=. python checks/professor.py
+      - run: PYTHONPATH=. python checks/store.py
+      - run: PYTHONPATH=. python checks/graph.py
+      - run: PYTHONPATH=. python checks/manifest.py
   container:
     runs-on: ubuntu-latest
     env:
@@ -43,6 +46,8 @@ jobs:
           key=$(docker compose exec -T board python lab_access.py --db /data/lab.db issue --project ci --name CI --role lead)
           echo "::add-mask::$key"
           curl -fsS -H 'Host: lab.test' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{}' "$api/demo" | jq -e '.status == "review"'
+          curl -fsS -H 'Host: lab.test' -H "Authorization: Bearer $key" "$api/harnesses" | jq -e 'length >= 3'
+          curl -fsS -H 'Host: lab.test' -H "Authorization: Bearer $key" "$api/knowledge" | jq -e '.nodes | length > 0'
       - if: failure()
         run: docker compose logs board
       - if: always()

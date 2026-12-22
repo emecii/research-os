@@ -11,12 +11,18 @@ const labels = {
 const views = {
   all: ["Research board", "board"],
   objectives: ["Objectives", "goal"],
+  graph: ["Knowledge graph", "graph"],
+  store: ["Harness Store", "store"],
   workers: ["Worker network", "cpu"],
   review: ["Review queue", "review"],
   accepted: ["Findings", "book"],
   feed: ["Activity", "pulse"],
 };
 const paths = {
+  graph:
+    "M10 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M17 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 16l5-9m3 0 4 9M7 18h10",
+  store:
+    "M3 10h18l-2-6H5L3 10zm1 4v6h16v-6M9 20v-6h6v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0",
   goal: "M20 12a8 8 0 1 1-8-8 M16 12a4 4 0 1 1-4-4 M12 12l9-9m-4 0v4h4",
   board: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   review: "M9 4H5v17h14V4h-4 M9 2h6v5H9z M8 14l3 3 5-6",
@@ -90,7 +96,7 @@ let actor,
   token = sessionStorage.getItem(key) || "",
   tasks = [],
   view = research.initialView(),
-  selected = null,
+  selected = Number(new URLSearchParams(location.search).get("task")) || null,
   tab = "Overview",
   latest = true,
   snapshot = "",
@@ -194,6 +200,13 @@ async function refresh(force = false) {
 function navigate(next, id = null) {
   view = next;
   const url = new URL(location.href);
+  for (const [key, owner] of [
+    ["node", "graph"],
+    ["harness", "store"],
+    ["task", "all"],
+  ]) {
+    if (view !== owner) url.searchParams.delete(key);
+  }
   if (view !== "objectives") url.searchParams.delete("objective");
   if (research.isView(view)) url.searchParams.set("view", view);
   else url.searchParams.delete("view");
@@ -426,7 +439,12 @@ function renderDetail(t) {
     tabs,
     panel,
   );
-  if (tab === "Evidence") return files(t, panel);
+  if (tab === "Evidence") {
+    const graphLink = el("a", "Explore evidence ↗", "ref");
+    graphLink.href = "?view=graph&node=task:" + t.id;
+    panel.append(graphLink);
+    return files(t, panel);
+  }
   if (tab === "Activity") {
     if (canWrite()) panel.append(noteForm(t, false));
     const list = el("ol", null, "timeline");

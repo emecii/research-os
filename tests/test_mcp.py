@@ -35,7 +35,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 ):
                     await client.initialize()
                     names = {tool.name for tool in (await client.list_tools()).tools}
-                    self.assertEqual(len(names), 12)
+                    self.assertEqual(len(names), 16)
 
                     async def call(tool_name, **kwargs):
                         result = await client.call_tool(tool_name, kwargs)
@@ -48,6 +48,15 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                         context="Sample: 1, 2, 3",
                     )
                     self.assertIn("planning", await call("list_objectives"))
+                    self.assertIn(
+                        "objective:1",
+                        await call("search_knowledge", query="observations"),
+                    )
+                    self.assertIn(
+                        "objective:1",
+                        await call("knowledge_neighbors", node_id="objective:1"),
+                    )
+                    self.assertIn("cpu", await call("list_harnesses"))
                     self.assertIn("daily_limit", await call("worker_capacity"))
                     await call(
                         "post_objective",
