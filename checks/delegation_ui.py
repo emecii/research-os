@@ -66,6 +66,8 @@ def check(db, origin, browser):
     assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
     dialog.get_by_text("Publish 2 tasks", exact=True).click()
     expect(page.locator(".rs-side")).to_contain_text("Delegated · 2")
+    expect(page.locator(".rs-progress")).to_have_count(2)
+    expect(page.locator(".rs-progress").first).to_contain_text("Not taken")
     for i in (1, 2):
         share, = call(key=keys[i])["handoffs"]
         branch = call(f"handoffs/{share['id']}/continue",
@@ -76,6 +78,76 @@ def check(db, origin, browser):
             assert brief["content"] == preview
         else:
             assert "Survey papers" in brief["content"] and "Check the control." in brief["content"]
+    page.get_by_role("button", name="Sent by you").click()
+    expect(page.locator(".rs-person")).to_have_count(2)
+    share = call(key=keys[1])["handoffs"][0]
+    call(f"handoffs/{share['id']}/progress", {"note": "Two sources left"}, keys[1])
+    expect(page.locator(".rs-progress").filter(has_text="Alex")).to_contain_text("Two sources left")
+    page.get_by_role("button", name="Original session").first.click()
+    expect(page.locator(".rs-side")).to_contain_text("Two sources left")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="New research").click()
+    form = page.locator(".rs-dialog[open]")
+    form.locator("[name=title]").fill("Plan")
+    form.locator("[name=prompt]").fill("Draft research plan")
+    form.get_by_role("button", name="Start research").click()
+    expect(page.locator(".rs-thread")).to_contain_text("Draft research plan")
+    path = f"sessions/{call()['sessions'][0]['id']}/"
+    runner = call(path + "key", {})["token"]
+    job = call(path + "poll", {}, runner)["job"]
+    plan = """# RSI research plan
+**Objective:** Evaluate recursive improvement.
+**Proposed timeframe:** January–December 2026.
+
+## Task 1 — Latest arXiv papers
+Search for preprints.
+
+### Search keywords
+- Autonomous AI research agents
+- Meta-learning
+
+**Deliverable:** 20–30 ranked preprints.
+
+## Task 2 — Top-tier AI conference papers
+| Venue | Focus |
+| --- | --- |
+| NeurIPS | Learning |
+
+**Deliverable:** 15–20 reviewed papers.
+
+## Task 3 — Industry engineering blogs
+- OpenAI
+- Anthropic
+
+## Task 4 — Research taxonomy and evaluation
+Classify results by level.
+
+## Task 5 — Cross-source synthesis
+- Significant breakthroughs
+- Failure modes
+
+**Central research question:** Can a system improve its capacity to improve?
+
+## Progress and outstanding issues
+- Research scope clarified
+- Paper discovery and verification
+"""
+    call(path + "finish", dict(lease=job["lease"], text=plan, done=True), runner)
+    page.locator(".rs-agent .rs-delegate").last.click()
+    items = dialog.locator(".rs-candidates label")
+    expect(items).to_have_count(5)
+    for i in range(5):
+        expect(items.nth(i)).to_contain_text(f"Task {i+1} —")
+        items.nth(i).click()
+    dialog.get_by_text("Review tasks", exact=True).click()
+    expect(cards).to_have_count(5)
+    briefs = [cards.nth(i).locator("[name=brief]").input_value() for i in range(5)]
+    assert all("January–December" in b and "Paper discovery" not in b for b in briefs)
+    assert "Autonomous AI research agents" in briefs[0] and "NeurIPS" not in briefs[0]
+    assert "| NeurIPS |" in briefs[1] and "Anthropic" in briefs[2]
+    assert "Failure modes" in briefs[4] and "Central research question" in briefs[4]
+    expect(cards.first.locator("[name=criteria]")).to_have_value("20–30 ranked preprints.")
+    print("Five task sections preserved. Sender tracking and contributor updates passed.")
     print("Selected passage, two sources, recipient previews and two isolated branches passed.")
 
 

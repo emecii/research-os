@@ -124,7 +124,7 @@ const researchSessions = (() => {
           el("strong", handoff.title),
           el(
             "span",
-            "A private branch starts with the shared checkpoint. Your work stays private until you submit a contribution.",
+            "You will start your own copy. The sender sees pickup and agent status. Your messages and drafts stay private unless you share them.",
           ),
         ),
       );
@@ -428,7 +428,7 @@ const researchSessions = (() => {
         assignee_id: v.assignee_id === "project" ? null : Number(v.assignee_id),
       });
       return async () => {
-        toast("Task published in Shared with me");
+        toast("Task published · Track progress in Sent by you");
         await refresh(true);
       };
     });
@@ -449,10 +449,54 @@ const researchSessions = (() => {
     );
     return row;
   }
+  function shareUpdate(h) {
+    const { body, d, action, f } = dialog("Share progress");
+    body.append(
+      el("strong", h.title),
+      field("note", "Latest update", "textarea", h.progress?.[0]?.note || ""),
+      el("small", "Only the sender sees this update. It replaces your previous note. Your conversation and files stay private."),
+    );
+    f.elements.note.maxLength = 1000;
+    f.elements.note.placeholder = "What have you checked? What remains or is blocked?";
+    action("Share update", async ({ note }) => {
+      await api("handoffs/" + h.id + "/progress", { note });
+      return () => refresh(true);
+    });
+    d.showModal();
+  }
+  function progress(h) {
+    const box = group("rs-progress");
+    box.dataset.id = h.id;
+    const people = (h.progress || []).filter((p) => !p.own_copy);
+    if (!people.length)
+      box.append(el("strong", "Not taken"), el("small",
+        h.assignee ? "Waiting for " + h.assignee + " to start." : "Open to anyone in the project."));
+    const states = {
+      taken: "Taken · no active chat turn", queued: "Queued", running: "Agent running",
+      failed: "Agent failed", interrupted: "Agent disconnected", stopped: "Stopped",
+      review: "Ready for review", accepted: "Accepted", revise: "Changes requested",
+    };
+    for (const p of people) {
+      const status = p.review || p.state;
+      const person = group("rs-person",
+        el("strong", p.name + " · " + states[status]),
+        el("small", "Picked up " + date(p.started_at)),
+      );
+      if (p.review === "revise" && ["queued", "running"].includes(p.state))
+        person.append(el("small", states[p.state]));
+      if (p.note) person.append(el("small", "Update · " + date(p.note_at)), el("p", p.note, "rs-plain"));
+      box.append(person);
+    }
+    if (h.progress?.some((p) => p.own_copy))
+      box.append(el("small", "Your own copy does not count as collaborator pickup."));
+    return box;
+  }
   function inspect(cp, handoff) {
     const { d, body, actions, close } = dialog(cp.title);
     close.textContent = "Close";
+    if (handoff?.mine) body.append(progress(handoff));
     body.append(
+      el("small", "Research OS saved this task brief for " + cp.author + ". Downloading it saves a Markdown file. It does not start work."),
       el(
         "small",
         "Checkpoint #" +
@@ -596,13 +640,13 @@ const researchSessions = (() => {
   function continueButton(h, close = () => {}) {
     const branch = data.sessions.find((s) => s.parent?.handoff_id === h.id);
     return button(
-      branch ? "Resume branch" : "Continue research",
+      branch ? "Resume branch" : h.mine ? "Start my own copy" : "Continue research",
       () => {
         close();
         if (branch) visit(branch);
         else start(h);
       },
-      "primary",
+      h.mine ? "" : "primary",
       "run",
     );
   }
@@ -624,66 +668,57 @@ const researchSessions = (() => {
   }
   function shared() {
     const panel = group("rs-inbox");
-    for (const mine of [false, true]) {
-      const items = data.handoffs.filter((h) => h.mine === mine);
-      if (!items.length) continue;
-      panel.append(tag(mine ? "Sent by you" : "Available to you"));
-      for (const h of items) {
-        const cp = h.checkpoint;
-        const item = group(
-          "surface rs-card",
-          group("row", el("h2", h.title), el("small", date(h.created_at))),
+    const mine = inbox === "sent";
+    const items = data.handoffs.filter((h) => h.mine === mine);
+    if (!items.length) {
+      panel.append(el("p", mine ? "No sent tasks yet." : "No tasks have been shared with you yet.", "rs-notice"));
+      return panel;
+    }
+    panel.append(tag(mine ? "Sent by you" : "Available to you"));
+    for (const h of items) {
+      const cp = h.checkpoint;
+      const item = group(
+        "surface rs-card",
+        group("row", el("h2", h.title), el("small", date(h.created_at))),
+        el(
+          "small",
+          h.owner +
+            " → " +
+            (h.assignee || "Entire project") +
+            " · Checkpoint #" +
+            cp.id,
+        ),
+        el("p", cp.criteria || cp.markdown.slice(0, 280), "rs-plain"),
+      );
+      const actions = group(
+        "actions",
+        button("View checkpoint", () => inspect(cp, h), "", "book"),
+      );
+      if (h.mine) item.append(progress(h));
+      if (h.mine)
+        actions.append(
+          button("Original session", () => visit({ id: cp.session_id })),
+        );
+      actions.append(continueButton(h));
+      item.append(actions);
+      if (!h.mine && h.branches.length)
+        item.append(
           el(
             "small",
-            h.owner +
-              " → " +
-              (h.assignee || "Entire project") +
-              " · Checkpoint #" +
-              cp.id,
+            "Started by " + h.branches.map((b) => b.name).join(", "),
           ),
-          el("p", cp.criteria || cp.markdown.slice(0, 280), "rs-plain"),
         );
-        const actions = group(
-          "actions",
-          button("View checkpoint", () => inspect(cp, h), "", "book"),
+      for (const c of [...h.contributions].reverse())
+        item.append(
+          group(
+            "row rs-notice",
+            el("strong", c.author + " · #" + c.id),
+            el("span", c.summary.slice(0, 220)),
+            contributionButton(h, c),
+          ),
         );
-        if (h.mine)
-          actions.append(
-            button("Original session", () => visit({ id: cp.session_id })),
-          );
-        actions.append(continueButton(h));
-        item.append(actions);
-        if (h.branches.length)
-          item.append(
-            el(
-              "small",
-              "Started by " + h.branches.map((b) => b.name).join(", "),
-            ),
-          );
-        for (const c of [...h.contributions].reverse())
-          item.append(
-            group(
-              "row rs-notice",
-              el("strong", c.author + " · #" + c.id),
-              el("span", c.summary.slice(0, 220)),
-              contributionButton(h, c),
-            ),
-          );
-        panel.append(item);
-      }
+      panel.append(item);
     }
-    if (!data.handoffs.length)
-      panel.append(
-        group(
-          "surface rs-splash",
-          icon("note", 32),
-          el("h2", "No shared work yet"),
-          el(
-            "p",
-            "Delegate a task from a session or ask a collaborator to share a checkpoint with you.",
-          ),
-        ),
-      );
     return panel;
   }
   function sidebar(s) {
@@ -705,6 +740,11 @@ const researchSessions = (() => {
           if (c.note) parent.append(el("p", c.note, "rs-notice"));
         }
         if (!c || c.status === "revise") {
+          if (!h.mine) {
+            const update = h.progress?.[0];
+            if (update?.note) parent.append(el("p", update.note, "rs-plain"));
+            parent.append(button("Share progress", () => shareUpdate(h)));
+          }
           const send = button(
             "Submit contribution",
             () => contribution(s, h),
@@ -767,18 +807,12 @@ const researchSessions = (() => {
       for (const h of sent) {
         work.append(
           button(h.title, () => inspect(h.checkpoint, h), "rs-item", "graph"),
-          el(
-            "small",
-            (h.assignee || "Entire project") +
-              " · " +
-              h.branches.length +
-              " branches",
-          ),
+          progress(h),
         );
         for (const c of [...h.contributions].reverse())
           work.append(contributionButton(h, c));
       }
-      right.append(work);
+      right.prepend(work);
     }
     return right;
   }
@@ -1002,16 +1036,14 @@ const researchSessions = (() => {
     const sharedButton = button(
       "Shared with me",
       () => {
-        inbox = !inbox;
+        inbox = inbox === "received" ? false : "received";
         paint();
       },
       "",
       "note",
     );
     const pending = data.handoffs.filter((h) =>
-      h.mine
-        ? h.contributions.some((c) => c.status === "review")
-        : !h.contributions.length || h.contributions.at(-1).status === "revise",
+      !h.mine && (!h.contributions.length || h.contributions.at(-1).status === "revise"),
     ).length;
     if (pending) {
       const counter = el("span", String(pending), "rs-count");
@@ -1019,12 +1051,26 @@ const researchSessions = (() => {
       sharedButton.title = pending + " shared tasks need attention";
       sharedButton.append(counter);
     }
-    sharedButton.setAttribute("aria-pressed", String(inbox));
+    sharedButton.setAttribute("aria-pressed", String(inbox === "received"));
+    const sentButton = button("Sent by you", () => {
+      inbox = inbox === "sent" ? false : "sent";
+      paint();
+    });
+    sentButton.setAttribute("aria-pressed", String(inbox === "sent"));
+    const reviews = data.handoffs.filter((h) =>
+      h.mine && h.contributions.some((c) => c.status === "review")).length;
+    if (reviews) {
+      const counter = el("span", String(reviews), "rs-count");
+      counter.setAttribute("aria-hidden", "true");
+      sentButton.title = reviews + " tasks ready for review";
+      sentButton.append(counter);
+    }
     toolbar.append(
       picker,
       group(
         "actions",
         sharedButton,
+        sentButton,
         button("New research", () => start(), "primary", "plus"),
       ),
     );
@@ -1064,6 +1110,10 @@ const researchSessions = (() => {
     }
     host = area;
     data = payload;
+    for (const box of document.querySelectorAll(".rs-dialog[open] .rs-progress[data-id]")) {
+      const h = data.handoffs.find((item) => item.mine && item.id === Number(box.dataset.id));
+      if (h) box.replaceWith(progress(h));
+    }
     paint();
   }
   return { render };

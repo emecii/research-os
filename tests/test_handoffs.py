@@ -115,6 +115,46 @@ class Handoffs(unittest.TestCase):
             self.assertNotIn("Private", content)
             self.assertNotIn("Established for", content)
 
+    def test_owner_progress_snapshot_is_private_and_distinguishes_pickup(self):
+        route = self.publish()
+        def status():
+            return self.call("handoffs")["handoffs"][0]["progress"]
+
+        def ask():
+            self.call(f"sessions/{self.parent}/send", {"text": "What is delegated?"})
+            key = self.call(f"sessions/{self.parent}/key", {})["token"]
+            job = tasks(self.db, f"/api/sessions/{self.parent}/poll", {},
+                        "Bearer " + key, True)["job"]
+            self.call(f"sessions/{self.parent}/stop", {})
+            return job["prompt"]
+
+        self.assertEqual(status(), [])
+        self.denied(403, route + "/progress", {"note": "test"}, "Lee")
+        self.call(route + "/continue", CLAUDE)
+        self.assertTrue(status()[0]["own_copy"])
+        self.assertIn('"picked_up": false', ask())
+        sid = self.call(route + "/continue", dict(CLAUDE, prompt="Private draft"), "Kim")["id"]
+        self.assertEqual(status()[1]["state"], "queued")
+        key = self.call(f"sessions/{sid}/key", {}, "Kim")["token"]
+        job = tasks(self.db, f"/api/sessions/{sid}/poll", {}, "Bearer " + key, True)["job"]
+        tasks(self.db, f"/api/sessions/{sid}/pulse",
+              dict(lease=job["lease"], partial="Private scratch"), "Bearer " + key, True)
+        self.assertEqual(status()[1]["state"], "running")
+        self.call(route + "/progress", {"note": "Two checks left"}, "Kim")
+        self.assertEqual(status()[1]["note"], "Two checks left")
+        self.assertNotIn("Private scratch", json.dumps(self.call("handoffs")))
+        self.assertNotIn("Two checks left", json.dumps(self.call("handoffs", None, "Lee")))
+        prompt = ask()
+        self.assertIn('"running": 1', prompt)
+        self.assertIn('"picked_up": true', prompt)
+        for private in ["Two checks left", "Private draft", "Private scratch", "Kim"]:
+            self.assertNotIn(private, prompt)
+        self.call(f"sessions/{sid}/stop", {}, "Kim")
+        self.assertEqual(status()[1]["state"], "stopped")
+        self.call(route + "/submit", dict(session_id=sid, summary="Evidence"), "Kim")
+        self.assertEqual(status()[1]["review"], "review")
+        self.denied(409, route + "/progress", {"note": "test"}, "Kim")
+
     def test_named_share_no_unselected_content(self):
         self.assertEqual(set(self.members), {"Lead", "Kim", "Lee"})
         self.assertEqual(self.call("sessions", None, "Kim")["checkpoints"], [])

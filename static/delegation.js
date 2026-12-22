@@ -2,10 +2,29 @@
 
 // Use source line ranges so a task keeps its nested requirements and code blocks.
 // Parsing never contacts a provider or interprets model output as HTML.
+const taskHeading = /^Task\s*#?\d+\b/i;
 function taskExcerpts(source) {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const tokens = window.markdownit({ maxNesting: 24 }).parse(source, {});
   const headings = tokens.filter((t) => t.type === "heading_open" && !t.level);
+  // A numbered task heading owns everything up to the next peer or higher
+  // heading, including its tables, nested checklists and search terms.
+  const titleOf = (h) => lines[h.map[0]].replace(/^#{1,6}\s+/, "")
+    .replace(/\*\*/g, "").replace(/\s+#+$/, "").trim();
+  const tasks = headings.filter((h) => taskHeading.test(titleOf(h)));
+  if (tasks.length) {
+    const context = lines.slice(0, tasks[0].map[0]).filter((line) =>
+      /^(?:objective|(?:proposed )?timeframe)\s*:/i.test(line.replace(/\*\*/g, "").trim())
+    ).join("\n");
+    const parts = tasks.map((h) => {
+      const end = headings.find((other) =>
+        other.map[0] > h.map[0] && (other.tag <= h.tag || taskHeading.test(titleOf(other)))
+      )?.map[0] ?? lines.length;
+      const body = lines.slice(h.map[1], end).join("\n").trim();
+      return [titleOf(h), context, body].filter(Boolean).join("\n\n");
+    });
+    return { parts, structured: true };
+  }
   const items = tokens.filter((t) => t.type === "list_item_open" && t.level === 1);
   const parts = [];
   for (const item of items) {
@@ -23,7 +42,7 @@ function taskExcerpts(source) {
     }
   }
   if (!parts.length) parts.push(source);
-  return [...new Set(parts.map((t) => t.trim()).filter(Boolean))];
+  return { parts: [...new Set(parts.map((t) => t.trim()).filter(Boolean))], structured: false };
 }
 
 function delegateConversation(session, start, excerpt, members, { dialog, field }) {
@@ -59,11 +78,11 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     const key = JSON.stringify([m.id, brief]);
     if (!drafts.has(key)) {
       const line = brief.split("\n")[0].replace(/^#+\s*/, "");
-      const title = line.match(/^\*\*(.+?)\*\*/)?.[1] || line.split(/\s+—\s+|:\s+/)[0];
+      const title = taskHeading.test(line) ? line : line.match(/^\*\*(.+?)\*\*/)?.[1] || line.split(/\s+—\s+|:\s+/)[0];
       const criteria = brief.match(/(?:^|\n)\s*(?:[-*] )?\**(?:success criteria|deliverables?|acceptance criteria)\**:\**\s*([\s\S]+)/i);
       drafts.set(key, {
         message_id: m.id, title: compact(title.replace(/\*\*/g, ""), 120), brief,
-        criteria: criteria?.[1]?.slice(0, 8000) ||
+        criteria: criteria?.[1]?.trim().slice(0, 8000) ||
           "Return the requested work with supporting evidence, limitations and any unresolved questions.",
         assignee_id: "",
       });
@@ -77,7 +96,7 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
   function showSource() {
     const m = turns.find((x) => x.id === Number(source.value));
     const selected = m === start && excerpt;
-    const parts = selected ? [excerpt] : taskExcerpts(m.text);
+    const { parts, structured } = selected ? { parts: [excerpt] } : taskExcerpts(m.text);
     choices.replaceChildren();
     const add = (brief, label) => {
       const draft = draftFor(m, brief);
@@ -99,9 +118,10 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
       row.append(input, el("span", label || compact(brief, 260)));
       choices.append(row);
     };
-    for (const part of parts.slice(0, 100)) add(part);
+    for (const part of parts.slice(0, 100))
+      add(part, structured ? part.split("\n")[0] : null);
     if (parts.length > 100) choices.append(el("small", "Showing the first 100 items. Highlight a later passage in the conversation to delegate it."));
-    if (!selected && !parts.includes(m.text.trim()))
+    if (!structured && !selected && !parts.includes(m.text.trim()))
       add(m.text, "Use the entire message as one task");
     count();
   }
@@ -110,6 +130,8 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
   function edit(draft, index) {
     const card = group("rs-task-card",
       el("strong", "Task " + (index + 1) + " · Message #" + draft.message_id));
+    if (draft.brief.trim() === draft.title.trim())
+      card.append(el("p", "This brief only repeats the title. Add the question, evidence and expected outcome before sharing.", "rs-notice"));
     for (const [name, label, kind, limit] of [
       ["title", "Task title", "text", 180],
       ["assignee_id", "Assign to", recipients],
@@ -195,7 +217,7 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     previous = payload;
     await api("handoffs/delegate", { session_id: session.id, tasks, request_key: key });
     return async () => {
-      toast(tasks.length === 1 ? "Task delegated" : tasks.length + " tasks delegated");
+      toast((tasks.length === 1 ? "Task published" : tasks.length + " tasks published") + " · Track progress in Sent by you");
       await refresh(true);
     };
   });

@@ -35,6 +35,8 @@ def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS research_branches (
         handoff INTEGER NOT NULL, owner INTEGER NOT NULL, name TEXT NOT NULL,
         session INTEGER NOT NULL UNIQUE, PRIMARY KEY(handoff,owner))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_updates (
+        session INTEGER PRIMARY KEY, note TEXT NOT NULL, updated TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS research_contributions (
         id INTEGER PRIMARY KEY, handoff INTEGER NOT NULL, owner INTEGER NOT NULL,
         body TEXT NOT NULL)""")
@@ -317,6 +319,76 @@ def _delegate(db, actor, data):
     return ids
 
 
+def _progress(db, project, hid, viewer):
+    """Expose only workflow metadata and explicitly shared notes, never branch text."""
+    rows = db.execute(
+        """SELECT b.session,b.name,b.owner=h.owner,s.updated,
+                  json_extract(s.body,'$.status'),json_extract(s.body,'$.created_at'),
+                  l.expires,l.worker,u.note,u.updated,
+                  (SELECT coalesce(d.status,'review') FROM research_contributions c
+                   LEFT JOIN research_decisions d ON d.contribution=c.id
+                   WHERE c.handoff=h.id AND c.owner=b.owner ORDER BY c.id DESC LIMIT 1)
+           FROM research_handoffs h JOIN research_branches b ON b.handoff=h.id
+           JOIN research_sessions s ON s.id=b.session AND s.owner=b.owner AND s.project=h.project
+           LEFT JOIN session_leases l ON l.session=s.id
+           LEFT JOIN research_updates u ON u.session=s.id
+           WHERE h.id=? AND h.project=? AND (h.owner=? OR b.owner=?)
+           ORDER BY b.session""", (hid, project, viewer, viewer)
+    )
+    progress = []
+    for sid, name, own, updated, state, started, expires, worker, note, at, review in rows:
+        if state == "running" and (
+            not expires or expires <= time.time() or not sessions._valid_worker(db, worker)
+        ):
+            state = "interrupted"
+        if state == "idle":
+            state = "taken"
+        progress.append(dict(
+            session_id=sid, name=name, own_copy=bool(own), started_at=started,
+            updated_at=datetime.fromtimestamp(updated, timezone.utc).isoformat(),
+            state=state, review=review, note=note or "", note_at=at,
+        ))
+    return progress
+
+
+def session_progress(db, session):
+    """Bound the context for a normal chat turn to the owner's latest delegations."""
+    schema(db)
+    rows = db.execute(
+        """SELECT h.id,json_extract(c.body,'$.title'),h.recipient IS NULL
+           FROM research_handoffs h JOIN research_checkpoints c ON c.id=h.checkpoint
+           WHERE h.project=? AND h.owner=? AND c.owner=h.owner AND c.project=h.project
+           AND json_extract(c.body,'$.session_id')=? ORDER BY h.id DESC LIMIT 21""",
+        (session["project"], session["owner"], session["id"]),
+    ).fetchall()
+    if not rows:
+        return None
+    tasks = []
+    for hid, title, open_call in rows[:20]:
+        counts = {}
+        for p in _progress(db, session["project"], hid, session["owner"]):
+            if not p["own_copy"]:
+                status = p["review"] or p["state"]
+                counts[status] = counts.get(status, 0) + 1
+        tasks.append(dict(id=hid, title=title, audience="project" if open_call else "assigned",
+                          picked_up=bool(counts), contributor_states=counts))
+    return dict(tasks=tasks, older_tasks_omitted=len(rows) > 20)
+
+
+def _update(db, actor, handoff, data):
+    _fields(data, "note")
+    note = _text(data.get("note"), 1000)
+    branch = db.execute(
+        "SELECT session FROM research_branches WHERE handoff=? AND owner=?",
+        (handoff["id"], actor["id"]),
+    ).fetchone()
+    if not branch or handoff["mine"]:
+        raise Problem(403, "Only a collaborator who started this task can share progress")
+    if any(c["status"] in ("accepted", "review") for c in handoff["contributions"]):
+        raise Problem(409, "This contribution has already been submitted")
+    db.execute("INSERT OR REPLACE INTO research_updates VALUES(?,?,?)", (branch[0], note, _now()))
+
+
 def _view(db, actor, hid):
     row = db.execute(
         """SELECT h.owner,h.author,h.assignee,h.created,c.id,c.body
@@ -362,6 +434,7 @@ def _view(db, actor, hid):
         checkpoint=cp,
         created_at=created,
         branches=branches,
+        progress=_progress(db, actor["project"], hid, actor["id"]),
         contributions=contributions,
     )
 
@@ -516,14 +589,16 @@ def dispatch(db, actor, route, data):
         and data is not None
     ):
         return _snapshot(db, actor, data, route.endswith("/draft"))
-    match = re.fullmatch(r"/api/handoffs/([0-9]{1,18})/(continue|submit|review)", route)
+    match = re.fullmatch(r"/api/handoffs/([0-9]{1,18})/(continue|submit|review|progress)", route)
     if not match or data is None:
         raise Problem(404, "Unknown handoff action")
     hid, action = match.groups()
     handoff = _view(db, actor, int(hid))
     if action == "continue":
         return _continue(db, actor, handoff, data)
-    if action == "submit":
+    if action == "progress":
+        _update(db, actor, handoff, data)
+    elif action == "submit":
         _submit(db, actor, handoff, data)
     else:
         _review(db, actor, handoff, data)
