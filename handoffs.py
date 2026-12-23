@@ -32,6 +32,17 @@ def schema(db):
         project TEXT NOT NULL, owner INTEGER NOT NULL, request_key TEXT NOT NULL,
         digest TEXT NOT NULL, handoffs TEXT NOT NULL,
         PRIMARY KEY(project, owner, request_key))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_dependencies (
+        handoff INTEGER NOT NULL, prerequisite INTEGER NOT NULL,
+        PRIMARY KEY(handoff,prerequisite), CHECK(handoff != prerequisite))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS research_dependency_targets
+        ON research_dependencies(prerequisite,handoff)""")
+    # A release freezes the first acceptance, independently of any later reviews
+    # of other contributors to a project-wide task. Never read their submissions
+    # to supply downstream context.
+    db.execute("""CREATE TABLE IF NOT EXISTS research_releases (
+        handoff INTEGER PRIMARY KEY, contribution INTEGER NOT NULL UNIQUE,
+        summary TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS research_branches (
         handoff INTEGER NOT NULL, owner INTEGER NOT NULL, name TEXT NOT NULL,
         session INTEGER NOT NULL UNIQUE, PRIMARY KEY(handoff,owner))""")
@@ -261,11 +272,42 @@ def _publish(db, actor, data):
     ).fetchone()
     if previous:
         return previous[0]
+    if db.execute(
+        """SELECT 1 FROM research_handoffs h JOIN research_dependencies e ON e.handoff=h.id
+           WHERE h.project=? AND h.owner=? AND h.checkpoint=?""",
+        (project, owner, cid),
+    ).fetchone():
+        raise Problem(409, "A dependent checkpoint cannot be republished to another audience")
     return db.execute(
         """INSERT INTO research_handoffs(project,owner,author,checkpoint,recipient,assignee,created)
         VALUES(?,?,?,?,?,?,?)""",
         (project, owner, actor["name"], cid, recipient, name, _now()),
     ).lastrowid
+
+
+def _plan(items):
+    """References are 1-based positions in this request, never database IDs."""
+    plan = {}
+    for index, item in enumerate(items, 1):
+        _fields(item, "message_id", "title", "brief", "criteria", "assignee_id", "depends_on")
+        deps = item.get("depends_on", [])
+        if (
+            not isinstance(deps, list)
+            or len(deps) >= len(items)
+            or any(type(d) is not int or not 1 <= d <= len(items) for d in deps)
+            or len(set(deps)) != len(deps)
+            or index in deps
+        ):
+            raise Problem(400, "Select distinct prerequisites from the other tasks in this plan")
+        plan[index] = deps
+    # With at most 12 tasks, peeling off all currently runnable nodes is bounded.
+    pending = set(plan)
+    while pending:
+        ready = {i for i in pending if pending.isdisjoint(plan[i])}
+        if not ready:
+            raise Problem(400, "Task dependencies form a cycle")
+        pending -= ready
+    return plan
 
 
 def _delegate(db, actor, data):
@@ -292,9 +334,9 @@ def _delegate(db, actor, data):
         return json.loads(prior[1])
 
     messages = {m["id"] for m in session["messages"] if m["role"] in ("user", "assistant")}
+    plan = _plan(items)
     ids = []
     for item in items:
-        _fields(item, "message_id", "title", "brief", "criteria", "assignee_id")
         if _id(item.get("message_id")) not in messages:
             raise Problem(409, "Source message unavailable. Reopen the conversation.")
         if "assignee_id" not in item:
@@ -314,6 +356,10 @@ def _delegate(db, actor, data):
         ids.append(_publish(db, actor, dict(
             checkpoint_id=cp["id"], assignee_id=None if who == "project" else who,
         )))
+    db.executemany(
+        "INSERT INTO research_dependencies(handoff,prerequisite) VALUES(?,?)",
+        [(ids[i - 1], ids[d - 1]) for i, deps in plan.items() for d in deps],
+    )
     db.execute("INSERT INTO research_delegations VALUES(?,?,?,?,?)",
                (*scope, stamp, json.dumps(ids)))
     return ids
@@ -351,6 +397,42 @@ def _progress(db, project, hid, viewer):
     return progress
 
 
+def _dependencies(db, project, owner, hid, *, mine=False):
+    """A prerequisite's approved excerpt is the only text shared with its dependents."""
+    rows = db.execute(
+        """SELECT e.prerequisite,CASE WHEN d.status='accepted' THEN r.summary END,
+                  CASE WHEN ? THEN json_extract(c.body,'$.title') END
+           FROM research_dependencies e
+           LEFT JOIN research_handoffs h ON h.id=e.prerequisite AND h.project=? AND h.owner=?
+           LEFT JOIN research_checkpoints c ON c.id=h.checkpoint AND c.project=h.project AND c.owner=h.owner
+           LEFT JOIN research_releases r ON r.handoff=h.id
+           LEFT JOIN research_contributions a ON a.id=r.contribution AND a.handoff=h.id
+           LEFT JOIN research_decisions d ON d.contribution=a.id AND d.reviewed_by=h.owner
+           WHERE e.handoff=? ORDER BY e.prerequisite""",
+        (mine, project, owner, hid),
+    )
+    result = []
+    for prerequisite, summary, title in rows:
+        item = dict(id=prerequisite, accepted=summary is not None, summary=summary or "")
+        if mine:
+            item["title"] = title
+        result.append(item)
+    return result
+
+
+def _downstream(db, project, owner, hid):
+    """Show the sender the audience for a release before they choose what to disclose."""
+    return [
+        "Anyone in the project" if recipient is None else f"{name} · #{recipient}"
+        for recipient, name in db.execute(
+            """SELECT h.recipient,h.assignee FROM research_dependencies e
+               JOIN research_handoffs h ON h.id=e.handoff
+               WHERE e.prerequisite=? AND h.project=? AND h.owner=? ORDER BY h.id""",
+            (hid, project, owner),
+        )
+    ]
+
+
 def session_progress(db, session):
     """Bound the context for a normal chat turn to the owner's latest delegations."""
     schema(db)
@@ -370,8 +452,13 @@ def session_progress(db, session):
             if not p["own_copy"]:
                 status = p["review"] or p["state"]
                 counts[status] = counts.get(status, 0) + 1
-        tasks.append(dict(id=hid, title=title, audience="project" if open_call else "assigned",
-                          picked_up=bool(counts), contributor_states=counts))
+        deps = _dependencies(db, session["project"], session["owner"], hid)
+        waiting = [d["id"] for d in deps if not d["accepted"]]
+        tasks.append(dict(
+            id=hid, title=title, audience="project" if open_call else "assigned",
+            picked_up=bool(counts), contributor_states=counts,
+            depends_on=[d["id"] for d in deps], waiting_for=waiting, ready=not waiting,
+        ))
     return dict(tasks=tasks, older_tasks_omitted=len(rows) > 20)
 
 
@@ -402,6 +489,11 @@ def _view(db, actor, hid):
     owner, author, assignee, created, cid, body = row
     cp = _read(cid, body)
     mine = owner == actor["id"]
+    dependencies = _dependencies(db, actor["project"], owner, hid, mine=mine)
+    audiences = _downstream(db, actor["project"], owner, hid) if mine else []
+    released = bool(audiences and db.execute(
+        "SELECT 1 FROM research_releases WHERE handoff=?", (hid,)
+    ).fetchone())
     params = (hid, mine, actor["id"])
     branches = [
         dict(session_id=sid, name=name)
@@ -432,6 +524,11 @@ def _view(db, actor, hid):
         assignee=assignee,
         mine=mine,
         checkpoint=cp,
+        dependencies=dependencies,
+        ready=all(d["accepted"] for d in dependencies),
+        downstream_count=len(audiences),
+        downstream_audiences=audiences,
+        released=released,
         created_at=created,
         branches=branches,
         progress=_progress(db, actor["project"], hid, actor["id"]),
@@ -466,6 +563,8 @@ def listing(db, actor):
 def _continue(db, actor, handoff, data):
     _fields(data, "harness", "model", "mode", "prompt", "turns")
     hid = handoff["id"]
+    if not handoff["ready"]:
+        raise Problem(409, "Wait for the sender to accept all prerequisites before continuing")
     previous = db.execute(
         "SELECT session FROM research_branches WHERE handoff=? AND owner=?",
         (hid, actor["id"]),
@@ -475,8 +574,15 @@ def _continue(db, actor, handoff, data):
         return sessions.owned(db, actor, previous[0])
     cp = handoff["checkpoint"]
     parent = dict(handoff_id=hid, title=cp["title"], digest=cp["digest"])
+    files = _workspace(cp)
+    if handoff["dependencies"]:
+        sections = ["# Accepted prerequisites"]
+        for dep in handoff["dependencies"]:
+            summary = dep["summary"] or "Accepted without a shared summary."
+            sections.append(f"## Task #{dep['id']}\n\n{summary}")
+        _add(files, "prerequisites.md", "\n\n".join(sections))
     branch = sessions.create(
-        db, actor, dict(data, title=cp["title"]), parent=parent, files=_workspace(cp)
+        db, actor, dict(data, title=cp["title"]), parent=parent, files=files
     )
     db.execute(
         "INSERT INTO research_branches(handoff,owner,name,session) VALUES(?,?,?,?)",
@@ -529,7 +635,7 @@ def _submit(db, actor, handoff, data):
 def _review(db, actor, handoff, data):
     if not handoff["mine"]:
         raise Problem(403, "Only the original researcher can review this handoff")
-    _fields(data, "contribution_id", "decision", "note")
+    _fields(data, "contribution_id", "decision", "note", "shared_summary")
     cid = _id(data.get("contribution_id"))
     result = next((c for c in handoff["contributions"] if c["id"] == cid), None)
     if not result:
@@ -540,6 +646,10 @@ def _review(db, actor, handoff, data):
     if decision not in ("accept", "revise"):
         raise Problem(400, "Choose accept or revise")
     note = _text(data.get("note", ""), 8000, decision == "accept")
+    shared = _text(data.get("shared_summary", ""), 4000, True)
+    release = decision == "accept" and handoff["downstream_count"] and not handoff["released"]
+    if shared and not release:
+        raise Problem(400, "Share an excerpt only on the first acceptance of a prerequisite")
     if decision == "accept":
         row = sessions.owned(db, actor, handoff["checkpoint"]["session_id"])
         _idle(row)
@@ -562,6 +672,11 @@ def _review(db, actor, handoff, data):
             f"Accepted contribution #{cid} from {result['author']}. See {doc} in the workspace.",
         )
         sessions.save(db, row)
+        if release:
+            db.execute(
+                "INSERT INTO research_releases(handoff,contribution,summary) VALUES(?,?,?)",
+                (handoff["id"], cid, shared),
+            )
     db.execute(
         "INSERT INTO research_decisions VALUES(?,?,?,?,?)",
         (

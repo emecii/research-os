@@ -1,5 +1,6 @@
 """Exercise both transcript formats using synthetic histories and no provider calls."""
 import json
+from pathlib import Path
 import tempfile
 import threading
 from playwright.sync_api import expect, sync_playwright
@@ -19,11 +20,63 @@ def check(origin, browser, token):
     modal = pg.locator(".rs-dialog[open]")
 
     def choose(lines):
-        modal.locator("input[type=file]").set_input_files({
+        modal.get_by_label("Choose session JSONL").set_input_files({
             "name": "private-path.jsonl", "mimeType": "application/json",
             "buffer": "\n".join(map(json.dumps, lines)).encode(),
         })
 
+    # Folder permission is explicit, transient and independent of provider login.
+    # The fixtures contain searchable titles, duplicate IDs from subagents and an
+    # unrelated file that must not be listed or included in a request.
+    pg.get_by_role("button", name="Import session", exact=True).click()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        sid = "01937c20-0123-7000-8123-0123456789ab"
+        cid = "abcd1234-1234-4234-8234-1234567890ab"
+        (folder / "2026").mkdir()
+        (folder / "2026" / ("rollout-2026-12-22T11-11-23-" + sid + ".jsonl")).write_text(
+            "\n".join(map(json.dumps, [
+                {"type":"session_meta", "payload":{"id":sid}},
+                {"type":"event_msg","payload":{"type":"user_message","message":"Estimate weather bias"}},
+                {"type":"event_msg","payload":{"type":"agent_message","message":"Compare station data"}},
+            ])))
+        (folder / (cid + ".jsonl")).write_text("\n".join(map(json.dumps, [
+            {"type":"user","sessionId":cid,"message":{"role":"user","content":"PRIVATE unselected message"}},
+            {"type":"assistant","sessionId":cid,"message":{"role":"assistant","content":"Count the events"}},
+            {"type":"custom-title","customTitle":"Study return periods"},
+        ])))
+        (folder / "unrelated.jsonl").write_text("PRIVATE unrelated history")
+        (folder / "subagents").mkdir()
+        (folder / "subagents" / (cid + ".jsonl")).write_text("PRIVATE subagent")
+        directory = modal.get_by_label("Local history folder")
+        directory.set_input_files(folder)
+        expect(modal.locator(".import-recent")).to_have_count(2)
+        expect(modal.locator(".import-recents")).to_contain_text("Estimate weather bias")
+        expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
+        assert "PRIVATE" not in modal.inner_text()
+        assert modal.evaluate("d => d.scrollWidth <= d.clientWidth")
+        query = modal.get_by_label("Search by title or session ID")
+        query.fill(sid)
+        expect(modal.locator(".import-recent")).to_have_count(1)
+        modal.get_by_text("Estimate weather bias", exact=True).click()
+        expect(modal.locator(".import-review strong")).to_contain_text("Codex · 2 messages")
+        expect(modal.locator("input[type=checkbox]:checked")).to_have_count(0)
+        modal.locator("input[type=checkbox]").first.check()
+        modal.get_by_text("Back to recent sessions").click()
+        query.fill("RETURN periods")
+        expect(modal.locator(".import-recent")).to_have_count(1)
+        modal.get_by_text("Study return periods", exact=True).click()
+        expect(modal.locator(".import-review strong")).to_contain_text("Claude Code · 2 messages")
+        expect(modal.locator("input[type=checkbox]:checked")).to_have_count(0)
+        modal.get_by_text("Back to recent sessions").click()
+        query.fill("")
+        modal.get_by_label("Filter local sessions").select_option(label="Claude Code")
+        expect(modal.locator(".import-recent")).to_have_count(1)
+        modal.get_by_text("Forget folder", exact=True).click()
+        expect(modal.locator(".import-recent")).to_have_count(0)
+        assert directory.evaluate("el => !el.files.length")
+        assert not posts
+    modal.get_by_text("Cancel", exact=True).click()
     # A current Codex rollout may contain internal context, duplicate streams,
     # attachments and hundreds of messages. The browser must search beyond the tail.
     pg.get_by_role("button", name="Import session", exact=True).click()
@@ -101,7 +154,7 @@ def check(origin, browser, token):
         expect(pg.locator(".rs-agent header").first).to_contain_text("imported")
     assert not errors, errors
     pg.close()
-    print("Codex → Claude and Claude → Codex imports, disclosure, reload and delegation passed.")
+    print("Local folder search, both agent imports, disclosure, reload and delegation passed.")
 
 
 if __name__ == "__main__":

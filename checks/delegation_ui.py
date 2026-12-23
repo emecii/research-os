@@ -147,6 +147,78 @@ Classify results by level.
     assert "| NeurIPS |" in briefs[1] and "Anthropic" in briefs[2]
     assert "Failure modes" in briefs[4] and "Central research question" in briefs[4]
     expect(cards.first.locator("[name=criteria]")).to_have_value("20–30 ranked preprints.")
+    # Plan independent searches, then a taxonomy once one result is accepted.
+    # The final report waits on the taxonomy. Check both presets and cycle prevention.
+    order = dialog.locator(".rs-order")
+    expect(order).to_contain_text("5 ready now")
+    order.get_by_text("One at a time").click()
+    expect(order).to_contain_text("1 ready now · 4 waiting")
+    order.get_by_text("All in parallel").click()
+    stages = order.locator("details")
+    for task_no, prerequisite in ((4, 1), (5, 4)):
+        stage = stages.nth(task_no - 1)
+        stage.locator("summary").click()
+        stage.locator(f'input[value="{prerequisite}"]').check()
+        stage.locator("summary").click()
+    stages.first.locator("summary").click()
+    expect(stages.first.locator('input[value="5"]')).to_be_disabled()
+    expect(order).to_contain_text("3 ready now · 2 waiting")
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+    for i in range(5):
+        cards.nth(i).locator("[name=assignee_id]").select_option(members["Alex" if i < 3 else "Jo"])
+    dialog.get_by_text("Back", exact=True).click()
+    dialog.get_by_text("Review tasks", exact=True).click()
+    expect(order).to_contain_text("3 ready now · 2 waiting")
+    dialog.get_by_text("Publish 5 tasks").click()
+    expect(page.locator(".rs-side")).to_contain_text("Delegated · 5")
+    expect(page.locator(".rs-side .rs-wait")).to_have_count(2)
+
+    def inbox(user):
+        peer = browser.new_page(viewport={"width": 390, "height": 844})
+        peer.set_default_timeout(10000)
+        peer.goto(origin + "/?view=sessions")
+        peer.fill("#token", user)
+        peer.click("#login button")
+        peer.get_by_role("button", name="Shared with me").click()
+        return peer
+
+    def press(view, label):
+        view.get_by_role("button", name=label, exact=True).click()
+
+    alex = inbox(keys[1])
+    jo = inbox(keys[2])
+    taxonomy = jo.locator(".rs-card").filter(has_text="Research taxonomy and evaluation")
+    expect(taxonomy.get_by_text("Waiting for prerequisites")).to_be_disabled()
+    assert "Latest arXiv papers" not in taxonomy.inner_text()
+    press(taxonomy, "View checkpoint")
+    opened = jo.locator(".rs-dialog[open]")
+    expect(opened.get_by_text("Waiting for prerequisites")).to_be_disabled()
+    press(alex.locator(".rs-card").filter(has_text="Latest arXiv papers"), "Continue research")
+    press(alex, "Start branch")
+    press(alex, "Submit contribution")
+    alex.locator('.rs-dialog[open] [name="summary"]').fill("Private submission with internal notes")
+    press(alex, "Submit for review")
+    expect(alex.locator(".rs-side")).to_contain_text("In review")
+    page.evaluate("refresh(true)")
+    press(page, "Review contribution")
+    expect(form.locator(".rs-gate")).to_contain_text("Jo")
+    expect(form.locator("[name=shared_summary]")).to_have_value("")
+    form.locator("[name=shared_summary]").fill("Three studies met the inclusion criteria.")
+    press(form, "Accept contribution")
+    expect(page.locator(".rs-side .rs-wait")).to_have_count(1)
+    jo.evaluate("refresh(true)")
+    expect(opened).to_contain_text("Ready to start")
+    assert "Private submission" not in opened.inner_text()
+    press(opened, "Continue research")
+    press(jo, "Start branch")
+    expect(jo.locator(".rs-side")).to_contain_text("prerequisites.md")
+    press(jo, "prerequisites.md")
+    frozen = jo.locator('.rs-dialog[open] [name="content"]').input_value()
+    assert "Three studies met" in frozen and "Private submission" not in frozen
+    assert jo.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    jo.close()
+    alex.close()
+    print("Dependency selection, acceptance, live unlock and selective evidence release passed.")
     print("Five task sections preserved. Sender tracking and contributor updates passed.")
     print("Selected passage, two sources, recipient previews and two isolated branches passed.")
 

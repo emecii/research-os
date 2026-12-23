@@ -59,9 +59,167 @@ function readSessionLog(raw) {
   return {provider: claude.length ? "claude" : "codex", messages, sessionId};
 }
 
+// Folder access lasts only while the import dialog is open. Read bounded
+// snippets for discovery and parse a full transcript only after selection.
+async function recentTitle(file) {
+  const bytes = 128 * 1024;
+  const first = await file.slice(0, bytes).text();
+  const last = file.size > bytes ? await file.slice(-bytes).text() : "";
+  const chunks = [file.size > bytes ? first.slice(0, Math.max(0, first.lastIndexOf("\n"))) : first];
+  if (last) chunks.push(last.slice(last.indexOf("\n") + 1));
+  let firstQuestion = "", title = "";
+  for (const chunk of chunks) {
+    const lines = [];
+    for (const line of chunk.split("\n")) {
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch { continue; }
+      if (!r || r.isSidechain || r.isMeta) continue;
+      if (r.type === "custom-title" && typeof r.customTitle === "string")
+        title = r.customTitle;
+      if (r.type === "session_meta" && typeof r.payload?.title === "string")
+        title = r.payload.title;
+      if (!firstQuestion) lines.push(line);
+    }
+    if (!title && !firstQuestion && lines.length) {
+      try {
+        firstQuestion = readSessionLog(lines.join("\n")).messages.find(m => m.role === "user")?.text || "";
+      } catch { /* Metadata-only snippets still have a searchable filename. */ }
+    }
+  }
+  return (title || firstQuestion).replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function sessionFolder(dialog, onOpen, onClear) {
+  const directory = el("input");
+  directory.type = "file";
+  directory.hidden = true;
+  directory.multiple = true;
+  directory.webkitdirectory = true;
+  directory.setAttribute("aria-label", "Local history folder");
+  const choose = button("Choose session folder", () => directory.click());
+  const intro = group("import-local",
+    el("strong", "Find a recent conversation"),
+    el("small", "Choose ~/.codex/sessions/ or ~/.claude/projects/, or a smaller folder inside. On Mac, press ⌘⇧G in the chooser."),
+    group("actions", choose, directory),
+    el("small", "Your browser may say “Upload.” This page reads session titles and IDs locally. Nothing is sent until you save the messages you select."));
+  const search = el("input");
+  search.type = "search";
+  search.spellcheck = false;
+  search.placeholder = "Search by title or session ID";
+  search.setAttribute("aria-label", search.placeholder);
+  search.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
+  const status = el("small"), list = group("import-recents");
+  status.setAttribute("role", "status");
+  const provider = el("select");
+  provider.setAttribute("aria-label", "Filter local sessions");
+  provider.add(new Option("All agents", ""));
+  provider.add(new Option("Codex", "Codex"));
+  provider.add(new Option("Claude Code", "Claude Code"));
+  const more = button("Show more", () => { limit += 12; render(); });
+  const forget = button("Forget folder", () => { clear(); choose.focus(); });
+  const browse = group("import-local", group("import-folder-head", el("strong", "Recent sessions"), forget),
+    group("import-folder-filters", search, provider), status, list, more);
+  const back = button("Back to recent sessions", () => {
+    onClear();
+    browse.hidden = false;
+    back.hidden = true;
+    search.focus();
+  });
+  const root = group("import-folder", intro, browse, back);
+  let files = [], indexer, limit = 12, pending = false;
+  const date = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
+  function render() {
+    const term = search.value.trim().toLowerCase();
+    const matches = files.filter(item => (!provider.value || provider.value === item.agent) &&
+      (!term || item.id.includes(term) || item.title.toLowerCase().includes(term)));
+    const visible = matches.slice(0, limit);
+    const fragment = document.createDocumentFragment();
+    for (const item of visible) {
+      if (!item.row) {
+        item.name = el("strong");
+        item.row = button(null, () => {
+          browse.hidden = true;
+          back.hidden = false;
+          onOpen(item.file);
+        }, "import-recent");
+        item.row.append(item.name, el("small", item.agent + " · " +
+          date.format(item.file.lastModified) + " · " + item.id.slice(0,8) + "…" + item.id.slice(-4)));
+      }
+      item.name.textContent = item.title || item.agent + " conversation";
+      fragment.append(item.row);
+    }
+    if (!visible.length) fragment.append(el("p", files.length ? "No matching sessions." :
+      "No session files found. Choose a Codex or Claude Code history folder, or open one JSONL file below."));
+    list.replaceChildren(fragment);
+    more.hidden = matches.length <= limit;
+    status.textContent = visible.length + " of " + matches.length +
+      " · " + (pending ? "Reading titles locally…" :
+        files.length > 100 ? "Titles for the latest 100. Search all by ID." : "On this device");
+  }
+  function clear() {
+    indexer?.terminate();
+    indexer = null;
+    files = [];
+    directory.value = search.value = provider.value = "";
+    list.replaceChildren();
+    browse.hidden = back.hidden = true;
+    intro.hidden = false;
+  }
+  search.oninput = provider.onchange = () => {
+    limit = 12;
+    list.scrollTop = 0;
+    render();
+  };
+  directory.onchange = () => {
+    const selection = Array.from(directory.files);
+    clear();
+    onClear();
+    for (const f of selection) {
+      if (/(^|\/)subagents\//i.test(f.webkitRelativePath)) continue;
+      const match = /^(rollout-.*-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.jsonl$/i.exec(f.name);
+      if (!match) continue;
+      files.push({file:f, id:match[2].toLowerCase(), agent:match[1] ? "Codex" : "Claude Code", title:""});
+    }
+    files.sort((a,b) => b.file.lastModified - a.file.lastModified);
+    intro.hidden = files.length > 0;
+    browse.hidden = false;
+    limit = 12;
+    pending = !!files.length;
+    render();
+    search.focus();
+    if (!pending) return;
+    const active = indexer = new Worker("/session-import.js");
+    const finish = () => {
+      if (active !== indexer) return;
+      active.terminate();
+      pending = false;
+      render();
+    };
+    active.onerror = finish;
+    active.onmessage = ({data}) => {
+      if (active !== indexer) return;
+      for (const [i,title] of data.entries()) files[i].title = title;
+      finish();
+    };
+    active.postMessage({titles:files.slice(0,100).map(item => item.file)});
+  };
+  dialog.addEventListener("close", clear);
+  clear();
+  return {root, clear, back};
+}
+
 // Parse large logs outside the UI thread. This worker does not use the network.
 if (typeof document === "undefined") {
   self.onmessage = async ({data: file}) => {
+    if (Array.isArray(file.titles)) {
+      const titles = [];
+      for (const source of file.titles) {
+        try { titles.push(await recentTitle(source)); } catch { titles.push(""); }
+      }
+      self.postMessage(titles);
+      return;
+    }
     try {
       const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
       self.postMessage(readSessionLog(text));
@@ -104,8 +262,24 @@ function chooseSessionLog(dialog, next) {
   const status = el("small"), review = group("import-review"), summary = el("strong");
   status.setAttribute("role", "status");
   review.hidden = true;
-  body.append(el("p", "Continue a Codex or Claude Code conversation in a new session. Your original chat stays unchanged."),
-    help, picker, status, review);
+  const folder = sessionFolder(d, source => {
+    id.value = "";
+    hint.replaceChildren();
+    load(source);
+  }, () => {
+    file.value = "";
+    load(null);
+  });
+  const hasFolder = "webkitdirectory" in file;
+  folder.root.hidden = !hasFolder;
+  const intro = el("p", "Continue a Codex or Claude Code conversation in a new session. Your original chat stays unchanged.");
+  const reset = button("Choose another session", () => {
+    file.value = "";
+    load(null);
+    file.focus();
+  });
+  reset.hidden = true;
+  body.append(intro, folder.root, help, picker, reset, status, review);
   const search = el("input"), list = group("rs-import-list"), count = el("small");
   search.type = "search";
   search.placeholder = "Search the full conversation";
@@ -200,14 +374,20 @@ function chooseSessionLog(dialog, next) {
   picker.ondragover = e => e.preventDefault();
   picker.ondrop = e => {
     e.preventDefault();
-    if (e.dataTransfer.files.length === 1) load(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length === 1) { folder.clear(); load(e.dataTransfer.files[0]); }
   };
-  file.onchange = () => load(file.files[0]);
+  file.onchange = () => { folder.clear(); load(file.files[0]); };
   d.addEventListener("close", () => worker?.terminate());
   function load(source) {
     worker?.terminate();
     worker = null;
     review.hidden = true;
+    intro.hidden = help.hidden = picker.hidden = false;
+    folder.root.hidden = !hasFolder;
+    reset.hidden = true;
+    setup.hidden = true;
+    list.replaceChildren();
+    search.value = "";
     rows = [];
     error.textContent = status.textContent = "";
     if (!source) return;
@@ -237,14 +417,19 @@ function chooseSessionLog(dialog, next) {
       summary.textContent = (provider === "codex" ? "Codex" : "Claude Code") +
         " · " + rows.length + " messages · local preview";
       help.open = false;
-      review.hidden = false;
+      intro.hidden = help.hidden = picker.hidden = true;
+      const fromFolder = !folder.back.hidden;
+      folder.root.hidden = !fromFolder;
+      reset.hidden = fromFolder;
+      setup.hidden = review.hidden = false;
+      d.scrollTop = 0;
       page = Math.ceil(rows.length / size)-1;
       draw();
     };
     worker.postMessage(source);
   }
 
-  action("Continue to setup", () => {
+  const setup = action("Continue to setup", () => {
     const items = selected();
     if (!items.length) throw Error("Select at least one message to continue.");
     if (items.length > 79 || items.some(m => !m.text.trim() || m.text.length > 64000) ||
@@ -253,5 +438,6 @@ function chooseSessionLog(dialog, next) {
     const messages = items.map(({role,text}) => ({role,text}));
     return () => next({provider, messages}, "", prompt.value);
   });
+  setup.hidden = true;
   d.showModal();
 }

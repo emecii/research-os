@@ -479,9 +479,38 @@ const researchSessions = (() => {
     });
     d.showModal();
   }
+  function acceptanceGate(h) {
+    const waiting = h.dependencies.filter(dep => !dep.accepted);
+    const locked = h.ready === false;
+    const label = locked ? "Waiting for acceptance" :
+      h.branches.length ? "Prerequisites accepted" : "Ready to start";
+    const gate = group("rs-gate" + (locked ? " rs-wait" : ""), el("strong", label));
+    gate.dataset.id = h.id;
+    if (locked)
+      gate.append(el("small", waiting.length + " of " + h.dependencies.length +
+        " pending. This task unlocks when the owner accepts all prerequisites."));
+    for (const dep of h.dependencies) {
+      const caption = (dep.accepted ? "Accepted" : "Waiting") + " · Handoff #" +
+        dep.id + (dep.title ? " · " + dep.title : "");
+      if (!dep.summary) gate.append(el("small", caption));
+      else {
+        const detail = el("details");
+        detail.append(el("summary", caption + " · Shared summary"), el("p", dep.summary, "rs-plain"));
+        gate.append(detail);
+      }
+    }
+    return gate;
+  }
   function progress(h) {
     const box = group("rs-progress");
     box.dataset.id = h.id;
+    if (h.downstream_count || h.dependencies?.length) {
+      const next = h.downstream_count;
+      box.append(el("small", "Handoff #" + h.id + (next ?
+        " · " + next + (next === 1 ? " dependent task" : " dependent tasks") : "")));
+    }
+    if (h.dependencies?.length) box.append(acceptanceGate(h));
+    if (h.ready === false) return box;
     const people = (h.progress || []).filter((p) => !p.own_copy);
     if (!people.length)
       box.append(el("strong", "Not taken"), el("small",
@@ -510,6 +539,7 @@ const researchSessions = (() => {
     const { d, body, actions, close } = dialog(cp.title);
     close.textContent = "Close";
     if (handoff?.mine) body.append(progress(handoff));
+    else if (handoff?.dependencies?.length) body.append(acceptanceGate(handoff));
     body.append(
       el("small", "Research OS saved this task brief for " + cp.author + ". Downloading it saves a Markdown file. It does not start work."),
       el(
@@ -623,6 +653,18 @@ const researchSessions = (() => {
         field("note", "Review note", "textarea", "", false),
       );
       f.elements.note.placeholder = "Required when requesting changes";
+      const release = h.downstream_count > 0 && !h.released;
+      if (release) {
+        body.append(group("rs-gate",
+          el("strong", "Pass context to dependent tasks"),
+          el("span", "Accepting satisfies this prerequisite for " + h.downstream_count +
+            (h.downstream_count === 1 ? " task." : " tasks.")),
+          el("small", "Recipients · " + h.downstream_audiences.join(", ")),
+          field("shared_summary", "Summary to share on acceptance (optional)", "textarea", "", false),
+          el("small", "Only this text goes to the next collaborators and their agents. Leave it blank to share acceptance status only. The first accepted result fixes this summary for the plan."),
+        ));
+        f.elements.shared_summary.maxLength = 4000;
+      }
       for (const [decision, title] of [
         ["revise", "Request changes"],
         ["accept", "Accept contribution"],
@@ -635,6 +677,8 @@ const researchSessions = (() => {
             await api("handoffs/" + h.id + "/review", {
               contribution_id: c.id,
               decision,
+              ...(decision === "accept" && release && v.shared_summary.trim()
+                ? {shared_summary: v.shared_summary.trim()} : {}),
               note: v.note,
             });
             return async () => {
@@ -653,6 +697,12 @@ const researchSessions = (() => {
     d.showModal();
   }
   function continueButton(h, close = () => {}) {
+    if (h.ready === false) {
+      const blocked = button("Waiting for prerequisites", () => {});
+      blocked.disabled = true;
+      blocked.dataset.waiting = h.id;
+      return blocked;
+    }
     const branch = data.sessions.find((s) => s.parent?.handoff_id === h.id);
     return button(
       branch ? "Resume branch" : h.mine ? "Start my own copy" : "Continue research",
@@ -684,12 +734,13 @@ const researchSessions = (() => {
   function shared() {
     const panel = group("rs-inbox");
     const mine = inbox === "sent";
-    const items = data.handoffs.filter((h) => h.mine === mine);
+    const items = data.handoffs.filter((h) => h.mine === mine)
+      .sort((a, b) => Number(a.ready === false) - Number(b.ready === false));
     if (!items.length) {
       panel.append(el("p", mine ? "No sent tasks yet." : "No tasks have been shared with you yet.", "rs-notice"));
       return panel;
     }
-    panel.append(tag(mine ? "Sent by you" : "Available to you"));
+    panel.append(tag(mine ? "Sent by you" : "Shared with me"));
     for (const h of items) {
       const cp = h.checkpoint;
       const item = group(
@@ -700,7 +751,7 @@ const researchSessions = (() => {
           h.owner +
             " → " +
             (h.assignee || "Entire project") +
-            " · Checkpoint #" +
+            " · Handoff #" + h.id + " · Checkpoint #" +
             cp.id,
         ),
         el("p", cp.criteria || cp.markdown.slice(0, 280), "rs-plain"),
@@ -710,6 +761,7 @@ const researchSessions = (() => {
         button("View checkpoint", () => inspect(cp, h), "", "book"),
       );
       if (h.mine) item.append(progress(h));
+      else if (h.dependencies?.length) item.append(acceptanceGate(h));
       if (h.mine)
         actions.append(
           button("Original session", () => visit({ id: cp.session_id })),
@@ -1127,7 +1179,7 @@ const researchSessions = (() => {
       "note",
     );
     const pending = data.handoffs.filter((h) =>
-      !h.mine && (!h.contributions.length || h.contributions.at(-1).status === "revise"),
+      !h.mine && h.ready !== false && (!h.contributions.length || h.contributions.at(-1).status === "revise"),
     ).length;
     if (pending) {
       const counter = el("span", String(pending), "rs-count");
@@ -1200,6 +1252,15 @@ const researchSessions = (() => {
     for (const box of document.querySelectorAll(".rs-dialog[open] .rs-progress[data-id]")) {
       const h = data.handoffs.find((item) => item.mine && item.id === Number(box.dataset.id));
       if (h) box.replaceWith(progress(h));
+    }
+    for (const gate of document.querySelectorAll(".rs-dialog[open] .rs-gate[data-id]")) {
+      const h = data.handoffs.find((item) => !item.mine && item.id === Number(gate.dataset.id));
+      if (h && gate.classList.contains("rs-wait")) gate.replaceWith(acceptanceGate(h));
+    }
+    for (const blocked of document.querySelectorAll(".rs-dialog[open] [data-waiting]")) {
+      const h = data.handoffs.find(item => item.id === Number(blocked.dataset.waiting));
+      const dialog = blocked.closest("dialog");
+      if (h?.ready) blocked.replaceWith(continueButton(h, () => dialog.close()));
     }
     paint();
   }

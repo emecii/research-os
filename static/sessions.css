@@ -585,6 +585,7 @@
   bottom: 0;
   padding: 10px 0;
   background: white;
+  box-shadow: 0 26px 0 0 white, 0 -9px 12px -12px #172e3240;
 }
 
 .rs-toolbar .actions {
@@ -625,3 +626,48 @@
 .rs-import-list .rs-body:has(:checked) { border-color: var(--rs-accent); }
 .rs-import-list textarea { width: 100%; min-width: 0; }
 .rs-dialog details code { overflow-wrap: anywhere; }
+
+/* Reviewed task order and acceptance gates. */
+.rs-order, .rs-gate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--rs-tint);
+  border: 1px solid var(--rs-stroke);
+  overflow-wrap: anywhere;
+}
+.rs-order-top, .rs-order .actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.rs-order-top { justify-content: space-between; }
+.rs-order details { padding: 10px; border-radius: 8px; background: white; }
+.rs-order summary { cursor: pointer; color: var(--ink); font-size: 13px; font-weight: 600; }
+.rs-order summary small {
+  display: inline-block;
+  border-radius: 10px;
+  background: var(--rs-tint);
+  color: var(--rs-accent);
+  padding: 2px 8px;
+  margin-left: 6px;
+}
+.rs-order details[open] > small { display: block; margin-block: 9px; }
+.rs-order input:disabled + span { color: var(--muted); }
+.rs-order .rs-check:has(input:disabled) { cursor: not-allowed; }
+.rs-gate small, .rs-gate p { line-height: 1.5; }
+.rs-gate details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.rs-gate .rs-plain { margin-top: 6px; }
+.rs-gate.rs-wait, .rs-order summary .rs-wait {
+  color: #724917;
+  background: #fff6e7;
+  border-color: #f6dfba;
+}
+.rs-gate.rs-wait strong { color: #724917; }
+.rs-progress:has(.rs-gate) { padding: 0; background: transparent; }
+.rs-progress:has(.rs-gate) .rs-person { padding: 8px; }

@@ -62,6 +62,89 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
   const counter = el("strong");
   const drafts = new Map();
   const chosen = new Set();
+  // Reference drafts, not positions. Reordering or deselecting a task must never
+  // silently redirect a dependency to a different recipient.
+  const prerequisites = new Map();
+  let refreshPlan = () => {};
+  function needs(task) {
+    if (!prerequisites.has(task)) prerequisites.set(task, new Set());
+    return prerequisites.get(task);
+  }
+  function predecessors(task, ordered) {
+    return ordered.flatMap((candidate, index) => needs(task).has(candidate) ? [index + 1] : []);
+  }
+  function planner() {
+    const ordered = [...chosen];
+    const root = group("rs-order");
+    const totals = el("small");
+    totals.setAttribute("aria-live", "polite");
+    const preset = (chain) => {
+      ordered.forEach((task, i) => {
+        needs(task).clear();
+        if (chain && i) needs(task).add(ordered[i - 1]);
+      });
+      refreshPlan();
+    };
+    root.append(
+      group("rs-order-top", el("strong", "Execution order"), totals),
+      el("small", "Tasks can start together. Choose prerequisites to wait for accepted results. Approval unlocks a task for pickup without starting an agent."),
+      group("actions", button("All in parallel", () => preset(false)),
+        button("One at a time", () => preset(true))),
+    );
+    const selectors = [], rows = [];
+    function reaches(start, target, seen = new Set()) {
+      if (start === target) return true;
+      if (seen.has(start)) return false;
+      seen.add(start);
+      return [...needs(start)].some(t => reaches(t, target, seen));
+    }
+    ordered.forEach((task, i) => {
+      const row = el("details"), summary = el("summary");
+      const name = el("span"), state = el("small");
+      summary.append(name, state);
+      row.append(summary, el("small", "Wait for acceptance of every checked task. Options that create a cycle are disabled."));
+      for (const [j, candidate] of ordered.entries()) {
+        if (i === j) continue;
+        const label = el("label", null, "rs-check");
+        const input = el("input"), title = el("span");
+        input.type = "checkbox";
+        input.value = j + 1;
+        input.onchange = () => {
+          if (input.checked) needs(task).add(candidate);
+          else needs(task).delete(candidate);
+          refreshPlan();
+        };
+        selectors.push({ task, candidate, j, input, title });
+        label.append(input, title);
+        row.append(label);
+      }
+      rows.push({ task, i, name, state });
+      root.append(row);
+    });
+    const caption = (task, i) => {
+      const title = compact(task.title || "Untitled", 72);
+      const sourceNumber = title.match(/^Task\s*#?(\d+)\b/i);
+      return Number(sourceNumber?.[1]) === i + 1 ? title : (i + 1) + " · " + title;
+    };
+    refreshPlan = () => {
+      let ready = 0;
+      for (const { task, i, name, state } of rows) {
+        name.textContent = caption(task, i);
+        const before = predecessors(task, ordered);
+        state.textContent = before.length ? "After " + before.join(", ") : "Ready now";
+        state.className = before.length ? "rs-wait" : "";
+        if (!before.length) ready++;
+      }
+      totals.textContent = ready + " ready now · " + (ordered.length - ready) + " waiting";
+      for (const { task, candidate, j, input, title } of selectors) {
+        input.checked = needs(task).has(candidate);
+        input.disabled = !input.checked && reaches(candidate, task);
+        title.textContent = caption(candidate, j);
+      }
+    };
+    refreshPlan();
+    return root;
+  }
   const recipients = [
     ["", "Choose a collaborator"],
     ...members.filter((m) => m.id !== session.owner).map((m) => [m.id, m.name + " · #" + m.id]),
@@ -81,7 +164,9 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
       const title = taskHeading.test(line) ? line : line.match(/^\*\*(.+?)\*\*/)?.[1] || line.split(/\s+—\s+|:\s+/)[0];
       const criteria = brief.match(/(?:^|\n)\s*(?:[-*] )?\**(?:success criteria|deliverables?|acceptance criteria)\**:\**\s*([\s\S]+)/i);
       drafts.set(key, {
-        message_id: m.id, title: compact(title.replace(/\*\*/g, ""), 120), brief,
+        message_id: m.id, title: compact(title.replace(/\*\*/g, ""), 120),
+        brief: taskHeading.test(line) && brief.startsWith(line + "\n\n") &&
+          line.length <= 120 ? brief.slice(line.length).trim() || brief : brief,
         criteria: criteria?.[1]?.trim().slice(0, 8000) ||
           "Return the requested work with supporting evidence, limitations and any unresolved questions.",
         assignee_id: "",
@@ -111,7 +196,11 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
           return;
         }
         if (input.checked) chosen.add(draft);
-        else chosen.delete(draft);
+        else {
+          chosen.delete(draft);
+          prerequisites.delete(draft);
+          for (const links of prerequisites.values()) links.delete(draft);
+        }
         count();
       };
       const row = el("label", null, "rs-check");
@@ -142,7 +231,10 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
       const control = box.querySelector("input,textarea,select");
       if (limit) control.maxLength = limit;
       if (name === "criteria") control.rows = 2;
-      control.oninput = () => { draft[name] = control.value; };
+      control.oninput = () => {
+        draft[name] = control.value;
+        if (name === "title") refreshPlan();
+      };
       card.append(box);
     }
     // Copy context into the editable brief so removing a sentence really removes it.
@@ -191,7 +283,9 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     editor.hidden = back.hidden = send.hidden = !review;
     if (review) {
       editor.replaceChildren(
-        el("p", "Each recipient gets only their task below. No original messages, files or other tasks are attached.", "rs-notice"),
+        ...(chosen.size > 1 ? [planner()] : []),
+        el("p", "Each recipient gets the brief below. No original chat or files are attached." +
+          (chosen.size > 1 ? " Dependent tasks see prerequisite IDs and acceptance status. You can share a separate summary at review." : ""), "rs-notice"),
         ...Array.from(chosen, edit),
       );
       send.textContent = chosen.size === 1 ? "Publish task" : "Publish " + chosen.size + " tasks";
@@ -210,7 +304,8 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     const tasks = Array.from(chosen, (task) => {
       if (!task.assignee_id) throw Error("Choose a recipient for each task.");
       if (task.brief.length > 24000) throw Error("Shorten the brief to 24,000 characters.");
-      return { ...task, assignee_id: task.assignee_id === "project" ? "project" : Number(task.assignee_id) };
+      const before = predecessors(task, [...chosen]);
+      return { ...task, ...(before.length ? {depends_on: before} : {}), assignee_id: task.assignee_id === "project" ? "project" : Number(task.assignee_id) };
     });
     const payload = JSON.stringify(tasks);
     if (previous !== payload) key = crypto.randomUUID();

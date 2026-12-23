@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import handoffs
 import sessions
 from lab_access import Problem, authorized, issue, revoke
 from server import tasks
@@ -114,6 +115,144 @@ class Handoffs(unittest.TestCase):
             self.assertNotIn(other["brief"], content)
             self.assertNotIn("Private", content)
             self.assertNotIn("Established for", content)
+
+    def plan(self, *dependencies):
+        return dict(
+            session_id=self.parent,
+            request_key="plan",
+            tasks=[
+                dict(
+                    message_id=2, title=f"Restricted task {i}", brief=f"Private brief {i}",
+                    criteria=f"Private criteria {i}", assignee_id=self.members["Kim"],
+                    depends_on=deps,
+                )
+                for i, deps in enumerate(dependencies, 1)
+            ],
+        )
+
+    def test_plan_rejects_bad_edges_without_saving_and_supports_forward_references(self):
+        for bad in (None, "2", 2, {}, [False], [2.0], [[2]], [2, 2], [0], [-1], [4], [1]):
+            self.denied(400, "handoffs/delegate", self.plan(bad, [], []))
+        self.denied(400, "handoffs/delegate", self.plan([2], [3], [1]))
+        self.denied(400, "handoffs/delegate", self.plan([], [3], [2]))
+        self.assertEqual(self.call("handoffs")["handoffs"], [])
+        self.assertEqual(len(self.call("handoffs")["checkpoints"]), 1)
+        data = self.plan([2, 3], [], [2])
+        ids = self.call("handoffs/delegate", data)
+        self.assertEqual(ids, self.call("handoffs/delegate", data))
+        self.denied(409, "handoffs/delegate", self.plan([2], [], [2]))
+        views = {h["id"]: h for h in self.call("handoffs")["handoffs"]}
+        self.assertEqual(len(views), 3)
+        self.assertEqual([views[i]["ready"] for i in ids], [False, True, False])
+        self.assertEqual(views[ids[1]]["downstream_count"], 2)
+        self.assertEqual([d["id"] for d in views[ids[0]]["dependencies"]], ids[1:])
+        self.assertEqual(views[ids[0]]["dependencies"][0]["title"], "Restricted task 2")
+        # Re-publishing a checkpoint cannot bypass /continue on a blocked handoff.
+        self.denied(409, "handoffs", {"checkpoint_id": views[ids[0]]["checkpoint"]["id"]})
+
+    def test_parallel_plan_requires_all_acceptances_and_only_releases_reviewed_excerpts(self):
+        data = self.plan([], [], [1, 2])
+        data["tasks"][2]["assignee_id"] = self.members["Lee"]
+        # Global IDs deliberately differ from task positions.
+        self.publish("Kim")
+        a, b, final = self.call("handoffs/delegate", data)
+        self.assertNotEqual(a, 1)
+        final_route = f"handoffs/{final}/continue"
+
+        def recipient():
+            handoff, = self.call("handoffs", as_user="Lee")["handoffs"]
+            return handoff
+
+        def source_status():
+            with authorized(self.db, self.auth["Lead"]) as (db, actor):
+                row = sessions.owned(db, actor, self.parent)
+                tasks = handoffs.session_progress(db, row)["tasks"]
+                return next(t for t in tasks if t["id"] == final)
+
+        self.assertFalse(recipient()["ready"])
+        self.assertEqual(source_status()["waiting_for"], [a, b])
+        self.assertEqual(self.call("handoffs", as_user="Away")["handoffs"], [])
+        for who in ("Lead", "Lee"):
+            self.denied(409, final_route, dict(CLAUDE, prompt="Do not start"), who)
+        self.denied(404, final_route, CLAUDE, "Kim")
+        self.denied(404, f"handoffs/{a}/continue", CLAUDE, "Lee")
+        self.assertEqual(self.call("sessions", as_user="Lee")["sessions"], [])
+        branches = {
+            i: self.call(f"handoffs/{i}/continue", CLAUDE, "Kim")["id"] for i in (a, b)
+        }
+        submission = dict(session_id=branches[a], summary="Private proposal A", files=["research.md"])
+        self.call(f"handoffs/{a}/progress", {"note": "Private progress"}, "Kim")
+        self.denied(400, f"handoffs/{a}/submit", dict(submission, shared_summary="Bypass"), "Kim")
+        view = self.call(f"handoffs/{a}/submit", submission, "Kim")
+        self.assertEqual(view["downstream_audiences"], [])
+        self.assertEqual(view["downstream_count"], 0)
+        first = view["contributions"][0]["id"]
+        review = dict(contribution_id=first, decision="accept", note="Private review")
+        self.denied(403, f"handoffs/{a}/review", review, "Kim")
+        self.denied(400, f"handoffs/{a}/review", dict(review, shared_summary="x" * 4001))
+        self.denied(400, f"handoffs/{a}/review",
+                    dict(review, decision="revise", shared_summary="Premature release"))
+        self.assertFalse(recipient()["ready"])
+        accepted = self.call(f"handoffs/{a}/review", dict(review, shared_summary="Safe A"))
+        self.assertTrue(accepted["released"])
+        self.assertEqual(accepted["downstream_audiences"], [f"Lee · #{self.members['Lee']}"])
+        self.assertEqual(recipient()["dependencies"], [
+            {"id": a, "accepted": True, "summary": "Safe A"},
+            {"id": b, "accepted": False, "summary": ""},
+        ])
+        self.assertEqual(source_status()["waiting_for"], [b])
+        self.denied(409, final_route, CLAUDE, "Lee")
+
+        # A change request, then a resubmission, must not release the gate early.
+        submit_b = dict(session_id=branches[b], summary="Private proposal B")
+        for decision in ("revise", "accept"):
+            result = self.call(f"handoffs/{b}/submit", submit_b, "Kim")
+            self.denied(409, final_route, CLAUDE, "Lee")
+            self.call(f"handoffs/{b}/review", dict(
+                contribution_id=result["contributions"][-1]["id"],
+                decision=decision, note="Private review",
+            ))
+        self.assertTrue(recipient()["ready"])
+        self.assertEqual(source_status()["waiting_for"], [])
+        self.assertEqual(source_status()["depends_on"], [a, b])
+        self.assertTrue(source_status()["ready"])
+        branch = self.call(final_route, dict(CLAUDE, prompt="Synthesize"), "Lee")
+        self.assertEqual(self.call(final_route, CLAUDE, "Lee")["id"], branch["id"])
+        files = {f["name"]: f["content"] for f in branch["files"]}
+        self.assertEqual(set(files), {"research.md", "prerequisites.md"})
+        self.assertIn("Safe A", files["prerequisites.md"])
+        self.assertIn("Accepted without a shared summary", files["prerequisites.md"])
+        key = self.call(f"sessions/{branch['id']}/key", {}, "Lee")["token"]
+        job = tasks(self.db, f"/api/sessions/{branch['id']}/poll", {}, "Bearer " + key, True)["job"]
+        self.assertIn("Safe A", job["prompt"])
+        visible = json.dumps([recipient(), branch, job["prompt"]])
+        for private in ("Private proposal", "Private progress", "Private review", "Private brief 1",
+                        "Restricted task 2", "Private criteria 2", "Kim", "proof.tex", "notes.md"):
+            self.assertNotIn(private, visible)
+
+    def test_open_plan_pins_first_accepted_release_for_every_later_branch(self):
+        data = self.plan([], [1])
+        for item in data["tasks"]:
+            item["assignee_id"] = "project"
+        start, final = self.call("handoffs/delegate", data)
+        route = f"handoffs/{start}"
+        self.assertEqual(self.call("handoffs")["handoffs"][-1]["downstream_audiences"],
+                         ["Anyone in the project"])
+        for i, collaborator in enumerate(("Kim", "Lee")):
+            branch = self.call(route + "/continue", CLAUDE, collaborator)
+            view = self.call(route + "/submit", dict(
+                session_id=branch["id"], summary=f"Private {collaborator} result"
+            ), collaborator)
+            cid = view["contributions"][0]["id"]
+            decision = dict(contribution_id=cid, decision="accept")
+            if i == 0:
+                decision["shared_summary"] = "Original release"
+            else:
+                self.denied(400, route + "/review", dict(decision, shared_summary="Replacement"))
+            self.call(route + "/review", decision)
+            child = self.call(f"handoffs/{final}/continue", CLAUDE, collaborator)
+            self.assertIn("Original release", child["files"][-1]["content"])
+        self.assertEqual(len(self.call("handoffs")["handoffs"][-1]["contributions"]), 2)
 
     def test_owner_progress_snapshot_is_private_and_distinguishes_pickup(self):
         route = self.publish()
