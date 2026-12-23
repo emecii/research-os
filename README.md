@@ -16,6 +16,14 @@ Use the website if you have a lab token. The GitHub link requires access to this
 
 Use public examples and leave experiment permissions off for the first test. Your provider account covers usage. The app needs an internet connection. Quitting stops app-managed agents.
 
+## Continue an existing Codex or Claude Code conversation
+
+In **Research sessions → Import session**, choose one local `.jsonl` file. On Mac, press **Command–Shift–G** in the file chooser and enter `~/.codex/sessions/` for Codex or `~/.claude/projects/` for Claude Code. Open the date or project folder and choose a conversation.
+
+Review the text locally, check the messages to keep and edit out anything sensitive. Select **Continue to setup**, choose either agent and enter a follow-up question. **Import session** saves a new conversation in your lab account. Leave the question blank to review or delegate before asking the agent to run.
+
+This copies selected text once. Your original thread, local files, tool state, provider login and attachments stay on your device. Check the preview for secrets or quoted content. The importer supports common JSONL formats up to 64 MiB and shows up to 80 recent messages. [Import limits and privacy](docs/sessions.md#importing-a-conversation)
+
 ## Project overview
 
 An internal research board for delegating CPU tasks to local workers and reviewing evidence. Choose a local demo or an authenticated shared lab. This pilot supports CPU research on public or synthetic data.

@@ -9,6 +9,12 @@ Use separate lab accounts. Each participant needs Python 3.11+ and their chosen 
 5. As collaborator, open **Shared with me → Continue research**. Select Claude, enter a prompt, **Start branch**, then connect your own runner as in step 2. The branch starts with the pinned brief, selected transcript and files. Later edits to the original session do not change this checkpoint.
 6. Choose **Submit contribution**. Summarize the result and select files for review. The professor can **Review contribution**, ask for changes or accept. Accepted files retain provenance and the original workspace is preserved.
 
+## Importing a conversation
+
+Choose **Import session** and select a local Codex rollout or Claude Code session JSONL. The browser reads the file locally, skips tool events and reasoning blocks, and displays recognized conversation text. Review each selection for sensitive content, including material quoted in a reply. Text may include abandoned branches or prior instructions. Nothing is selected by default. The importer does not recover a native thread or sync later changes.
+
+The preview accepts one file up to 64 MiB, showing the newest 80 recognized messages. Each selected message can contain up to 64,000 characters, with 120,000 total. A first follow-up shares the 80-message, 128,000-character context budget. The API also limits requests to 512 KiB. Start a new session with a smaller selection if needed. Original authorship is unverified. Imported messages carry a source label, and normal conversation, delegation and file-sharing rules apply after import.
+
 ## Turn a discussion into assignments
 
 On a saved message, choose **Delegate from here**. Highlight a passage first to use just those words. You can also open **Delegate → Choose tasks from conversation** and switch between messages. Numbered Markdown task headings such as `## Task 1 — Literature search` take priority. Each task keeps its nested lists, tables and deliverables up to the next peer or higher heading. Without numbered task headings, the picker looks for top-level lists or heading sections. It offers a whole message for unstructured prose. It makes no provider call and does not infer dependencies.

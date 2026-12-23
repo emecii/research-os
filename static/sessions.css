@@ -481,3 +481,19 @@
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
+.rs-import-list {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.rs-import-list .rs-body {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.rs-import-list .rs-body:has(:checked) { border-color: var(--rs-accent); }
+.rs-import-list textarea { width: 100%; min-width: 0; }
+.rs-dialog details code { overflow-wrap: anywhere; }

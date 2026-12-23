@@ -51,6 +51,38 @@ class SessionTests(unittest.TestCase):
     def current(self):
         return next(s for s in self.call()["sessions"] if s["id"] == self.sid)
 
+    def test_import_is_private_idle_and_available_to_next_provider(self):
+        imported = {"provider": "claude", "messages": [
+            {"role": "user", "text": "Check the special case"},
+            {"role": "assistant", "text": "N=4 holds"},
+        ]}
+        row = self.call(data=dict(CONFIG, imported=imported))
+        self.assertEqual(row["status"], "idle")
+        self.assertEqual(row["messages"][1]["imported_from"], "claude")
+        self.assertFalse(self.call(who="Author")["sessions"])
+        sid = row["id"]
+        self.auth["New"] = self.action("key", sid=sid)["token"]
+        self.assertIsNone(self.action("poll", "New", sid=sid)["job"])
+        self.action("send", sid=sid, text="Prove it for N")
+        job = self.action("poll", "New", sid=sid)["job"]
+        self.assertEqual(job["harness"], "codex")
+        self.assertIn("N=4 holds", job["prompt"])
+        self.assertIn("Prove it for N", job["prompt"])
+        self.assertIn("imported_from", job["prompt"])
+        self.action("finish", "New", sid=sid, lease=job["lease"], text="Follow-up", done=True)
+        saved = next(s for s in self.call()["sessions"] if s["id"] == sid)
+        self.assertEqual(len(saved["messages"]), 4)
+        self.assertNotIn("imported_from", saved["messages"][-1])
+
+    def test_reject_unsafe_imports_before_saving(self):
+        msg = {"role": "assistant", "text": "hello"}
+        for messages in [[], [dict(msg, role="system")], [dict(msg, tool_call={})],
+                         [dict(msg, role="tool")], [dict(msg, id=3)], [msg] * 81,
+                         [dict(msg, text="a" * 64000)] * 2, [None]]:
+            with self.assertRaises(Problem):
+                self.call(data=dict(CONFIG, imported={"provider": "codex", "messages": messages}))
+        self.assertEqual(len(self.call()["sessions"]), 1)
+
     def test_owner_bound_access_and_scope(self):
         for who in ("Author", "Other"):
             self.assertEqual([], self.call(who=who)["sessions"])

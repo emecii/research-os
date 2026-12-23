@@ -113,9 +113,9 @@ const researchSessions = (() => {
     if (data.sessions.some((s) => s.id === session.id)) paint();
     else await refresh(true);
   }
-  function start(handoff) {
+  function start(handoff, imported) {
     const { body, action, d, f } = dialog(
-      handoff ? "Continue research" : "New research",
+      handoff ? "Continue research" : imported ? "Continue imported session" : "New research",
     );
     if (handoff)
       body.append(
@@ -129,7 +129,12 @@ const researchSessions = (() => {
         ),
       );
     else body.append(field("title", "Research title"));
-    const harness = handoff ? "claude" : "codex";
+    const harness = handoff ? "claude" : imported?.provider || "codex";
+    if (imported) {
+      f.elements.title.value = "Imported " + titleOf[harness] + " session";
+      body.append(el("small", imported.messages.length + " selected messages from " + titleOf[harness] +
+        ". Choose the agent for your next turn. Leave the question blank to save without sending a prompt."));
+    }
     body.append(
       group(
         "rs-pair",
@@ -138,7 +143,7 @@ const researchSessions = (() => {
           "model",
           "Model ID",
           "text",
-          handoff ? "sonnet" : "gpt-6.3-astra",
+          harness === "claude" ? "sonnet" : "gpt-6.3-astra",
         ),
       ),
       field(
@@ -180,7 +185,15 @@ const researchSessions = (() => {
     };
     fields.mode.onchange();
     const launch = desktopLaunch.configure(body, fields);
-    action(handoff ? "Start branch" : "Start research", async (v) => {
+    action(handoff ? "Start branch" : imported ? "Import session" : "Start research", async (v) => {
+      if (imported) {
+        v.imported = imported;
+        if (v.prompt.trim() && imported.messages.length >= 80)
+          throw Error("Save without a follow-up, or select at most 79 messages to include a new question.");
+        if (new Blob([JSON.stringify(v)]).size > 512 * 1024 ||
+            imported.messages.reduce((n,m) => n + m.text.length, v.prompt.length) > 128000)
+          throw Error("Your selection and question are too long. Shorten the question or import fewer messages.");
+      }
       if (v.mode === "interactive") delete v.turns;
       else v.turns = Number(v.turns);
       if (!v.prompt.trim()) delete v.prompt;
@@ -931,7 +944,9 @@ const researchSessions = (() => {
       header.append(
         el(
           "strong",
-          m.role === "user"
+          m.imported_from
+            ? (m.role === "user" ? "You" : titleOf[m.imported_from]) + " · imported"
+            : m.role === "user"
             ? "You"
             : m.role === "assistant"
               ? nameOf(s)
@@ -941,7 +956,7 @@ const researchSessions = (() => {
       if (controls) {
         entry.setAttribute("aria-busy", "true");
         header.append(...controls);
-      } else header.append(el("time", date(m.at)));
+      } else if (!m.imported_from) header.append(el("time", date(m.at)));
       entry.append(
         header,
         m.role === "assistant" ? readableReply(m.text) : text(m.text),
@@ -1071,6 +1086,7 @@ const researchSessions = (() => {
         "actions",
         sharedButton,
         sentButton,
+        button("Import session", () => chooseSessionLog(dialog, log => start(null, log))),
         ...(macBrowser && token ? [button("Download for Mac", macGuide)] : []),
         button("New research", () => start(), "primary", "plus"),
       ),
