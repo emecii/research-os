@@ -21,9 +21,15 @@ desktop/build.sh
 open ".runs/Research OS.app"
 ```
 
-The build creates an ad hoc signed binary for the Mac's current CPU architecture. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
+The build creates an ad hoc signed binary for Intel and Apple silicon. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
 
 The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
+
+## Release packaging
+
+Use `desktop/package.sh preview` for the explicitly labeled ad hoc lab preview. The shared gateway serves only `downloads/Research-OS-preview.zip` to authenticated lab leads and researchers. Keep the archive outside the static directory.
+
+For a Developer ID release, install the signing identity and its private key in Keychain. Store the notary profile locally with `xcrun notarytool store-credentials ResearchOS`. Set `DEVELOPER_ID` to the full Developer ID Application identity and run `desktop/package.sh`. The script checks Apple acceptance, staples the ticket, and verifies the extracted app with Gatekeeper before writing `.runs/Research-OS-notarized.zip`. Publish that release separately and update the preview labels only after testing.
 
 ## Trust boundary
 

@@ -1071,6 +1071,7 @@ const researchSessions = (() => {
         "actions",
         sharedButton,
         sentButton,
+        ...(macBrowser && token ? [button("Download for Mac", macGuide)] : []),
         button("New research", () => start(), "primary", "plus"),
       ),
     );

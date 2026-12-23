@@ -1,5 +1,23 @@
 # Research OS
 
+## Professor quick start · Research OS for Mac
+
+[Open the lab website](https://107.170.16.15/?view=sessions) · [Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.10.0/Research-OS-preview.zip)
+
+Use the website if you have a lab token. The GitHub link requires access to this private repository. The app connects to the shared pilot and runs your chosen agent on your Mac.
+
+1. **Prepare your Mac.** Use macOS 13 or newer on Intel or Apple silicon. Install Python 3.11+ and sign in to Codex CLI or Claude Code. Ask your lab lead for a personal access token.
+2. **Download.** On the lab website, choose **Download for Mac**, sign in and select **Download preview ZIP**. If already signed in, use **Research sessions → Download for Mac**.
+3. **Install.** Unzip the file, drag **Research OS** into Applications and open it. Sign in again with your lab token. Use **Research → Local agents** to check Python and your agent.
+4. **Try one question.** Select **New research**, choose your agent and leave **Start on this Mac** enabled. Ask “Why do the first four odd numbers sum to 16? Suggest two ways to prove the general case, each under its own numbered Task heading.” Choose **Start research** and approve chat access. Keep the app open.
+5. **Preview a handoff.** Click **Delegate from here** on the reply. Review the tasks, then close the preview or assign one to a colleague. Track published tasks in **Sent by you**.
+
+**Pilot limitation.** This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings. In the browser, start a session and choose **Connect agent → Desktop companion · macOS**. Download `agent.pyz`, generate a companion key, open Terminal, run `cd ~/Downloads` and run the displayed command. Paste the key only at the hidden prompt. [Full companion instructions](docs/experiments.md)
+
+Use public examples and leave experiment permissions off for the first test. Your provider account covers usage. The app needs an internet connection. Quitting stops app-managed agents.
+
+## Project overview
+
 An internal research board for delegating CPU tasks to local workers and reviewing evidence. Choose a local demo or an authenticated shared lab. This pilot supports CPU research on public or synthetic data.
 
 [Research OS for Mac](desktop/README.md) · [Start a Codex session and hand it to a Claude collaborator](docs/sessions.md) · [Connect a desktop companion and reproduce experiments](docs/experiments.md)

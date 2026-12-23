@@ -22,7 +22,10 @@ PY
 mkdir "$stage/ResearchOS.iconset"
 swift desktop/icon.swift "$stage/ResearchOS.iconset"
 iconutil -c icns -o "$app/Contents/Resources/ResearchOS.icns" "$stage/ResearchOS.iconset"
-swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O desktop/main.swift -o "$app/Contents/MacOS/ResearchOS"
+for arch in arm64 x86_64; do
+  swiftc -swift-version 5 -target "$arch-apple-macosx13.0" -O desktop/main.swift -o "$stage/$arch"
+done
+lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/ResearchOS"
 codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
 if [[ -e "$out" ]]; then mv "$out" "$stage/previous.app"; fi

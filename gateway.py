@@ -49,6 +49,17 @@ def application(path, origin):
         ):
             raise server.Problem(403, "Invalid request origin or headers")
         route = request.url.path
+        if route == "/api/mac-preview" and request.method == "GET":
+            actor = await run_in_threadpool(
+                server.tasks, path, "/api/session",
+                authorization=request.headers.get("authorization"), shared=True,
+            )
+            if actor["role"] not in ("lead", "researcher") or actor.get("scope"):
+                raise server.Problem(403, "Use your personal lab access token")
+            archive = server.STATIC.parent / "downloads" / "Research-OS-preview.zip"
+            if not archive.is_file():
+                raise server.Problem(404, "Mac preview unavailable")
+            return FileResponse(archive, media_type="application/zip", filename=archive.name)
         if route == "/agent.pyz" and request.method == "GET":
             from pairing import runner
 

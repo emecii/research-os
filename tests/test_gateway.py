@@ -1,5 +1,7 @@
 import importlib.util
 import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 
 import lab_access
@@ -24,8 +26,25 @@ class GatewayTests(unittest.TestCase):
                 self.assertTrue(c.get("/healthz").json()["ready"])
                 self.assertIn("Research OS", c.get("/").text)
                 self.assertEqual(c.get("/api/tasks").status_code, 401)
+                self.assertEqual(c.get("/api/mac-preview").status_code, 401)
                 c.headers.update({"Authorization": "Bearer " + token})
                 self.assertEqual(c.get("/api/session").json()["project"], "abc")
+                with patch("server.STATIC", Path(tmp) / "static"):
+                    self.assertEqual(c.get("/api/mac-preview").status_code, 404)
+                    directory = Path(tmp) / "downloads"
+                    directory.mkdir()
+                    archive = directory / "Research-OS-preview.zip"
+                    archive.write_bytes(b"test archive")
+                    self.assertEqual(c.get("/downloads/" + archive.name).status_code, 404)
+                    result = c.get("/api/mac-preview")
+                    self.assertEqual(result.content, archive.read_bytes())
+                    self.assertEqual(result.headers["content-type"], "application/zip")
+                    self.assertIn("attachment", result.headers["content-disposition"])
+                    self.assertEqual(result.headers["cache-control"], "no-store")
+                    worker = lab_access.issue(path, "abc", "Test worker", "worker")
+                    self.assertEqual(c.get("/api/mac-preview", headers={
+                        "Authorization": "Bearer " + worker
+                    }).status_code, 403)
                 for header in ("origin", "host"):
                     self.assertEqual(
                         c.get("/api/tasks", headers={header: "foreign"}).status_code,

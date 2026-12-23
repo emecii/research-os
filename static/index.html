@@ -77,10 +77,29 @@
           /></label>
           <div class="error" role="alert"></div>
           <button class="primary">Sign in</button>
+          <button id="mac-entry" type="button" hidden>Download for Mac</button>
+          <small id="mac-hint" hidden>Sign in with your lab token to get the Mac preview.</small>
         </form>
         <button id="retry" hidden>Retry connection</button>
       </section>
     </div>
+    <dialog id="mac-guide" aria-labelledby="mac-title">
+      <h2 id="mac-title">Research OS for Mac</h2>
+      <p>Professor quick start · macOS 13 or later · Apple silicon and Intel</p>
+      <p><strong>Lab preview.</strong> This build has no Apple Developer ID signature or notarization. If macOS blocks it, keep your security settings and use the browser instructions below.</p>
+      <ol>
+        <li>Install Python 3.11 or newer and sign in to Codex CLI or Claude Code on your Mac.</li>
+        <li>Unzip the download, drag Research OS to Applications and open it. Sign in with your lab token.</li>
+        <li>Check <strong>Research → Local agents</strong>. Choose <strong>New research</strong>, select your agent and leave <strong>Start on this Mac</strong> enabled.</li>
+        <li>Ask “Why do the first four odd numbers sum to 16? Suggest two ways to prove the general case.” Click <strong>Start research</strong> and approve chat access.</li>
+      </ol>
+      <details><summary>Use your browser instead</summary>
+        <p>Open Research sessions → New research and submit your question. Choose Connect agent → Desktop companion · macOS. Download agent.pyz and generate a companion key. In Terminal, run <code>cd ~/Downloads</code>, then the command shown. Paste the key only at the private prompt.</p>
+      </details>
+      <p>Use public examples only. Requests use your own provider account. Keep the app open during research.</p>
+      <div class="error" role="alert"></div>
+      <div class="actions"><button id="mac-close">Close</button><button id="mac-save" class="primary">Download preview ZIP</button></div>
+    </dialog>
     <div id="app" hidden>
       <aside>
         <div class="brand">

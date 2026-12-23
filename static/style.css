@@ -693,6 +693,12 @@ dialog p {
 .auth .brand {
   margin-bottom: 28px;
 }
+#mac-guide li { margin-bottom: 10px; line-height: 1.5; }
+#mac-guide ol { padding-left: 22px; }
+#mac-guide summary { cursor: pointer; font-weight: 600; }
+#mac-guide .actions { flex-wrap: wrap; justify-content: flex-end; }
+#mac-entry { width: 100%; margin-top: 8px; }
+#mac-hint { display: block; margin-top: 8px; }
 .auth h1 {
   font-size: 24px;
 }

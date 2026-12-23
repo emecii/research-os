@@ -140,6 +140,41 @@ async function api(path, body) {
   if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
 }
+const macBrowser = !window.webkit?.messageHandlers?.researchOS;
+let showMacAfterLogin = false;
+$("#mac-entry").hidden = !macBrowser;
+$("#mac-entry").onclick = () => {
+  showMacAfterLogin = true;
+  $("#mac-hint").hidden = false;
+  $("#token").focus();
+};
+function macGuide() {
+  $("#mac-guide .error").textContent = "";
+  $("#mac-guide").showModal();
+}
+$("#mac-close").onclick = () => $("#mac-guide").close();
+$("#mac-save").onclick = async () => {
+  const save = $("#mac-save");
+  save.disabled = true;
+  try {
+    const res = await fetch("/api/mac-preview", {
+      headers: {Authorization: "Bearer " + token}, redirect: "error", cache: "no-store",
+    });
+    if (!res.ok || res.headers.get("Content-Type") !== "application/zip")
+      throw new Error(res.status === 401 ? "Please sign in again." : "Download unavailable. Try the browser instructions above.");
+    const link = el("a");
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = "Research-OS-preview.zip";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  } catch (error) {
+    $("#mac-guide .error").textContent = error.message;
+  } finally {
+    save.disabled = false;
+  }
+};
 async function connect() {
   $("#retry").hidden = true;
   try {
@@ -161,6 +196,10 @@ async function connect() {
     $("#entry").hidden = true;
     $("#token").value = "";
     await refresh(true);
+    if (showMacAfterLogin && canWrite()) {
+      showMacAfterLogin = false;
+      macGuide();
+    }
   } catch (e) {
     if (!$("#login").hidden) {
       $("#login .error").textContent = e.message;
