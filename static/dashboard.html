@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#132f31">
+  <title>Research OS · Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/session-tools.css">
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/cloud.css">
+  <script defer src="/markdown-it.min.js"></script>
+  <script defer src="/katex.min.js"></script>
+  <script defer src="/research-text.js"></script>
+  <script defer src="/cloud.js"></script>
+  <script defer src="/dashboard.js"></script>
+</head>
+<body class="web-results">
+  <div class="web-bar">
+    <div class="web-inner">
+      <div class="web-mark"><svg aria-hidden="true" viewBox="0 0 36 36"><g fill="none" stroke="currentColor" stroke-width="2.3"><ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(-45 18 18)"/><ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(45 18 18)"/></g><circle cx="18" cy="18" r="3" fill="currentColor"/></svg>Research OS</div>
+      <span id="lab">Dashboard</span>
+      <span id="identity" hidden></span>
+      <button id="logout" hidden>Sign out</button>
+    </div>
+  </div>
+  <main>
+    <div id="web-status" role="status">Opening your dashboard…</div>
+    <section id="welcome" hidden>
+      <div class="web-cover">
+        <p class="web-kicker">RESEARCH OS &nbsp; / &nbsp; CLOUD</p>
+        <h1>Follow your research<br>from anywhere.</h1>
+        <p>See what’s ready for review, read accepted findings and download reports. Start or continue research in the Mac app.</p>
+        <svg viewBox="0 0 410 100" aria-hidden="true">
+          <g stroke="#9edcc7" stroke-width="2" fill="none">
+            <path d="M10 17H77C127 17 118 50 169 50H395M10 83H77C127 83 118 50 169 50"/>
+            <path d="M10 50H165" stroke-dasharray="4 5"/>
+          </g>
+          <g fill="#153638" stroke="#a1e5c3" stroke-width="3">
+            <circle cx="10" cy="17" r="6"/><circle cx="10" cy="50" r="6"/><circle cx="10" cy="83" r="6"/>
+            <circle cx="190" cy="50" r="9"/><circle cx="300" cy="50" r="9"/>
+            <circle cx="392" cy="50" r="12" fill="#a1e5c3"/>
+          </g>
+          <path d="M386 50l4 4 8-9" stroke="#143336" stroke-width="2.5" fill="none"/>
+        </svg>
+      </div>
+      <div class="web-sign">
+        <h2>Open your dashboard</h2>
+        <p>For invited lab members</p>
+        <button id="google" hidden>Sign in with Google</button>
+        <form id="login">
+          <label for="token">Personal lab token</label>
+          <input id="token" required type="password" autocomplete="off" maxlength="512" spellcheck="false">
+          <button class="primary">Sign in</button>
+        </form>
+        <div id="login-error" role="alert"></div>
+        <small>Only a temporary, read-only session is kept in this tab.</small>
+      </div>
+    </section>
+    <div id="results" hidden></div>
+    <button id="retry" hidden>Try again</button>
+  </main>
+  <dialog id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Research OS for Mac</h2>
+    <p>Start research, import selected conversations, delegate tasks and review contributions in the Mac app. Your Mac runs the tools. Saved workspace content is stored on the lab server.</p>
+    <p>Requires macOS 13 or later, Python 3.11+ and a personal lab token. This preview is unsigned and has no Apple notarization. If macOS blocks it, keep your security settings and use the source build guide.</p>
+    <p><a href="https://github.com/emecii/research-os/tree/main/desktop" target="_blank" rel="noreferrer">Build from source with repository access ↗</a></p>
+    <div id="download-error" role="alert"></div>
+    <div class="web-buttons"><button id="close">Close</button><button class="primary" id="download" hidden>Download for Mac</button></div>
+  </dialog>
+</body>
+</html>

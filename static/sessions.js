@@ -5,6 +5,7 @@ const researchSessions = (() => {
     inbox = false,
     currentId = 0;
   const drafts = new Map();
+  const studio = () => window.studioUI?.enabled() ? window.studioUI : null;
   const titleOf = {
     codex: "Codex",
     claude: "Claude Code",
@@ -124,15 +125,20 @@ const researchSessions = (() => {
           el("strong", handoff.title),
           el(
             "span",
-            "You will start your own copy. The sender sees pickup and agent status. Your messages and drafts stay private unless you share them.",
+            studio()
+              ? "You will start your own copy on the lab server. The sender sees pickup and agent status."
+              : "You will start your own copy. The sender sees pickup and agent status. Your messages and drafts stay private unless you share them.",
           ),
         ),
       );
     else body.append(field("title", "Research title"));
-    const harness = handoff ? "claude" : imported?.provider || "codex";
+    const preferred = handoff ? "claude" : imported?.provider || "codex";
+    const harness = imported || handoff ? preferred : studio()?.recommended(preferred) ?? preferred;
     if (imported) {
-      f.elements.title.value = "Imported " + titleOf[harness] + " session";
-      body.append(el("small", imported.messages.length + " selected messages from " + titleOf[harness] +
+      f.elements.title.value = "Imported " + titleOf[imported.provider] + " session";
+      if (studio()) body.append(el("small", imported.messages.length + " selected messages from " +
+        titleOf[imported.provider] + ". Import creates a separate copy. Leave the question blank to save the text without asking the agent to respond."));
+      else body.append(el("small", imported.messages.length + " selected messages from " + titleOf[harness] +
         ". Saving stores this text on your lab server, where administrators can read it. Your next agent receives this context when you send a question. Leave the question blank to save only."));
     }
     body.append(
@@ -171,7 +177,7 @@ const researchSessions = (() => {
           2,
         ),
       ),
-      el("small", desktopLaunch.intro()),
+      ...(studio() ? [] : [el("small", desktopLaunch.intro())]),
     );
     const fields = f.elements;
     if (title && !handoff) fields.title.value = title;
@@ -186,6 +192,7 @@ const researchSessions = (() => {
       fields.turns.parentElement.hidden = fields.mode.value === "interactive";
     };
     fields.mode.onchange();
+    studio()?.setup(body, fields, imported);
     const launch = desktopLaunch.configure(body, fields);
     action(handoff ? "Start branch" : imported ? "Import session" : "Start research", async (v) => {
       if (imported) {
@@ -990,7 +997,7 @@ const researchSessions = (() => {
             "strong",
             s.parent
               ? "Continue from the checkpoint"
-              : "A private research session",
+              : studio() ? "Your research session" : "A private research session",
           ),
           el(
             "span",
@@ -1043,7 +1050,9 @@ const researchSessions = (() => {
           excerpt = "";
         }, "rs-delegate", "graph");
         link.onpointerdown = () => { excerpt = selected(); };
-        entry.append(link);
+        if (studio() && m.role === "assistant" && !m.imported_from && !m.report_for)
+          entry.append(group("actions studio-turn-actions", link, studio().dashboardAction(s, m)));
+        else entry.append(link);
       }
       thread.append(entry);
     }
@@ -1134,6 +1143,9 @@ const researchSessions = (() => {
         {dialog, field, practice: true});
     });
     rehearse.dataset.rsAction = "practice";
+    if (studio()) return studio().welcome({
+      create, bring, sharedButton, pending, example, rehearse,
+    });
     const intro = group(
       "rs-intro",
       el("h2", "What would you like to investigate?"),
@@ -1250,7 +1262,8 @@ const researchSessions = (() => {
       toolbar.append(
         s ? picker : button("Back to sessions", () => { inbox = false; paint(); }),
         group("actions rs-folders", sharedButton, sentButton),
-        group("actions rs-tools", capacity.settingsButton(), ...(downloadMac ? [downloadMac] : []), bring, create),
+        group("actions rs-tools", ...(studio() ? [studio().settings(dialog)] : []),
+          capacity.settingsButton(), ...(downloadMac ? [downloadMac] : []), bring, create),
       );
       root.append(toolbar);
       if (inbox) root.append(shared());

@@ -3,6 +3,8 @@ services:
     build: .
     environment:
       RESEARCH_OS_ORIGIN: ${RESEARCH_OS_ORIGIN:?Set the external HTTPS origin}
+      RESEARCH_OS_GOOGLE_CLIENT_ID: ${RESEARCH_OS_GOOGLE_CLIENT_ID:-}
+      RESEARCH_OS_GOOGLE_CLIENT_SECRET: ${RESEARCH_OS_GOOGLE_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:8766:8000"
     volumes:

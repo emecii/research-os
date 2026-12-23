@@ -1,22 +1,26 @@
 # Research OS
 
-[Try the interactive review demo](https://107.170.16.15/?demo=1) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md)
+[Results dashboard](https://107.170.16.15/dashboard.html) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md)
 
-The demo uses sample data in your browser. Real research workspaces are invite-only.
+Use **Research OS for Mac** to start or import a session, run agents, delegate work and review evidence. Use the **website** to track study progress, read accepted findings and download reports. Both require an invitation.
+
+**Save to dashboard** adds one completed answer to your own website view. **Remove from dashboard** hides it there. Accepted handoff summaries and completed syntheses already appear for the study owner. Project board results follow lab membership. Private session text and workspace files are stored on the lab server and excluded from the dashboard feed. The app requires a connection.
+
+See [Dashboard and Studio](docs/surfaces.md) and [optional Google login](docs/google-signin.md).
 
 ## Professor quick start · Research OS for Mac
 
-[Open the lab website](https://107.170.16.15/?view=sessions) · [Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.10.0/Research-OS-preview.zip)
+[Open the lab website](https://107.170.16.15/dashboard.html) · [Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.10.0/Research-OS-preview.zip)
 
 Use the website if you have a lab token. The GitHub link requires access to this private repository. The app connects to the shared pilot and runs your chosen agent on your Mac.
 
 1. **Prepare your Mac.** Use macOS 13 or newer on Intel or Apple silicon. Install Python 3.11+ and sign in to Codex CLI or Claude Code. Ask your lab lead for a personal access token.
-2. **Download.** On the lab website, choose **Download for Mac**, sign in and select **Download preview ZIP**. If already signed in, use **Research sessions → Download for Mac**.
+2. **Download.** Sign in on the lab website. Choose **Mac setup → Download for Mac**.
 3. **Install.** Unzip the file, drag **Research OS** into Applications and open it. Sign in again with your lab token. Use **Research → Local agents** to check Python and your agent.
 4. **Try one question.** Select **New research**, choose your agent and leave **Start on this Mac** enabled. Ask “Why do the first four odd numbers sum to 16? Suggest two ways to prove the general case, each under its own numbered Task heading.” Choose **Start research** and approve chat access. Keep the app open.
 5. **Preview a handoff.** Click **Delegate from here** on the reply. Review the tasks, then close the preview or assign one to a colleague. Track published tasks in **Sent by you**.
 
-**Pilot limitation.** This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings. In the browser, start a session and choose **Connect agent → Desktop companion · macOS**. Download `agent.pyz`, generate a companion key, open Terminal, run `cd ~/Downloads` and run the displayed command. Paste the key only at the hidden prompt. [Full companion instructions](docs/experiments.md)
+**Pilot limitation.** This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings. Use the [local build instructions](desktop/README.md#build-and-verify) with repository access.
 
 Use public examples and leave experiment permissions off for the first test. Your provider account covers usage. The app needs an internet connection. Quitting stops app-managed agents.
 

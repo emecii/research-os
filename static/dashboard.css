@@ -1,0 +1,41 @@
+.web-results { background:#f5f8f6; min-height:100dvh; }
+.web-bar { background:#132f31; color:white; }
+.web-inner { max-width:1280px; margin:auto; display:flex; align-items:center; gap:18px; padding:18px clamp(16px,4vw,48px); }
+.web-mark { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:720; letter-spacing:-.045em; white-space:nowrap; }
+.web-mark svg { width:30px; color:#9de3c1; }
+#lab { color:#bcdbd3; border-left:1px solid #42605c; padding-left:18px; margin-right:auto; }
+#identity { font-weight:550; }
+#logout { color:#e7f5ee; background:transparent; border-color:#52726d; padding:6px 11px; white-space:nowrap; }
+#logout:hover { background:#24514c; }
+#web-status:not([hidden]),#retry { display:block; width:fit-content; max-width:90%; margin:24px auto; text-align:center; }
+#welcome { display:grid; grid-template-columns:1.15fr 1fr; margin:clamp(40px,12vh,160px) auto; width:min(960px,92%); background:white; border-radius:22px; overflow:hidden; border:1px solid #d9e4df; box-shadow:0 18px 50px #0e3a2a09; }
+.web-cover,.web-sign { padding:clamp(28px,5vw,60px); display:flex; flex-direction:column; justify-content:center; align-items:stretch; }
+.web-cover { background:#153638; color:white; }
+.web-cover h1 { margin:22px 0 14px; font-size:clamp(31px,3.3vw,46px); line-height:1.09; letter-spacing:-.048em; }
+.web-cover p { color:#c5dfd9; max-width:42ch; font-size:16px; line-height:1.62; }
+.web-cover .web-kicker { font-weight:650; font-size:11px; letter-spacing:.13em; color:#a1e5c3; }
+.web-cover svg { width:100%; margin-top:44px; }
+.web-sign h2 { font-size:25px; }
+.web-sign p { margin:7px 0 25px; color:var(--muted); }
+.web-sign #login { display:grid; gap:10px; margin:0; padding:0; width:100%; }
+.web-sign #token,.web-sign button { width:100%; min-height:44px; justify-content:center; }
+.web-sign #google { margin-bottom:22px; }
+.web-sign small { margin-top:15px; }
+#login-error:not(:empty),#download-error:not(:empty) { color:#943e22; margin:10px 0; }
+#install { max-width:min(480px,92vw); padding:26px; }
+#install p { margin:15px 0; }
+.web-buttons { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; }
+@media(max-width:700px) {
+  .web-inner { gap:12px; flex-wrap:wrap; }
+  .web-mark { margin-right:auto; font-size:18px; }
+  .web-mark svg { width:26px; }
+  #lab { display:none; }
+  #identity { max-width:30vw; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px; }
+  #welcome { grid-template-columns:1fr; margin:24px auto; }
+  .web-cover svg,.web-kicker { display:none; }
+  .web-cover h1 { font-size:28px; margin-top:0; }
+  .web-cover p { font-size:14px; }
+}
+.web-results main { padding:0; max-width:none; width:100%; }
+.web-results #logout { width:auto; height:auto; }
+.web-results #logout { margin-left:0; }

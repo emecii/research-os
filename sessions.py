@@ -270,6 +270,9 @@ def _interrupt(db, row, status, reason):
 
 def _edit(db, row, action, data):
     active = row["status"] in ("queued", "running")
+    if action == "dashboard":
+        import dashboard
+        return dashboard.select(db, row, data)
     if action == "cancel-synthesis" and set(data) == {"id"} and type(data["id"]) is int:
         batch = next((b for b in row.get("syntheses", []) if b["id"] == data["id"]), None)
         if not batch or batch.get("request_id"):

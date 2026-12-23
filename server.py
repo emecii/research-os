@@ -172,15 +172,29 @@ def transition(db, task_id, action, data, now, actor=LOCAL):
 
 
 def tasks(path, route, data=None, authorization=None, shared=False):
+    if route.startswith("/api/auth/google"):
+        import google_identity
+        return google_identity.dispatch(path, route, data, authorization, shared)
     if route == "/api/compare" and data is not None:
         from comparison import compare
         return compare(path, data, authorization, shared)
     if route == "/api/demo" or route.endswith("/files") or "/files/" in route:
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
-    with authorized(path, authorization, shared, stage_access=True) as (db, actor):
+    with authorized(path, authorization, shared, stage_access=True,
+                    dashboard_access=((data is None and route in ("/api/session", "/api/dashboard"))
+                                      or (route == "/api/dashboard/logout" and data == {}))) as (db, actor):
         import pairing
         pairing.enforce(actor, route, data)
+        if shared and route == "/api/dashboard/login" and data == {}:
+            import dashboard
+            return dashboard.signin(db, actor)
+        if shared and route == "/api/dashboard/logout" and data == {}:
+            import dashboard
+            return dashboard.logout(db, authorization)
+        if route == "/api/dashboard" and data is None:
+            import dashboard
+            return dashboard.overview(db, actor)
         if route == "/api/capacity":
             import capacity
             return capacity.dispatch(db, actor, route, data)
