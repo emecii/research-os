@@ -38,3 +38,19 @@ Each provider receives the session prompt, bounded history and text workspace, i
 The runner invokes a fresh tool-disabled CLI turn with reconstructed context. It does not transfer provider login state or reproduce native IDE state. Use the separate [desktop companion and Docker experiment flow](experiments.md) for Python runs. Text files only. The foreground command watches for up to one hour or 20 turns. Disconnect to revoke the session key. Generating another replaces the previous key. Provider usage is charged to the signed-in participant. Project call caps are not currency budgets.
 
 For an offline browser test run `PYTHONPATH=. python checks/session_ui.py` with Playwright and Chrome. For an opt-in test that consumes both subscriptions on a temporary board run `PYTHONPATH=. python checks/real_handoff.py`. The browser ships local KaTeX 0.19.1 and markdown-it 15.2.0 bundles. See [licenses](client-licenses.txt).
+
+## Find a recent conversation
+
+Choose **Import session → Choose session folder**. On Mac use **Command–Shift–G** in the folder chooser to open `~/.codex/sessions/` or `~/.claude/projects/`. A date or project subfolder also works. The browser can label this permission “Upload”. The app reads bounded excerpts locally for up to 100 recently modified conversations and searches all recognized IDs. It skips subagent folders. Pick a single file instead if you prefer narrower access.
+
+Search by title or ID. Untitled conversations use the provider, date and ID until you explicitly choose **Show first messages**. Avoid showing those previews on a shared screen. Choose **Forget folder** to discard the listing. After you open a chat, only checked messages are included in a saved session. Review the selected text for quoted private information before continuing.
+
+## Coordinate a research plan
+
+A new lab member can try **Practice a handoff** on the empty sessions screen. The sample opens the real planning controls with fictional recipients. Finishing practice discards the edits. No session, agent call or assignment is created.
+
+For a real plan, select a message with numbered task headings. Choose **Delegate from here → Review tasks**. Use **All in parallel**, **One at a time**, or expand each task in **Execution order** to choose its prerequisites. Dependencies refer to tasks in this batch. For example, start paper discovery, conference verification and technical reports together. Make task 4 wait for tasks 1, 2 and 3. Make task 5 wait for task 4. Assign collaborators, check each brief and publish.
+
+A collaborator can read a waiting brief. They can start a branch only after the sender accepts every required contribution. A submission or a request for changes leaves the task waiting. When accepting, the sender can write a separate summary for the listed downstream recipients. Leave it blank to release only the acceptance status. The first acceptance fixes this release for all subsequent branches. Reviewers should exclude private notes, quotations and file contents that are inappropriate for the recipients.
+
+The next collaborator starts with the approved information in `prerequisites.md`. Original submissions, private feedback and artifacts are not automatically forwarded. Only direct prerequisites are included. The original session receives task IDs, unmet prerequisites and readiness on its next ordinary agent turn. Approval never starts a collaborator’s agent or spends their budget.

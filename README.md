@@ -22,11 +22,15 @@ Use public examples and leave experiment permissions off for the first test. You
 
 ## Continue an existing Codex or Claude Code conversation
 
-In **Research sessions → Import session**, choose one local `.jsonl` file. On Mac, press **Command–Shift–G** in the file chooser and enter `~/.codex/sessions/` for Codex or `~/.claude/projects/` for Claude Code. Open the date or project folder and choose a conversation.
+In **Research sessions → Import session**, use **Choose session folder** to find a recent conversation by title or ID, or choose one local `.jsonl` file. On Mac, press **Command–Shift–G** in the file chooser and enter `~/.codex/sessions/` for Codex or `~/.claude/projects/` for Claude Code. Open the date or project folder and choose a conversation.
 
 Review the text locally, check the messages to keep and edit out anything sensitive. Select **Continue to setup**, choose either agent and enter a follow-up question. **Import session** saves a new conversation in your lab account. Leave the question blank to review or delegate before asking the agent to run.
 
 This copies selected text once. Your original thread, local files, tool state, provider login and attachments stay on your device. Check the preview for secrets or quoted content. Search the full local conversation, check a few messages, and optionally mask local paths. Choose an evidence review, task plan or experiment as the next step. If you know a Codex session ID, open **Find by Codex ID or locate a file** to get a likely dated folder. The browser still needs you to select the file. The importer supports common JSONL formats up to 64 MiB. [Import limits and privacy](docs/sessions.md#importing-a-conversation)
+
+## Delegate a plan with dependencies
+
+Try **Practice a handoff** on the new-session welcome screen without connecting an agent. For live work, choose **Delegate from here → Review tasks → Execution order**. Start independent tasks in parallel, then choose which accepted results unlock the next task. Review the recipient list before sharing an optional downstream summary. [Walk through a five-task plan](docs/sessions.md#coordinate-a-research-plan).
 
 ## Project overview
 
