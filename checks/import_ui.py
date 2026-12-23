@@ -1,9 +1,10 @@
 """Exercise both transcript formats using synthetic histories and no provider calls."""
 import json
+import sys
 from pathlib import Path
 import tempfile
 import threading
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
 from lab_access import issue
 from server import make_server
 
@@ -30,7 +31,7 @@ def check(origin, browser, token):
     # unrelated file that must not be listed or included in a request.
     pg.get_by_role("button", name="Import session", exact=True).click()
     pg.set_viewport_size({"width":320,"height":790})
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
         folder = Path(tmp)
         sid = "01937c20-0123-7000-8123-0123456789ab"
         cid = "abcd1234-1234-4234-8234-1234567890ab"
@@ -53,7 +54,36 @@ def check(origin, browser, token):
             (folder / f"abcd1234-1234-4234-8234-{n:012d}.jsonl").write_text(
                 json.dumps({"type":"user","message":{"role":"user","content":"Long conversation title " * 6}}))
         directory = modal.get_by_label("Local history folder")
-        directory.set_input_files(folder)
+
+        def select_folder():
+            with pg.expect_file_chooser() as event:
+                modal.get_by_role("button", name="Choose session folder").click()
+            chooser = event.value
+            assert chooser.is_multiple() and chooser.element.evaluate("el => el.webkitdirectory")
+            try:
+                chooser.set_files(folder, timeout=10000)
+            except BrowserTimeout:
+                # Linux headless Chrome may never dispatch a native directory
+                # selection. Still exercise the real change handler and worker.
+                if sys.platform != "linux":
+                    raise
+                if modal.locator(".import-recent").count():
+                    return
+                print("Linux native directory selection timed out. Testing browser FileList fixture.")
+                entries = [[str(f.relative_to(folder)), f.read_text()]
+                           for f in folder.rglob("*.jsonl")]
+                directory.evaluate("""(input, entries) => {
+                    const transfer = new DataTransfer();
+                    for (const [path,text] of entries) {
+                        const file = new File([text],path.split("/").pop());
+                        Object.defineProperty(file,"webkitRelativePath",{value:"fixture/"+path});
+                        transfer.items.add(file);
+                    }
+                    input.files = transfer.files;
+                    input.dispatchEvent(new Event("change", {bubbles:true}));
+                }""", entries)
+
+        select_folder()
         expect(modal.locator(".import-recent")).to_have_count(7)
         expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
         expect(modal.locator(".import-recents")).to_contain_text("Untitled Codex session")
@@ -118,7 +148,7 @@ def check(origin, browser, token):
         modal.get_by_text("Forget folder", exact=True).click()
         expect(modal.locator(".import-recent")).to_have_count(0)
         assert directory.evaluate("el => !el.files.length")
-        directory.set_input_files(folder)
+        select_folder()
         expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
         expect(opts).to_have_attribute("aria-pressed", "false")
         expect(modal.locator(".import-recents")).not_to_contain_text("Estimate weather bias")
