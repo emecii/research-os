@@ -1,15 +1,46 @@
-# Research OS for Mac
+# Research OS for Mac · 0.11
 
-This pilot is a macOS 13+ AppKit application. It opens the existing lab dashboard in WebKit and starts approved Codex or Claude Code sessions locally. It needs a network connection and a pilot login. It does not store a copy of the lab database on this computer.
+## On this Mac
 
-## Try it
+Open the bundled notebook with **Research → On this Mac** (⌘1). It works without a login or network. The local page cannot connect to external websites. Its dedicated native bridge handles storage, user-initiated model requests and approved publications. The remote lab page has a different bridge with no vault access.
 
-1. Install Python 3.11 or newer and sign in to Codex or Claude Code. The app looks in your home folder's .local/bin, Homebrew, /usr/local/bin, Docker Desktop's CLI directory and standard system locations. It checks whether a CLI is installed. Sign-in and model access are verified when the CLI runs.
-2. Open **Research OS** and sign in with your lab access code. Under **Research → Local agents**, check what the app detected.
-3. Select **New research**, choose a provider and model, and leave **Start on this Mac** enabled. Accept the native permission prompt. You can also open an existing session and choose **Agent on this Mac**.
-4. For Python experiments, prepare the [pinned Docker image](../docs/experiments.md). Enable experiments for the session. [Autonomous experiments](../docs/autonomy.md) also require a separate opt-in and a budget on the board.
+- Start a notebook, add Markdown notes, search, rename or delete a session. Drafts save after a short pause. Wait for **Encrypted on this Mac** before force-quitting. A failed save leaves the unsaved text visible for retry.
+- Choose **Import session** to search local Codex and Claude Code history or choose a JSONL file. Review the selected messages before import. File contents, tool state and attachments are not imported. Import makes a one-time copy. The original log is untouched and may itself be unencrypted.
+- **Ask an agent** sends only the reviewed question and optional prior messages. On macOS 26 with Apple Intelligence available, Apple’s on-device model can work offline. Context limits depend on the device. The bundled Python adapter runs Codex or Claude Code in a temporary directory with tools disabled. These calls send the selected text to a provider, use its account and may incur charges. The app does not control provider-side retention.
+- **Research → Stop all local runners** also stops the active local turn. Quit to clear any dashboard link token from memory.
+
+## Storage and recovery
+
+Studio stores the notebook, drafts and publication queue in one authenticated AES-256-GCM file at `~/Library/Application Support/Research OS/Studio/studio.vault`. A random key lives in the non-syncing login Keychain. The key is separate from the file. A rebuilt ad hoc app can prompt for Keychain authorization. Verify the build before granting access.
+
+The vault uses a fresh nonce and atomic replacement, rejects competing writers and stops if authentication fails. The encrypted document supports up to 64 MiB of plaintext JSON. File size and change times remain visible. An unlocked Mac, malware with access to the user session, screenshots, backups and the original provider logs are outside this protection.
+
+Keep a recoverable backup of the Mac and login Keychain. A vault file alone cannot restore a lost key. There is no cloud vault backup, key escrow, recovery phrase or automatic transfer to another Mac. Do not delete the Keychain entry or the vault to resolve a load error. Restore the matching pair or contact your lab administrator.
+
+## Selective sync
+
+Choose **Share result** on a note or reply. The title starts generic to avoid copying the private notebook title. Edit the proposed text and review it. Only a random publication ID, title and text are uploaded. An account check identifies the destination before sending. Your personal token stays in native memory until disconnect or quit. The encrypted vault remembers the membership, so a different account cannot consume a pending queue. Use token rotation to renew the same membership.
+
+**Save for later** queues the exact reviewed text locally. Open **Dashboard** to send, retry, cancel an unsent copy or withdraw a result. Nothing retries automatically. A lost acknowledgement leaves an unconfirmed copy. Retrying uses the same ID. Withdrawal clears the active server copy and retains an ID marker so a delayed retry cannot restore it. Downloads and backups can remain. A result belongs to your own dashboard and is accessible to server administrators. It is a snapshot. Editing or deleting the original does not alter that copy or pending transfers.
+
+## Shared lab
+
+Choose **Shared lab** (⌘2) for the existing connected workspace. It still requires a lab login and stores sessions and files on the server. No private notebooks are transferred when opening it. Existing cloud work remains available there. Use **Research → Local agents** to check tools. **New research** can launch an approved local runner. Prepare the [pinned Docker image](../docs/experiments.md) for isolated experiments. [Autonomous experiments](../docs/autonomy.md) require separate opt-in and a budget.
 
 The initial chat grant lasts until logout, stopping all runners or quitting. Each experiment-enabled launch asks for separate native approval. A maximum of eight session runners may be active in this app. On session-key expiry, reconnect from **Agent on this Mac**. Use **Research → Stop all local runners** or quit to stop every app-managed runner. This does not uninstall any separate login companion.
+
+## Continue existing research
+
+In the Mac app, open **Research sessions → Continue existing research**. Approve local discovery once, or choose **Browse a file instead**. Use **Research → Forget history permission** to withdraw permission. The next time you open the picker it will ask again.
+
+- The picker scans the default Codex sessions and Claude Code projects directories on demand. It shows local titles, project names when available, and last modification times. Search and filter by provider. Titles can fall back to the first recognized question or “Untitled conversation”.
+- Choose a conversation to search its messages. Check individual turns or select the last six. Edit sensitive details and review local paths before continuing. The new title defaults to a generic provider label to avoid copying an excluded question. A selected file must be at most 64 MiB.
+- **Continue to setup** passes your chosen text, source label, new title and optional next question to the lab page. Choose Codex or Claude Code, confirm your model and review before saving. Select **Plan delegation** to draft tasks on the next agent turn. Saving creates a separate lab session. No later changes sync automatically.
+- **Copy resume command** copies a command for the original provider when the filename has a recognized session UUID. Run it yourself in Terminal in the original project folder. This path leaves the conversation in its provider and creates no lab session.
+
+The picker uses a separate, nonpersistent WebKit window with a bundled parser and no network access. The lab page cannot request a directory listing or read a file by path. The already selected text enters a trusted remote page, so do not use confidential data on this pilot.
+
+Build a separate test copy with `desktop/build.sh --recent-preview`. Run `".runs/Research OS Recent.app/Contents/MacOS/ResearchOS" --check-recent` for a synthetic two-provider WebKit test and `PYTHONPATH=. python3 checks/recent_bridge.py` for the local board integration test.
 
 ## Build and verify
 
@@ -23,7 +54,7 @@ open ".runs/Research OS.app"
 
 The build creates an ad hoc signed binary for Intel and Apple silicon. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
 
-The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
+Run `checks/vault.sh --keychain` for an isolated temporary Keychain and file test. Use `--check-offline` on the built executable to verify encrypted save, reload and pending publication retention. The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
 
 ## Release packaging
 
@@ -33,6 +64,6 @@ For a Developer ID release, install the signing identity and its private key in 
 
 ## Trust boundary
 
-Only the top frame of the configured HTTPS pilot can call the bridge. The bridge allows discovery, session start, stop and stop-all. The origin and runner entry point are fixed. A temporary session credential goes into the child process through a pipe. No shell command, arbitrary file path, provider secret or reusable lab login is passed through the launch arguments.
+Only the top frame of the configured HTTPS pilot can call the shared lab bridge. The bridge allows discovery, session start, stop and stop-all. The origin and runner entry point are fixed. A temporary session credential goes into the child process through a pipe. No shell command, arbitrary file path, provider secret or reusable lab login is passed through the launch arguments.
 
-The dashboard is remote code and must be trusted. Its operator can update the web UI. While authorized, the pilot can dispatch provider requests to local sessions. Keep the dashboard secure and review provider billing and session content. The default app does not start experiments unless explicitly approved. A fresh build is required to update the bundled runner.
+The shared lab is remote code and must be trusted. Its operator can update the web UI. While authorized, the pilot can dispatch provider requests to local sessions. Keep the dashboard secure and review provider billing and session content. The default app does not start experiments unless explicitly approved. A fresh build is required to update the bundled runner.

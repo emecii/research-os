@@ -2,35 +2,20 @@
 
 [Results dashboard](https://107.170.16.15/dashboard.html) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md)
 
-Use **Research OS for Mac** to start or import a session, run agents, delegate work and review evidence. Use the **website** to track study progress, read accepted findings and download reports. Both require an invitation.
+**Research Studio opens on your Mac without a login.** Write notes, search research and import selected Codex or Claude Code messages offline. The local library is encrypted. **Shared lab** opens an independent online workspace for delegation, experiments and review. Existing lab sessions stay there.
 
-**Save to dashboard** adds one completed answer to your own website view. **Remove from dashboard** hides it there. Accepted handoff summaries and completed syntheses already appear for the study owner. Project board results follow lab membership. Private session text and workspace files are stored on the lab server and excluded from the dashboard feed. The app requires a connection.
+## Professor quick start · Mac preview 0.11
 
-See [Dashboard and Studio](docs/surfaces.md) and [optional Google login](docs/google-signin.md).
+[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.11.0/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
 
-## Professor quick start · Research OS for Mac
+1. Unzip the archive on macOS 13 or later. Move **Research OS** into Applications. The preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings and use the [local build instructions](desktop/README.md#build-and-verify).
+2. Open the app, choose **Start a research outline** and write a question. Add a note with ⌘ Return. Quit and reopen to verify your work is still there.
+3. Choose **Import session** to select messages from Codex or Claude Code. Review them locally and choose **Import selected**. The original conversation stays unchanged.
+4. For a model answer, type a question and choose **Ask an agent**. Review the exact input. Prior messages are excluded by default. Apple’s on-device model appears on eligible Macs when available. Codex and Claude Code use your signed-in providers and need Python 3.11+ and network access.
+5. Choose **Share result** on an answer or note. Edit the title and text. **Save for later** keeps a local copy in the encrypted queue. **Send to dashboard** requires a personal lab token and confirmation. Read it under **Reports**. No other notebook content is sent to the lab.
+6. For collaboration, choose **Shared lab** and sign in. Start a shared session or open an existing one. The shared workspace stores its conversations and files on the lab server.
 
-[Open the lab website](https://107.170.16.15/dashboard.html) · [Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.10.0/Research-OS-preview.zip)
-
-Use the website if you have a lab token. The GitHub link requires access to this private repository. The app connects to the shared pilot and runs your chosen agent on your Mac.
-
-1. **Prepare your Mac.** Use macOS 13 or newer on Intel or Apple silicon. Install Python 3.11+ and sign in to Codex CLI or Claude Code. Ask your lab lead for a personal access token.
-2. **Download.** Sign in on the lab website. Choose **Mac setup → Download for Mac**.
-3. **Install.** Unzip the file, drag **Research OS** into Applications and open it. Sign in again with your lab token. Use **Research → Local agents** to check Python and your agent.
-4. **Try one question.** Select **New research**, choose your agent and leave **Start on this Mac** enabled. Ask “Why do the first four odd numbers sum to 16? Suggest two ways to prove the general case, each under its own numbered Task heading.” Choose **Start research** and approve chat access. Keep the app open.
-5. **Preview a handoff.** Click **Delegate from here** on the reply. Review the tasks, then close the preview or assign one to a colleague. Track published tasks in **Sent by you**.
-
-**Pilot limitation.** This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings. Use the [local build instructions](desktop/README.md#build-and-verify) with repository access.
-
-Use public examples and leave experiment permissions off for the first test. Your provider account covers usage. The app needs an internet connection. Quitting stops app-managed agents.
-
-## Continue an existing Codex or Claude Code conversation
-
-In **Research sessions → Import session**, use **Choose session folder** to find a recent conversation by title or ID, or choose one local `.jsonl` file. On Mac, press **Command–Shift–G** in the file chooser and enter `~/.codex/sessions/` for Codex or `~/.claude/projects/` for Claude Code. Open the date or project folder and choose a conversation.
-
-Review the text locally, check the messages to keep and edit out anything sensitive. Select **Continue to setup**, choose either agent and enter a follow-up question. **Import session** saves a new conversation in your lab account. Leave the question blank to review or delegate before asking the agent to run.
-
-This copies selected text once. Your original thread, local files, tool state, provider login and attachments stay on your device. Check the preview for secrets or quoted content. Search the full local conversation, check a few messages, and optionally mask local paths. Choose an evidence review, task plan or experiment as the next step. If you know a Codex session ID, open **Find by Codex ID or locate a file** to get a likely dated folder. The browser still needs you to select the file. The importer supports common JSONL formats up to 64 MiB. [Import limits and privacy](docs/sessions.md#importing-a-conversation)
+Keep both your login Keychain and the encrypted library safe. Losing the key can make your work unrecoverable. Read the [storage and sync guide](desktop/README.md), [screen boundaries](docs/surfaces.md) and [optional Google setup](docs/google-signin.md).
 
 ## Delegate a plan with dependencies
 

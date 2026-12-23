@@ -27,6 +27,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install playwright
+      - run: PYTHONPATH=. python checks/offline_ui.py
+      - run: PYTHONPATH=. python checks/recent_bridge.py
       - run: PYTHONPATH=. python checks/dashboard_ui.py
       - run: PYTHONPATH=. python checks/cloud_view.py
       - run: PYTHONPATH=. python checks/studio_ui.py

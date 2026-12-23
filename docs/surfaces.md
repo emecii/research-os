@@ -1,26 +1,20 @@
-# One study, two views
+# Where research lives
 
-A professor should be able to answer “What changed, and what can I trust?” from a phone. Work that opens files, spends a subscription, shares evidence or changes a research decision belongs in Studio.
+| Activity | On this Mac · ⌘1 | Shared lab · ⌘2 | Cloud dashboard |
+|---|---|---|---|
+| Start | No login required | Personal lab credential | Read-only login |
+| Read and write | Encrypted notebooks, local search and selected imports | Server-backed sessions and shared tasks | Study progress, approved findings and reports |
+| Ask a model | On-device if available, or explicit provider calls | Approved session runner | No execution controls |
+| Collaborate | Prepare a private draft | Plan, delegate, run experiments and review | Check progress and read outcomes |
+| Share | Preview one editable result and confirm the destination | Accept results and synthesize evidence | Read or download the selected snapshot |
+| Disconnect | Notes, import and pending copies remain available | Requires a connection | Requires a connection |
 
-| Research activity | Mac Studio | Cloud dashboard |
-|---|---|---|
-| Start and continue | Start, import selected messages, choose a model and connect a local tool | No chat or connection controls |
-| Plan and coordinate | Review proposed tasks, choose collaborators and track dependencies | Study titles and counts of work underway or in review |
-| Run and investigate | Execute with the contributor’s tools and inspect files, logs and reproducibility | No provider controls, live traces or draft outputs |
-| Review | Ask for changes, accept a submission and select context to release | Read accepted summaries and their authors |
-| Finish and share | Request synthesis or save an individual reply | Read and download reports, inspect accepted sources |
+## What reaches the dashboard
 
-## A professor's first ten minutes
+A local result appears only after its owner approves the title and body. It does not create a cloud conversation. The website cannot read an unpublished notebook, run agents or ask the Mac for files. A result can contain sensitive information in its own words, so review the text first.
 
-1. Open Research OS for Mac. Check **Studio settings** for local tools and how data is handled. Start a new question or select a few messages from a previous session.
-2. Read the answer. If the result is useful on its own, choose **Save to dashboard**. Review it in the website’s **Reports** tab. Removing the saved answer leaves its conversation intact.
-3. For collaborative work, choose **Plan research**. Review prerequisites and each collaborator’s brief before publishing. Enable automatic synthesis if a report should follow the final acceptance.
-4. Use **In review** on the website to spot studies needing attention. Return to the Mac for the evidence and the decision. Check **Findings** for accepted summaries and **Reports** for the synthesis. Acceptance records a reviewer decision. Reproduction requires separate evidence.
+In the separate shared lab, personal saved answers, accepted handoff summaries and reports appear for the study owner. Project board titles, statuses and accepted results remain visible to lab members. Acceptance records a decision and does not establish independent reproduction. The shared lab server retains saved messages, selected imports and workspace files under its existing access controls.
 
-## Who sees what
+## Upgrading from 0.10
 
-The website uses a read-only session scoped to a single member. Personal saved answers, accepted handoff summaries and automatic reports appear for the study owner. Existing project board titles, statuses and accepted results are visible to lab members. Saving an answer does not publish it to other members. Removing it cannot recall a downloaded copy. Report text can itself contain sensitive material. The website omits prompts, remaining chat history, drafts, selected attachments, agent credentials, experiment logs and private review comments from the feed.
-
-Execution is local. Persistence is shared. The current Mac app loads the workspace from the lab server, which stores saved messages, selected imports, workspace files, progress and results. Administrators with database access can read them. Provider requests use the Mac's configured tools and accounts. The app needs an internet connection. The standalone loopback server still supports local work without a pilot account.
-
-The next privacy milestone would give Studio a durable, encrypted local workspace, sync only explicitly selected records and keep a queue of offline changes with conflict resolution. That migration requires a recovery and revocation design before moving existing projects.
+The new app opens a local library. Choose **Shared lab** to access existing research. Upgrading leaves the server records untouched. The notebook does not silently download previous conversations or synchronize future edits. See [storage, recovery and manual retry](../desktop/README.md).

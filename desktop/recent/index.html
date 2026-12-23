@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<link rel="stylesheet" href="picker.css">
+<script defer src="session-import.js"></script><script defer src="picker.js"></script>
+</head><body>
+<header>
+  <div class="line"><h1>Recent research</h1><small>On this Mac</small></div>
+  <p id="note">Search your local conversations. Choose the messages to copy to the window that opened this picker.</p>
+  <div class="line"><input id="search" type="search" placeholder="Search titles or projects" aria-label="Search titles or projects" autofocus>
+  <select id="source" aria-label="Provider"><option value="">All agents</option><option value="codex">Codex</option><option value="claude">Claude Code</option></select>
+  <button id="back" hidden>All sessions</button></div>
+</header>
+<main id="results" aria-label="Local sessions"></main>
+<footer>
+  <div id="status" role="status">Looking for sessions…</div>
+  <div id="library" class="line"><button id="browse">Browse other files…</button><button id="cancel">Cancel</button></div>
+  <div id="review" hidden>
+    <div class="line"><button id="recent">Select last 6</button><button id="clear">Clear</button>
+      <button id="mask">Mask local paths</button><button id="resume">Copy resume command</button></div>
+    <div class="line"><input id="title" aria-label="New research title" maxlength="150" placeholder="New research title">
+    <select id="goal" aria-label="Next step"><option value="">Choose my next question</option>
+    <option value="evidence">Review evidence</option><option value="tasks">Plan delegation</option><option value="test">Design an experiment</option></select>
+    <button id="continue" class="primary" disabled>Continue to setup</button></div>
+    <p>Review the selected text, title and next step. On this Mac saves them locally. Shared lab sends the selection to the lab page.</p>
+  </div>
+</footer>
+</body></html>

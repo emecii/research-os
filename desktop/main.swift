@@ -96,14 +96,48 @@ struct Launch: Decodable {
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
   WKUIDelegate, WKScriptMessageHandlerWithReply, WKDownloadDelegate
 {
+  private var studio: Studio?
   private var window: NSWindow!
   private var web: WKWebView!
   private var jobs: [Int: Job] = [:]
   private var approved = false
   private var refreshing = false
+  private var picker: RecentPicker?
+  private let discoveryKey = "AllowLocalResearchDiscovery"
+  @objc func forgetDiscovery() {
+    UserDefaults.standard.removeObject(forKey: discoveryKey)
+    picker?.close(nil)
+    studio?.forget()
+  }
+  private func openHistory(_ reply: @escaping (Any?, String?) -> Void) {
+    guard !smoke, picker == nil, window.attachedSheet == nil else { return reply(nil,nil) }
+    if !UserDefaults.standard.bool(forKey:discoveryKey) {
+      let alert = NSAlert()
+      alert.messageText = "Show recent research on this Mac?"
+      alert.informativeText = "Research OS reads session titles and excerpts in the local Codex and Claude Code folders. Only messages and a title you explicitly choose enter the lab page. Revoke access under Research → Forget history permission."
+      alert.addButton(withTitle:"Show recent sessions")
+      alert.addButton(withTitle:"Browse a file instead")
+      alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
+      switch alert.runModal() {
+      case .alertFirstButtonReturn: UserDefaults.standard.set(true,forKey:discoveryKey)
+      case .alertSecondButtonReturn: return reply(["browse":true],nil)
+      default: return reply(nil,nil)
+      }
+    }
+    guard trusted(web.url), let panel = RecentPicker(history: LocalHistory(
+      home:FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()))
+    else { return reply(["browse":true],nil) }
+    picker = panel
+    panel.present(window) { [weak self] selection in
+      self?.picker = nil
+      reply(selection,nil)
+    }
+  }
   private let smoke = CommandLine.arguments.contains("--smoke-test")
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if CommandLine.arguments.contains("--check-recent") { verifyRecentPicker(); return }
+    if CommandLine.arguments.contains("--check-offline") { checkOfflineStudio(); return }
     let menu = NSMenu()
     let app = NSMenu()
     app.addItem(
@@ -123,17 +157,34 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     }
     menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
     let agents = NSMenu(title: "Research")
+    agents.addItem(withTitle:"On this Mac",action:#selector(localWindow),keyEquivalent:"1").target = self
+    agents.addItem(withTitle:"Shared lab…",action:#selector(sharedWindow),keyEquivalent:"2").target = self
+    agents.addItem(withTitle: "Forget history permission", action: #selector(forgetDiscovery), keyEquivalent: "").target = self
     agents.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
     agents.addItem(withTitle: "Local agents…", action: #selector(showStatus), keyEquivalent: ",")
       .target = self
     agents.addItem(
-      withTitle: "Stop all local runners", action: #selector(stopAll), keyEquivalent: ""
+      withTitle: "Stop all local runners", action: #selector(stopEveryRunner), keyEquivalent: ""
     ).target = self
     menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = agents
     NSApp.mainMenu = menu
+    if smoke { sharedWindow() }
+    else { localWindow() }
+  }
+
+  @objc func localWindow() {
+    if studio == nil { studio = Studio { [weak self] in self?.sharedWindow() } }
+    studio?.show()
+  }
+  @objc func sharedWindow() {
+    if let window { window.makeKeyAndOrderFront(nil); return }
     let config = WKWebViewConfiguration()
     config.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "researchOS")
+    if let url = Bundle.main.url(forResource:"recent-bridge",withExtension:"js"),
+       let source = try? String(contentsOf:url, encoding:.utf8) {
+      config.userContentController.addUserScript(WKUserScript(source:source, injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+    }
     web = WKWebView(frame: .zero, configuration: config)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -141,7 +192,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
       contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false
     )
-    window.title = "Research OS"
+    window.title = "Research OS · Shared lab · Saved on server"
+    window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 560, height: 480)
     window.contentView = web
     window.delegate = self
@@ -153,13 +205,30 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     } else {
       DispatchQueue.main.asyncAfter(deadline: .now() + 30) { exit(2) }
     }
-    reload()
+    web.load(URLRequest(url:landing))
   }
 
-  @objc func reload() { web.load(URLRequest(url: trusted(web.url) ? web.url! : landing)) }
+  @objc func reload() {
+    if let studio, studio.window.isKeyWindow {
+      studio.reloadIfIdle()
+    } else if let web { web.load(URLRequest(url: trusted(web.url) ? web.url! : landing)) }
+  }
+  func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+    guard let studio else { return .terminateNow }
+    DispatchQueue.main.async { studio.flush { ok in sender.reply(toApplicationShouldTerminate:ok) } }
+    return .terminateLater
+  }
+  func windowWillClose(_ notification: Notification) {
+    if let closing = notification.object as? NSWindow, closing === window {
+      stopAll()
+      if let studio { studio.show() }
+    }
+  }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-  func applicationWillTerminate(_ notification: Notification) { stopAll() }
+  func applicationWillTerminate(_ notification: Notification) { studio?.stop(); stopAll() }
+  @objc func stopEveryRunner() { studio?.stop(); stopAll() }
   @objc func stopAll() {
+    picker?.close(nil)
     for job in jobs.values { job.stop() }
     jobs.removeAll()
     approved = false
@@ -288,6 +357,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
       return replyHandler(nil, "Untrusted request")
     }
     switch action {
+    case "recent": return openHistory(replyHandler)
     case "status": break
     case "stopAll": stopAll()
     case "stop":
@@ -335,6 +405,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     panel.beginSheetModal(for: window) { answer in
       completionHandler(answer == .OK ? panel.url : nil)
     }
+  }
+  func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+    guard trusted(webView.url), frame.isMainFrame else { return completionHandler(nil) }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.beginSheetModal(for:window) { result in completionHandler(result == .OK ? panel.urls : nil) }
   }
   func webView(
     _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
