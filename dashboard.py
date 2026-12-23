@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 
 import handoffs
+import publication
 import sessions
 from lab_access import Problem
 
@@ -79,6 +80,13 @@ def overview(db, actor):
     for study, rank in states.values():
         if rank:
             study[("active", "review", "accepted")[rank-1]] += 1
+
+    # Standalone desktop publications have no cloud session or review history.
+    for report in publication.records(db, actor):
+        key = "publication-" + report["id"]
+        study = _study(key, report["title"], report["created_at"])
+        study["reports"].append(dict(report, id=key, sources=[]))
+        studies[key] = study
 
     # Board tasks have always been project-visible. Exclude drafts, review
     # comments, experiment traces, credentials, attachments and runner details.

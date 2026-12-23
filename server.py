@@ -195,6 +195,9 @@ def tasks(path, route, data=None, authorization=None, shared=False):
         if route == "/api/dashboard" and data is None:
             import dashboard
             return dashboard.overview(db, actor)
+        if route == "/api/publications" or route.startswith("/api/publications/"):
+            import publication
+            return publication.dispatch(db, actor, route, data)
         if route == "/api/capacity":
             import capacity
             return capacity.dispatch(db, actor, route, data)
