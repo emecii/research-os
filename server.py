@@ -181,6 +181,9 @@ def tasks(path, route, data=None, authorization=None, shared=False):
     with authorized(path, authorization, shared, stage_access=True) as (db, actor):
         import pairing
         pairing.enforce(actor, route, data)
+        if route == "/api/capacity":
+            import capacity
+            return capacity.dispatch(db, actor, route, data)
         if route == "/api/sessions" or route.startswith("/api/sessions/"):
             if route.endswith(("/key", "/disconnect")):
                 return pairing.session_key(db, actor, route, data, shared)

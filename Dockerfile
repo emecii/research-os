@@ -5,7 +5,7 @@ COPY requirements-server.txt .
 RUN python -m pip install --no-cache-dir --require-hashes -r requirements-server.txt \
     && useradd -u 10001 -M -s /usr/sbin/nologin research \
     && mkdir /data && chown research:research /data && chmod 700 /data
-COPY server.py lab_access.py worker.py campaign.py gateway.py evidence.py comparison.py fleet.py fleet_usage.py contribution_policy.py objectives.py reasoning.py library_review.py node.py harness_store.py knowledge.py pairing.py sessions.py handoffs.py session_runner.py companion.py experiments.py sandbox_run.py research_loop.py ./
+COPY server.py lab_access.py worker.py campaign.py gateway.py evidence.py comparison.py fleet.py fleet_usage.py contribution_policy.py objectives.py reasoning.py library_review.py node.py harness_store.py knowledge.py pairing.py sessions.py handoffs.py capacity.py session_runner.py companion.py experiments.py sandbox_run.py research_loop.py ./
 COPY static/ static/
 COPY examples/research.md examples/research.md
 USER research

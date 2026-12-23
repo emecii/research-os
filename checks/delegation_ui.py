@@ -150,6 +150,9 @@ Classify results by level.
     # All three searches must be accepted before the taxonomy can start.
     # The final report waits on the taxonomy. Check both presets and cycle prevention.
     order = dialog.locator(".rs-order")
+    option = dialog.locator(".rs-synthesis-option input")
+    expect(option).not_to_be_checked()
+    option.check()
     expect(order).to_contain_text("5 ready now")
     order.get_by_text("One at a time").click()
     expect(order).to_contain_text("1 ready now · 4 waiting")
@@ -169,7 +172,9 @@ Classify results by level.
     dialog.get_by_text("Back", exact=True).click()
     dialog.get_by_text("Review tasks", exact=True).click()
     expect(order).to_contain_text("3 ready now · 2 waiting")
+    expect(option).to_be_checked()
     dialog.get_by_text("Publish 5 tasks").click()
+    expect(page.locator(".rs-execution .rs-task-node")).to_have_count(5)
     expect(page.locator(".rs-side")).to_contain_text("Delegated · 5")
     expect(page.locator(".rs-side .rs-wait")).to_have_count(2)
 
@@ -205,11 +210,14 @@ Classify results by level.
         page.evaluate("refresh(true)")
         press(page, "Review contribution")
         expect(form).to_contain_text(f"Private submission for task {number}")
-        expect(form.locator(".rs-gate")).to_contain_text(audience)
         release = form.locator("[name=shared_summary]")
-        expect(release).to_have_value("")
-        if summary:
-            release.fill(summary)
+        if audience:
+            expect(form.locator(".rs-gate")).to_contain_text(audience)
+            expect(release).to_have_value("")
+            if summary:
+                release.fill(summary)
+        else:
+            expect(release).to_have_count(0)
         press(form, "Accept contribution")
         expect(form).to_have_count(0)
 
@@ -266,6 +274,24 @@ Classify results by level.
     final = open_evidence(alex)
     assert final_summary in final and summaries[0] not in final and summaries[2] not in final
     print("Three approvals unlock task 4, then task 4 unlocks task 5. Only direct releases travel.")
+    assert not call(path + "poll", {}, runner).get("job")
+    submit_and_accept(alex, 5, None, None)
+    job = call(path + "poll", {}, runner)["job"]
+    for number in range(1, 6):
+        assert f"Private submission for task {number} with internal notes" in job["prompt"]
+    assert "Private budget note" not in job["prompt"]
+    report = "## Evidence review\n\nFive tasks complete. Independent replication remains open."
+    call(path + "finish", dict(lease=job["lease"], text=report, done=True), runner)
+    page.evaluate("refresh(true)")
+    press(page, "View report")
+    report_dialog = page.get_by_role("dialog", name="Final synthesis")
+    expect(report_dialog).to_contain_text("Independent replication remains open.")
+    expect(report_dialog).to_contain_text("Accepted sources")
+    with page.expect_download() as download:
+        press(report_dialog, "Download Markdown")
+    assert download.value.path().read_text() == report
+    assert not call(path + "poll", {}, runner).get("job")
+    print("Five approvals triggered one synthesis turn and the owner opened the report.")
     jo.close()
     alex.close()
     print("Dependency selection, acceptance, live unlock and selective evidence release passed.")

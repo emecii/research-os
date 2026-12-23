@@ -270,6 +270,13 @@ def _interrupt(db, row, status, reason):
 
 def _edit(db, row, action, data):
     active = row["status"] in ("queued", "running")
+    if action == "cancel-synthesis" and set(data) == {"id"} and type(data["id"]) is int:
+        batch = next((b for b in row.get("syntheses", []) if b["id"] == data["id"]), None)
+        if not batch or batch.get("request_id"):
+            raise Problem(409, "An active synthesis can be stopped from the conversation")
+        batch["cancelled"] = True
+        save(db, row)
+        return row
     if action == "stop" and data == {}:
         if not active:
             raise Problem(409, "No turn is active")
@@ -345,6 +352,14 @@ def _seen(db, sid, worker, now):
     )
 
 
+def _current_synthesis(row):
+    if not row["messages"] or not row["messages"][-1].get("synthesis_id"):
+        return None
+    last = row["messages"][-1]
+    return next((b for b in row.get("syntheses", [])
+                 if b.get("request_id") == last["id"] and b["id"] == last["synthesis_id"]), None)
+
+
 def _poll(db, row, actor, now, autonomy=False):
     _seen(db, row["id"], actor["id"], now)
     managed = loops.active(row)
@@ -391,7 +406,11 @@ def _poll(db, row, actor, now, autonomy=False):
     return {
         "job": dict(
             lease=key,
-            prompt=loops.prompt(db, row) if managed else _prompt(row, handoffs.session_progress(db, row)),
+            prompt=(
+                loops.prompt(db, row) if managed else
+                handoffs.synthesis_prompt(db, row, batch) if (batch := _current_synthesis(row))
+                else _prompt(row, handoffs.session_progress(db, row))
+            ),
             autonomous=managed,
             harness=row["harness"],
             model=row["model"],
@@ -469,9 +488,14 @@ def _agent(db, actor, sid, action, data):
         raise Problem(400, "Invalid turn response")
     if loops.active(row):
         return loops.finish(db, row, data)
-    _merge_files(row, data.get("files", []))
+    batch = _current_synthesis(row)
+    if not batch:
+        _merge_files(row, data.get("files", []))
     reply = append_message(row, "assistant", data.get("text"))
     reply.update(harness=row["harness"], model=row["model"])
+    if batch:
+        batch["reply_id"] = reply["id"]
+        reply["report_for"] = batch["id"]
     row["turns_left"] -= 1
     if data["done"]:
         row["turns_left"] = 0

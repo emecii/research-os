@@ -1,0 +1,12 @@
+.rs-synthesis-option, .rs-synthesis-row {
+  display:flex; align-items:center; gap:10px; padding:12px 14px;
+  background:#edf7f3; border:1px solid #c5dfd6; border-radius:12px;
+  color:#163f39; font-size:.9rem; overflow-wrap:anywhere;
+}
+label.rs-synthesis-option { display:flex; align-items:flex-start; cursor:pointer; }
+.rs-synthesis-option input[type=checkbox] { width:18px; height:18px; margin:1px 0; flex:none; }
+.rs-synthesis-option small, .rs-synthesis-dialog small { display:block; margin-top:5px; line-height:1.5; }
+.rs-synthesis-row { flex-wrap:wrap; margin:6px 0; }
+.rs-synthesis-row strong { margin-right:auto; }
+dialog.rs-synthesis-dialog { width:min(740px,94vw); max-height:88dvh; overflow:auto; padding:18px; overflow-wrap:anywhere; }
+.rs-synthesis-dialog .rs-synthesis-row { position:sticky; top:0; }

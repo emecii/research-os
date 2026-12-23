@@ -1,0 +1,45 @@
+.cap-dialog .cap-config {
+  display: grid;
+  margin: 0;
+  padding: 14px;
+  min-inline-size: 0;
+  gap: 13px;
+  border: 1px solid var(--rs-stroke);
+  border-radius: 12px;
+}
+.cap-config legend { font-weight: 650; padding: 0 5px; }
+.cap-dialog .cap-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.cap-dialog .cap-toggle input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--green);
+}
+.cap-options { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.cap-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cap-matches {
+  display: grid;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--rs-tint);
+  gap: 6px;
+}
+.cap-choices { display: grid; gap: 6px; }
+.cap-choices:empty { display: none; }
+.cap-choice { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+.cap-choice small { flex: 1 1 155px; }
+.cap-choice button { color: var(--green); white-space: normal; max-width: 100%; }
+@media (max-width: 475px) {
+  .cap-numbers { grid-template-columns: 1fr; }
+  .cap-choice small { flex-basis: 100%; }
+}
+
+.cap-filters { font-size: 12px; }
+.cap-filters summary { width: fit-content; }
+.cap-filters .cap-numbers { margin: 8px 0; }
+.cap-filters :is(input, select) { width: 100%; min-width: 0; }

@@ -318,8 +318,8 @@ const researchSessions = (() => {
       "files",
       s.files.map((f) => [f.name, f.name + " · " + fileSize(f)]),
     );
-  function fromHistory(s, message, excerpt) {
-    delegateConversation(s, message, excerpt, data.members, { dialog, field });
+  function fromHistory(s, message, excerpt, planReview = false) {
+    delegateConversation(s, message, excerpt, data.members, { dialog, field, planReview });
   }
   function delegate(s) {
     const { body, d, action, f } = dialog("Delegate research");
@@ -538,8 +538,11 @@ const researchSessions = (() => {
   function inspect(cp, handoff) {
     const { d, body, actions, close } = dialog(cp.title);
     close.textContent = "Close";
-    if (handoff?.mine) body.append(progress(handoff));
-    else if (handoff?.dependencies?.length) body.append(acceptanceGate(handoff));
+    if (handoff?.mine) {
+      body.append(progress(handoff));
+      for (const result of [...handoff.contributions].reverse())
+        body.append(contributionButton(handoff, result, () => d.close()));
+    } else if (handoff?.dependencies?.length) body.append(acceptanceGate(handoff));
     body.append(
       el("small", "Research OS saved this task brief for " + cp.author + ". Downloading it saves a Markdown file. It does not start work."),
       el(
@@ -715,7 +718,7 @@ const researchSessions = (() => {
       "run",
     );
   }
-  function contributionButton(h, c) {
+  function contributionButton(h, c, close = () => {}) {
     const pending = h.mine && c.status === "review";
     return button(
       pending
@@ -727,7 +730,7 @@ const researchSessions = (() => {
           }[c.status] +
             " · #" +
             c.id,
-      () => review(h, c),
+      () => { close(); review(h, c); },
       pending ? "primary" : "",
     );
   }
@@ -951,6 +954,9 @@ const researchSessions = (() => {
           "actions",
           agent,
           loop.control,
+          researchPlanAction(s, {
+            dialog, field, delegate: m => fromHistory(s, m, undefined, true),
+          }),
           button("Delegate", () => delegate(s), needsAgent ? "" : "primary", "graph"),
         ),
       ),
@@ -1145,6 +1151,7 @@ const researchSessions = (() => {
           : "Choose Start on this Mac and approve the connection. Your local Codex or Claude Code account handles requests.")),
     );
     if (downloadMac) setup.append(downloadMac);
+    setup.append(capacity.settingsButton());
     const main = group("surface rs-welcome",
       group("rs-start", intro, group("rs-example",
         el("small", "SAMPLE DATA · 9 REQUESTS"),
@@ -1236,11 +1243,28 @@ const researchSessions = (() => {
       toolbar.append(
         s ? picker : button("Back to sessions", () => { inbox = false; paint(); }),
         group("actions rs-folders", sharedButton, sentButton),
-        group("actions rs-tools", ...(downloadMac ? [downloadMac] : []), bring, create),
+        group("actions rs-tools", capacity.settingsButton(), ...(downloadMac ? [downloadMac] : []), bring, create),
       );
-      root.append(toolbar, inbox ? shared() : session(s));
+      root.append(toolbar);
+      if (inbox) root.append(shared());
+      else {
+        const sent = data.handoffs.filter(h => h.mine && h.checkpoint.session_id === s.id);
+        if (sent.length) {
+          const graph = executionGraph(s, sent, h => inspect(h.checkpoint, h));
+          const previous = host.querySelector(".rs-execution");
+          if (previous?.dataset.session === String(s.id)) graph.open = previous.open;
+          root.append(graph);
+          const synthesis = typeof synthesisPanel === "function" && synthesisPanel(s, sent);
+          if (synthesis) root.append(synthesis);
+        }
+        root.append(session(s));
+      }
     }
+    const graphScroll = Number(old?.dataset.session) === currentId
+      ? host.querySelector(".rs-map-scroll") : null;
+    const offset = [graphScroll?.scrollLeft || 0, graphScroll?.scrollTop || 0];
     host.replaceChildren(root);
+    root.querySelector(".rs-map-scroll")?.scrollTo(...offset);
     if (previousAction) {
       const control = root.querySelector('[data-rs-action="' + previousAction + '"]');
       control?.focus({ preventScroll: true });

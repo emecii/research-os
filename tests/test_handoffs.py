@@ -116,6 +116,51 @@ class Handoffs(unittest.TestCase):
             self.assertNotIn("Private", content)
             self.assertNotIn("Established for", content)
 
+    def test_consent_and_single_synthesis_from_accepted_evidence(self):
+        data = dict(self.plan([], []), synthesize=True)
+        self.denied(400, "handoffs/delegate", dict(data, synthesize="true"))
+        ids = self.call("handoffs/delegate", data)
+        self.assertEqual(self.call("handoffs/delegate", data), ids)
+        path = f"sessions/{self.parent}/"
+        for i, hid in enumerate(ids):
+            route = f"handoffs/{hid}/"
+            branch = self.call(route + "continue", CLAUDE, "Kim")
+            view = self.call(route + "submit", dict(
+                session_id=branch["id"], summary=f"Accepted finding {i}"), "Kim")
+            review = dict(contribution_id=view["contributions"][0]["id"],
+                          decision="accept", note="Private review")
+            self.call(route + "review", review)
+            self.denied(409, route + "review", review)
+            row = self.call("sessions")["sessions"][0]
+            self.assertEqual(row["status"], "queued" if i else "idle")
+        self.assertEqual(len(row["syntheses"]), 1)
+        self.denied(409, path + "cancel-synthesis", dict(id=ids[0]))
+        self.auth["Runner"] = "Bearer " + self.call(path + "key", {})["token"]
+        job = self.call(path + "poll", {}, "Runner")["job"]
+        for value in ("Private user", "Private review", "Base case proof", "Established for"):
+            self.assertNotIn(value, job["prompt"])
+        for i in range(2):
+            self.assertIn(f"Accepted finding {i}", job["prompt"])
+        self.call(path + "finish", dict(lease=job["lease"], text="Final report", done=False,
+                  files=[dict(name="unsafe.txt", content="ignored")]), "Runner")
+        row = self.call("sessions")["sessions"][0]
+        self.assertEqual(row["status"], "idle")
+        self.assertEqual(row["messages"][-1]["id"], row["syntheses"][0]["reply_id"])
+        self.assertEqual(row["messages"][-1]["report_for"], ids[0])
+        self.assertNotIn("unsafe.txt", str(row["files"]))
+
+    def test_cancel_synthesis_keeps_handoff(self):
+        hid, = self.call("handoffs/delegate", dict(self.plan([]), synthesize=True))
+        path = f"sessions/{self.parent}/cancel-synthesis"
+        self.denied(404, path, dict(id=hid), "Lee")
+        self.call(path, dict(id=hid))
+        branch = self.call(f"handoffs/{hid}/continue", CLAUDE, "Kim")
+        view = self.call(f"handoffs/{hid}/submit", dict(
+            session_id=branch["id"], summary="Evidence"), "Kim")
+        self.call(f"handoffs/{hid}/review", dict(
+            contribution_id=view["contributions"][0]["id"], decision="accept", note="Read"))
+        self.assertEqual(self.call("sessions")["sessions"][0]["status"], "idle")
+
     def plan(self, *dependencies):
         return dict(
             session_id=self.parent,
