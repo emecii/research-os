@@ -45,8 +45,8 @@ function taskExcerpts(source) {
   return { parts: [...new Set(parts.map((t) => t.trim()).filter(Boolean))], structured: false };
 }
 
-function delegateConversation(session, start, excerpt, members, { dialog, field }) {
-  const { body, d, action, error, actions } = dialog("Delegate from conversation");
+function delegateConversation(session, start, excerpt, members, { dialog, field, practice = false }) {
+  const { body, d, action, error, actions } = dialog(practice ? "Practice a handoff" : "Delegate from conversation");
   d.classList.add("rs-delegation");
   const turns = session.messages.filter((m) => ["user", "assistant"].includes(m.role)).reverse();
   const compact = (str, n) => {
@@ -154,6 +154,7 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     el("small", "Choose tasks from one or more messages. Highlight a passage in the conversation to start with just that text."),
     choices, counter);
   const editor = group("rs-body");
+  if (practice) body.append(el("p", "Sample plan · Edit the tasks and try different execution orders. Nothing is saved, sent or run.", "rs-notice"));
   body.append(intro, editor);
   editor.hidden = true;
 
@@ -288,7 +289,7 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
           (chosen.size > 1 ? " Dependent tasks see prerequisite IDs and acceptance status. You can share a separate summary at review." : ""), "rs-notice"),
         ...Array.from(chosen, edit),
       );
-      send.textContent = chosen.size === 1 ? "Publish task" : "Publish " + chosen.size + " tasks";
+      send.textContent = practice ? "Finish practice" : chosen.size === 1 ? "Publish task" : "Publish " + chosen.size + " tasks";
     } else {
       editor.replaceChildren();
       count();
@@ -300,6 +301,7 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
   actions.append(back, next);
   let key, previous;
   const send = action("Publish tasks", async () => {
+    if (practice) return;
     if (editor.hidden || !chosen.size) throw Error("Review the selected tasks first.");
     const tasks = Array.from(chosen, (task) => {
       if (!task.assignee_id) throw Error("Choose a recipient for each task.");
@@ -317,7 +319,18 @@ function delegateConversation(session, start, excerpt, members, { dialog, field 
     };
   });
   if (excerpt) chosen.add(draftFor(start, excerpt));
+  if (practice) {
+    let previousTask;
+    for (const [index, part] of taskExcerpts(start.text).parts.entries()) {
+      const draft = draftFor(start, part);
+      draft.assignee_id = String(members[index].id);
+      draft.brief = draft.brief.split("**Success criteria:**")[0].trim();
+      if (previousTask) needs(draft).add(previousTask);
+      chosen.add(draft);
+      previousTask = draft;
+    }
+  }
   showSource();
-  toggle(false);
+  toggle(practice);
   d.showModal();
 }

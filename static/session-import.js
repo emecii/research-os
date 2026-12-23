@@ -61,7 +61,7 @@ function readSessionLog(raw) {
 
 // Folder access lasts only while the import dialog is open. Read bounded
 // snippets for discovery and parse a full transcript only after selection.
-async function recentTitle(file) {
+async function recentTitle(file, showPrompts) {
   const bytes = 128 * 1024;
   const first = await file.slice(0, bytes).text();
   const last = file.size > bytes ? await file.slice(-bytes).text() : "";
@@ -79,7 +79,7 @@ async function recentTitle(file) {
         title = r.customTitle;
       if (r.type === "session_meta" && typeof r.payload?.title === "string")
         title = r.payload.title;
-      if (!firstQuestion) lines.push(line);
+      if (showPrompts && !firstQuestion) lines.push(line);
     }
     if (!title && !firstQuestion && lines.length) {
       try {
@@ -87,7 +87,8 @@ async function recentTitle(file) {
       } catch { /* Metadata-only snippets still have a searchable filename. */ }
     }
   }
-  return (title || firstQuestion).replace(/\s+/g, " ").trim().slice(0, 120);
+  const short = value => value.replace(/\s+/g, " ").trim().slice(0, 120);
+  return {title:short(title), snippet:showPrompts && !short(title) ? short(firstQuestion) : ""};
 }
 
 function sessionFolder(dialog, onOpen, onClear) {
@@ -116,10 +117,24 @@ function sessionFolder(dialog, onOpen, onClear) {
   provider.add(new Option("All agents", ""));
   provider.add(new Option("Codex", "Codex"));
   provider.add(new Option("Claude Code", "Claude Code"));
+  const prompts = button("Show first messages", () => {
+    const enabled = prompts.getAttribute("aria-pressed") !== "true";
+    // Cancel the old worker before discarding previews. A late result must
+    // never put a prompt back after consent changes.
+    resetPrompts();
+    prompts.setAttribute("aria-pressed", String(enabled));
+    prompts.textContent = enabled ? "Hide first messages" : "Show first messages";
+    search.placeholder = enabled ? "Search titles, first messages or IDs" : "Search by title or session ID";
+    indexTitles(enabled);
+  });
+  const disclosure = el("small", "For untitled chats, show and search up to 120 characters of the first user message on this device.");
+  disclosure.id = "import-snippet-note";
+  prompts.setAttribute("aria-describedby", disclosure.id);
   const more = button("Show more", () => { limit += 12; render(); });
   const forget = button("Forget folder", () => { clear(); choose.focus(); });
   const browse = group("import-local", group("import-folder-head", el("strong", "Recent sessions"), forget),
-    group("import-folder-filters", search, provider), status, list, more);
+    group("import-folder-filters", search, provider),
+    group("import-disclosure", prompts, disclosure), status, list, more);
   const back = button("Back to recent sessions", () => {
     onClear();
     browse.hidden = false;
@@ -132,7 +147,8 @@ function sessionFolder(dialog, onOpen, onClear) {
   function render() {
     const term = search.value.trim().toLowerCase();
     const matches = files.filter(item => (!provider.value || provider.value === item.agent) &&
-      (!term || item.id.includes(term) || item.title.toLowerCase().includes(term)));
+      (!term || item.id.includes(term) || item.title.toLowerCase().includes(term) ||
+        item.snippet.toLowerCase().includes(term)));
     const visible = matches.slice(0, limit);
     const fragment = document.createDocumentFragment();
     for (const item of visible) {
@@ -146,7 +162,7 @@ function sessionFolder(dialog, onOpen, onClear) {
         item.row.append(item.name, el("small", item.agent + " · " +
           date.format(item.file.lastModified) + " · " + item.id.slice(0,8) + "…" + item.id.slice(-4)));
       }
-      item.name.textContent = item.title || item.agent + " conversation";
+      item.name.textContent = item.title || item.snippet || "Untitled " + item.agent + " session";
       fragment.append(item.row);
     }
     if (!visible.length) fragment.append(el("p", files.length ? "No matching sessions." :
@@ -157,9 +173,22 @@ function sessionFolder(dialog, onOpen, onClear) {
       " · " + (pending ? "Reading titles locally…" :
         files.length > 100 ? "Titles for the latest 100. Search all by ID." : "On this device");
   }
-  function clear() {
+  function resetPrompts() {
     indexer?.terminate();
     indexer = null;
+    prompts.setAttribute("aria-pressed", "false");
+    prompts.textContent = "Show first messages";
+    search.placeholder = "Search by title or session ID";
+    search.value = "";
+    // Search and pagination can detach cached row elements from the DOM.
+    // Scrub those elements too, even if the user filtered them out.
+    for (const item of files) {
+      item.snippet = "";
+      if (item.name) item.name.textContent = "";
+    }
+  }
+  function clear() {
+    resetPrompts();
     files = [];
     directory.value = search.value = provider.value = "";
     list.replaceChildren();
@@ -179,15 +208,19 @@ function sessionFolder(dialog, onOpen, onClear) {
       if (/(^|\/)subagents\//i.test(f.webkitRelativePath)) continue;
       const match = /^(rollout-.*-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.jsonl$/i.exec(f.name);
       if (!match) continue;
-      files.push({file:f, id:match[2].toLowerCase(), agent:match[1] ? "Codex" : "Claude Code", title:""});
+      files.push({file:f, id:match[2].toLowerCase(), agent:match[1] ? "Codex" : "Claude Code", title:"", snippet:""});
     }
     files.sort((a,b) => b.file.lastModified - a.file.lastModified);
     intro.hidden = files.length > 0;
     browse.hidden = false;
+    indexTitles(false);
+    search.focus();
+  };
+  function indexTitles(showPrompts) {
     limit = 12;
+    list.scrollTop = 0;
     pending = !!files.length;
     render();
-    search.focus();
     if (!pending) return;
     const active = indexer = new Worker("/session-import.js");
     const finish = () => {
@@ -199,11 +232,14 @@ function sessionFolder(dialog, onOpen, onClear) {
     active.onerror = finish;
     active.onmessage = ({data}) => {
       if (active !== indexer) return;
-      for (const [i,title] of data.entries()) files[i].title = title;
+      for (const [i,entry] of data.entries()) {
+        files[i].title = entry.title;
+        files[i].snippet = showPrompts ? entry.snippet : "";
+      }
       finish();
     };
-    active.postMessage({titles:files.slice(0,100).map(item => item.file)});
-  };
+    active.postMessage({titles:files.slice(0,100).map(item => item.file), showPrompts});
+  }
   dialog.addEventListener("close", clear);
   clear();
   return {root, clear, back};
@@ -215,7 +251,8 @@ if (typeof document === "undefined") {
     if (Array.isArray(file.titles)) {
       const titles = [];
       for (const source of file.titles) {
-        try { titles.push(await recentTitle(source)); } catch { titles.push(""); }
+        try { titles.push(await recentTitle(source, file.showPrompts === true)); }
+        catch { titles.push({title:"", snippet:""}); }
       }
       self.postMessage(titles);
       return;

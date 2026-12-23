@@ -147,7 +147,7 @@ Classify results by level.
     assert "| NeurIPS |" in briefs[1] and "Anthropic" in briefs[2]
     assert "Failure modes" in briefs[4] and "Central research question" in briefs[4]
     expect(cards.first.locator("[name=criteria]")).to_have_value("20–30 ranked preprints.")
-    # Plan independent searches, then a taxonomy once one result is accepted.
+    # All three searches must be accepted before the taxonomy can start.
     # The final report waits on the taxonomy. Check both presets and cycle prevention.
     order = dialog.locator(".rs-order")
     expect(order).to_contain_text("5 ready now")
@@ -155,7 +155,7 @@ Classify results by level.
     expect(order).to_contain_text("1 ready now · 4 waiting")
     order.get_by_text("All in parallel").click()
     stages = order.locator("details")
-    for task_no, prerequisite in ((4, 1), (5, 4)):
+    for task_no, prerequisite in ((4, 1), (4, 2), (4, 3), (5, 4)):
         stage = stages.nth(task_no - 1)
         stage.locator("summary").click()
         stage.locator(f'input[value="{prerequisite}"]').check()
@@ -165,7 +165,7 @@ Classify results by level.
     expect(order).to_contain_text("3 ready now · 2 waiting")
     assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
     for i in range(5):
-        cards.nth(i).locator("[name=assignee_id]").select_option(members["Alex" if i < 3 else "Jo"])
+        cards.nth(i).locator("[name=assignee_id]").select_option(members["Jo" if i == 3 else "Alex"])
     dialog.get_by_text("Back", exact=True).click()
     dialog.get_by_text("Review tasks", exact=True).click()
     expect(order).to_contain_text("3 ready now · 2 waiting")
@@ -193,29 +193,79 @@ Classify results by level.
     press(taxonomy, "View checkpoint")
     opened = jo.locator(".rs-dialog[open]")
     expect(opened.get_by_text("Waiting for prerequisites")).to_be_disabled()
-    press(alex.locator(".rs-card").filter(has_text="Latest arXiv papers"), "Continue research")
-    press(alex, "Start branch")
-    press(alex, "Submit contribution")
-    alex.locator('.rs-dialog[open] [name="summary"]').fill("Private submission with internal notes")
-    press(alex, "Submit for review")
-    expect(alex.locator(".rs-side")).to_contain_text("In review")
-    page.evaluate("refresh(true)")
-    press(page, "Review contribution")
-    expect(form.locator(".rs-gate")).to_contain_text("Jo")
-    expect(form.locator("[name=shared_summary]")).to_have_value("")
-    form.locator("[name=shared_summary]").fill("Three studies met the inclusion criteria.")
-    press(form, "Accept contribution")
+    expect(opened).to_contain_text("3 of 3 pending")
+
+    def submit_and_accept(peer, number, audience, summary):
+        press(peer, "Submit contribution")
+        peer.locator('.rs-dialog[open] [name="summary"]').fill(
+            f"Private submission for task {number} with internal notes"
+        )
+        press(peer, "Submit for review")
+        expect(peer.locator(".rs-side")).to_contain_text("In review")
+        page.evaluate("refresh(true)")
+        press(page, "Review contribution")
+        expect(form).to_contain_text(f"Private submission for task {number}")
+        expect(form.locator(".rs-gate")).to_contain_text(audience)
+        release = form.locator("[name=shared_summary]")
+        expect(release).to_have_value("")
+        if summary:
+            release.fill(summary)
+        press(form, "Accept contribution")
+        expect(form).to_have_count(0)
+
+    def open_evidence(peer):
+        expect(peer.locator(".rs-side")).to_contain_text("prerequisites.md")
+        press(peer, "prerequisites.md")
+        editor = peer.locator('.rs-dialog[open]')
+        contents = editor.locator('[name="content"]').input_value()
+        assert "Private submission" not in contents
+        assert peer.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        press(editor, "Cancel")
+        return contents
+
+    summaries = [
+        "Three studies met the inclusion criteria.",
+        "",  # Share acceptance status without a summary.
+        "The industry report describes one replication.",
+    ]
+    for number, summary in enumerate(summaries, 1):
+        if number > 1:
+            press(alex, "Shared with me")
+        card = alex.locator(".rs-card").filter(has_text=f"Task {number} —")
+        press(card, "Continue research")
+        press(alex, "Start branch")
+        expect(alex.locator(".rs-side")).to_contain_text(f"Task {number} —")
+        submit_and_accept(alex, number, "Jo", summary)
+        jo.evaluate("refresh(true)")
+        if number < 3:
+            expect(page.locator(".rs-side .rs-wait")).to_have_count(2)
+            expect(opened).to_contain_text(f"{3-number} of 3 pending")
+            expect(opened.get_by_text("Waiting for prerequisites")).to_be_disabled()
+            expect(opened.get_by_text("Continue research", exact=True)).to_have_count(0)
+            assert "Private submission" not in opened.text_content()
+
     expect(page.locator(".rs-side .rs-wait")).to_have_count(1)
-    jo.evaluate("refresh(true)")
     expect(opened).to_contain_text("Ready to start")
-    assert "Private submission" not in opened.inner_text()
+    assert "Private submission" not in opened.text_content()
     press(opened, "Continue research")
     press(jo, "Start branch")
-    expect(jo.locator(".rs-side")).to_contain_text("prerequisites.md")
-    press(jo, "prerequisites.md")
-    frozen = jo.locator('.rs-dialog[open] [name="content"]').input_value()
-    assert "Three studies met" in frozen and "Private submission" not in frozen
-    assert jo.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    frozen = open_evidence(jo)
+    assert summaries[0] in frozen and summaries[2] in frozen
+    assert frozen.count("Accepted without a shared summary.") == 1
+
+    press(alex, "Shared with me")
+    synthesis = alex.locator(".rs-card").filter(has_text="Cross-source synthesis")
+    expect(synthesis.get_by_text("Waiting for prerequisites")).to_be_disabled()
+    final_summary = "The studies fall into two evaluation categories."
+    submit_and_accept(jo, 4, "Alex", final_summary)
+    expect(page.locator(".rs-side .rs-wait")).to_have_count(0)
+    alex.evaluate("refresh(true)")
+    expect(synthesis).to_contain_text("Ready to start")
+    press(synthesis, "Continue research")
+    press(alex, "Start branch")
+    final = open_evidence(alex)
+    assert final_summary in final and summaries[0] not in final and summaries[2] not in final
+    print("Three approvals unlock task 4, then task 4 unlocks task 5. Only direct releases travel.")
     jo.close()
     alex.close()
     print("Dependency selection, acceptance, live unlock and selective evidence release passed.")

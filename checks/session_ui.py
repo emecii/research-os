@@ -63,6 +63,15 @@ def exercise(db, origin, browser):
         return str(job["prompt"])
 
     a = open_page(owner, 1320)
+    press(a, "Practice a handoff")
+    practice = a.locator(".rs-delegation[open]")
+    expect(practice.locator(".rs-task-card")).to_have_count(2)
+    expect(practice.locator(".rs-order")).to_contain_text("1 ready now · 1 waiting")
+    assert "0.01 ms" in practice.locator("[name=criteria]").last.input_value()
+    press(practice, "All in parallel")
+    expect(practice.locator(".rs-order")).to_contain_text("2 ready now")
+    press(practice, "Finish practice")
+    assert not call(owner)["sessions"] and not call(peer)["handoffs"]
     press(a, "New research")
     fill(a, "title", "Odd numbers")
     fill(a, "prompt", "Check N=4. Private working note.")

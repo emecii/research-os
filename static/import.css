@@ -46,3 +46,11 @@
   .import-flow .import-local {padding:10px}
   .import-flow .import-recents {max-height:38vh}
 }
+
+.import-flow .import-disclosure {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.import-flow .import-disclosure small {flex:1 1 200px}
+.import-flow .import-disclosure button[aria-pressed="true"] {
+  color:#105b4b; border-color:var(--rs-accent); background:#dff3ea;
+}

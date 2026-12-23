@@ -29,6 +29,7 @@ def check(origin, browser, token):
     # The fixtures contain searchable titles, duplicate IDs from subagents and an
     # unrelated file that must not be listed or included in a request.
     pg.get_by_role("button", name="Import session", exact=True).click()
+    pg.set_viewport_size({"width":320,"height":790})
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         sid = "01937c20-0123-7000-8123-0123456789ab"
@@ -48,13 +49,55 @@ def check(origin, browser, token):
         (folder / "unrelated.jsonl").write_text("PRIVATE unrelated history")
         (folder / "subagents").mkdir()
         (folder / "subagents" / (cid + ".jsonl")).write_text("PRIVATE subagent")
+        for n in range(5):
+            (folder / f"abcd1234-1234-4234-8234-{n:012d}.jsonl").write_text(
+                json.dumps({"type":"user","message":{"role":"user","content":"Long conversation title " * 6}}))
         directory = modal.get_by_label("Local history folder")
         directory.set_input_files(folder)
-        expect(modal.locator(".import-recent")).to_have_count(2)
-        expect(modal.locator(".import-recents")).to_contain_text("Estimate weather bias")
+        expect(modal.locator(".import-recent")).to_have_count(7)
         expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
+        expect(modal.locator(".import-recents")).to_contain_text("Untitled Codex session")
+        expect(modal.locator(".import-recents")).not_to_contain_text("Estimate weather bias")
+        expect(modal.locator(".import-recents")).not_to_contain_text("Long conversation title")
+        opts = modal.get_by_role("button", name="Show first messages")
+        expect(opts).to_have_attribute("aria-pressed", "false")
+        query = modal.get_by_label("Search by title or session ID")
+        query.fill("weather bias")
+        expect(modal.locator(".import-recent")).to_have_count(0)
+        query.fill("")
+        opts.click()
+        expect(modal.locator(".import-recents")).to_contain_text("Estimate weather bias")
+        expect(modal.locator(".import-recents")).to_contain_text("Long conversation title")
+        expect(modal.get_by_role("button", name="Hide first messages")).to_have_attribute("aria-pressed", "true")
+        # Keep a direct reference to the row that will be detached by search.
+        detached = modal.get_by_text("Estimate weather bias", exact=True).element_handle()
+        query.fill("weather bias")
+        expect(modal.locator(".import-recent")).to_have_count(1)
+        query.fill("return periods")
+        assert not detached.evaluate("el => el.isConnected")
+        modal.get_by_role("button", name="Hide first messages").click()
+        expect(query).to_have_value("")
+        expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
+        assert "Estimate weather bias" not in detached.text_content()
+        expect(modal.locator(".import-recents")).not_to_contain_text("Long conversation title")
+        query.fill("weather bias")
+        expect(modal.locator(".import-recent")).to_have_count(0)
+        query.fill("")
+        # Cancel while indexing. A late worker result must not expose content.
+        modal.evaluate("""d => {
+            const control = d.querySelector('.import-disclosure button');
+            control.click(); control.click();
+        }""")
+        expect(modal.locator(".import-folder [role=status]")).to_contain_text("On this device")
+        expect(modal.locator(".import-recents")).not_to_contain_text("Estimate weather bias")
+        opts.click()
+        expect(modal.locator(".import-recents")).to_contain_text("Estimate weather bias")
         assert "PRIVATE" not in modal.inner_text()
         assert modal.evaluate("d => d.scrollWidth <= d.clientWidth")
+        # A scrollable mobile list must not squeeze session titles into metadata.
+        assert modal.locator(".import-recent").evaluate_all(
+            "rows => rows.every(row => row.querySelector('strong').getBoundingClientRect().bottom <= "
+            "row.querySelector('small').getBoundingClientRect().top)")
         query = modal.get_by_label("Search by title or session ID")
         query.fill(sid)
         expect(modal.locator(".import-recent")).to_have_count(1)
@@ -70,13 +113,18 @@ def check(origin, browser, token):
         expect(modal.locator("input[type=checkbox]:checked")).to_have_count(0)
         modal.get_by_text("Back to recent sessions").click()
         query.fill("")
-        modal.get_by_label("Filter local sessions").select_option(label="Claude Code")
+        modal.get_by_label("Filter local sessions").select_option(label="Codex")
         expect(modal.locator(".import-recent")).to_have_count(1)
         modal.get_by_text("Forget folder", exact=True).click()
         expect(modal.locator(".import-recent")).to_have_count(0)
         assert directory.evaluate("el => !el.files.length")
+        directory.set_input_files(folder)
+        expect(modal.locator(".import-recents")).to_contain_text("Study return periods")
+        expect(opts).to_have_attribute("aria-pressed", "false")
+        expect(modal.locator(".import-recents")).not_to_contain_text("Estimate weather bias")
         assert not posts
     modal.get_by_text("Cancel", exact=True).click()
+    pg.set_viewport_size({"width":390,"height":844})
     # A current Codex rollout may contain internal context, duplicate streams,
     # attachments and hundreds of messages. The browser must search beyond the tail.
     pg.get_by_role("button", name="Import session", exact=True).click()

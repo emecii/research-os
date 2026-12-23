@@ -1106,6 +1106,21 @@ const researchSessions = (() => {
       ". Compare the mean and median with and without the 42 ms observation. Show your calculations, explain whether excluding it is justified, and propose a follow-up test."
     ));
     example.dataset.rsAction = "example";
+    const rehearse = button("Practice a handoff", () => {
+      const times = sample.join(", ") + " ms.";
+      const plan = { id: 1, role: "assistant", text: [
+        "## Task 1 — Measure the outlier’s effect",
+        "Compare the mean and median with and without the 42 ms observation. Sample: " + times,
+        "**Success criteria:** Report all four values and explain whether excluding the observation is justified.",
+        "## Task 2 — Check the conclusion",
+        "Recalculate from the original sample and assess the recommendation. Sample: " + times,
+        "**Success criteria:** Compare all four results to within 0.01 ms and explain any disagreement.",
+      ].join("\n\n") };
+      delegateConversation({owner: 0, messages: [plan]}, plan, null,
+        [{id: 1, name: "Sample analyst"}, {id: 2, name: "Sample reviewer"}],
+        {dialog, field, practice: true});
+    });
+    rehearse.dataset.rsAction = "practice";
     const intro = group(
       "rs-intro",
       el("h2", "What would you like to investigate?"),
@@ -1135,7 +1150,7 @@ const researchSessions = (() => {
         el("small", "SAMPLE DATA · 9 REQUESTS"),
         chart,
         el("h3", "How much does one slow request affect the average?"),
-        example,
+        group("actions", example, rehearse),
       )),
       ...(pending ? [setup] : [collaboration, setup]),
     );
