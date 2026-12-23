@@ -608,16 +608,23 @@ const researchSessions = (() => {
     f.elements.summary.placeholder =
       "Describe the result, supporting evidence, limitations and open questions.";
     const last = s.messages.filter((x) => x.role === "assistant").at(-1);
-    if (last)
+    if (last) {
+      const document = s.files.find(file => last.text.trim() === "Updated file: " + file.name);
+      const source = document ? document.content : last.text;
+      if (document) body.append(el("small",
+        "The reply is in a file. Review its current contents in the summary before sharing. The original file stays private unless selected below."));
       body.append(
-        button("Use latest reply", () => {
+        button(document ? "Use " + document.name + " as summary" : "Use latest reply", () => {
           if (
             !f.elements.summary.value.trim() ||
-            confirm("Replace your summary with the latest agent reply?")
-          )
-            f.elements.summary.value = last.text;
+            confirm("Replace your current summary?")
+          ) {
+            f.elements.summary.value = source;
+            f.elements.summary.focus();
+          }
         }),
       );
+    }
     if (s.files.length) body.append(tag("Include files"), selectedFiles(s));
     action("Submit for review", async (v, fd) => {
       await api("handoffs/" + h.id + "/submit", {

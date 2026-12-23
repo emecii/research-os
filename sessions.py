@@ -489,9 +489,17 @@ def _agent(db, actor, sid, action, data):
     if loops.active(row):
         return loops.finish(db, row, data)
     batch = _current_synthesis(row)
+    text = data.get("text")
     if not batch:
         _merge_files(row, data.get("files", []))
-    reply = append_message(row, "assistant", data.get("text"))
+    elif isinstance(text, str) and text.strip().startswith("Updated file: "):
+        # Some adapters return a Markdown file as the entire answer. Render
+        # the returned text without granting a synthesis workspace writes.
+        for file in validate_files(data.get("files", [])):
+            if text.strip() == "Updated file: " + file["name"]:
+                text = file["content"]
+                break
+    reply = append_message(row, "assistant", text)
     reply.update(harness=row["harness"], model=row["model"])
     if batch:
         batch["reply_id"] = reply["id"]

@@ -54,7 +54,8 @@ def exercise(db, origin, browser):
         pulse(text)
         expect(draft.locator(".research-text")).to_have_text(text)
         preview = draft.locator(".research-text").inner_html()
-        call(key, path + "finish", dict(lease=job["lease"], text=text, done=True))
+        call(key, path + "finish", dict(lease=job["lease"], text=text, done=True,
+            files=[dict(name="response.md", content="Layer n adds 2n-1 cells.")] if harness == "claude" else []))
         call(user, path + "disconnect", {})
         pg.evaluate("refresh(true)")
         expect(draft).to_have_count(0)
@@ -111,7 +112,7 @@ def exercise(db, origin, browser):
     press(b, "Start branch")
     expect(b.locator(".rs-side")).to_contain_text("layers.txt")
     assert "private.md" not in b.inner_text(".rs-side")
-    context = complete(b, peer, "claude", "Layer n adds the next odd number.")
+    context = complete(b, peer, "claude", "Updated file: response.md")
     assert all(
         part in context
         for part in ["Use induction.", "One, three, five, seven", "Four odd numbers"]
@@ -119,7 +120,9 @@ def exercise(db, origin, browser):
     assert "Private lab input" not in context and "Private working note" not in context
     assert b.evaluate("document.documentElement.scrollWidth<=innerWidth")
     press(b, "Submit contribution")
-    fill(b, "summary", "Layer n adds 2n-1 cells.")
+    press(b, "Use response.md as summary")
+    expect(b.locator('.rs-dialog [name="summary"]')).to_have_value("Layer n adds 2n-1 cells.")
+    expect(b.locator('.rs-dialog [name=files][value="response.md"]')).not_to_be_checked()
     b.locator('.rs-dialog [name=files][value="layers.txt"]').check()
     press(b, "Submit for review")
     expect(b.locator(".rs-side")).to_contain_text("In review")

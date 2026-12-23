@@ -141,13 +141,15 @@ class Handoffs(unittest.TestCase):
             self.assertNotIn(value, job["prompt"])
         for i in range(2):
             self.assertIn(f"Accepted finding {i}", job["prompt"])
-        self.call(path + "finish", dict(lease=job["lease"], text="Final report", done=False,
-                  files=[dict(name="unsafe.txt", content="ignored")]), "Runner")
+        self.call(path + "finish", dict(lease=job["lease"], text="Updated file: report.md", done=False,
+                  files=[dict(name="report.md", content="Final report"), dict(name="unsafe.txt", content="ignored")]), "Runner")
         row = self.call("sessions")["sessions"][0]
         self.assertEqual(row["status"], "idle")
         self.assertEqual(row["messages"][-1]["id"], row["syntheses"][0]["reply_id"])
         self.assertEqual(row["messages"][-1]["report_for"], ids[0])
         self.assertNotIn("unsafe.txt", str(row["files"]))
+        self.assertNotIn("report.md", str(row["files"]))
+        self.assertEqual(row["messages"][-1]["text"], "Final report")
 
     def test_cancel_synthesis_keeps_handoff(self):
         hid, = self.call("handoffs/delegate", dict(self.plan([]), synthesize=True))
