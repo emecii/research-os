@@ -38,6 +38,11 @@ def application(path, origin):
         ) as conn:
             conn.execute("SELECT id FROM tasks LIMIT 1").fetchone()
 
+    def preview_archive():
+        # The current Mac binary is pinned to this pilot, even after installation.
+        archive = server.STATIC.parent / "downloads" / "Research-OS-preview.zip"
+        return archive if origin == "https://107.170.16.15" and archive.is_file() else None
+
     async def handle(request):
         if request.url.path == "/healthz" and request.method == "GET":
             await run_in_threadpool(ready)
@@ -49,6 +54,8 @@ def application(path, origin):
         ):
             raise server.Problem(403, "Invalid request origin or headers")
         route = request.url.path
+        if route == "/mac-availability" and request.method == "GET":
+            return JSONResponse({"available": preview_archive() is not None})
         if route == "/api/mac-preview" and request.method == "GET":
             actor = await run_in_threadpool(
                 server.tasks, path, "/api/session",
@@ -56,8 +63,8 @@ def application(path, origin):
             )
             if actor["role"] not in ("lead", "researcher") or actor.get("scope"):
                 raise server.Problem(403, "Use your personal lab access token")
-            archive = server.STATIC.parent / "downloads" / "Research-OS-preview.zip"
-            if not archive.is_file():
+            archive = preview_archive()
+            if archive is None:
                 raise server.Problem(404, "Mac preview unavailable")
             return FileResponse(archive, media_type="application/zip", filename=archive.name)
         if route == "/agent.pyz" and request.method == "GET":
@@ -106,6 +113,8 @@ def application(path, origin):
             authorization=request.headers.get("authorization"),
             shared=True,
         )
+        if route == "/api/session" and data is None and preview_archive() is not None:
+            result["mac_preview"] = True
         return JSONResponse(
             result,
             status_code=201 if route == "/api/tasks" and data is not None else 200,

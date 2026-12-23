@@ -21,7 +21,7 @@ class GatewayTests(unittest.TestCase):
             token = lab_access.issue(path, "abc", "Professor", "lead")
             with self.assertRaises(ValueError):
                 application(path, "http://untrusted.test")
-            origin = "https://lab.test"
+            origin = "https://107.170.16.15"
             with TestClient(application(path, origin), base_url=origin) as c:
                 self.assertTrue(c.get("/healthz").json()["ready"])
                 self.assertIn("Research OS", c.get("/").text)
@@ -36,6 +36,14 @@ class GatewayTests(unittest.TestCase):
                     archive = directory / "Research-OS-preview.zip"
                     archive.write_bytes(b"test archive")
                     self.assertEqual(c.get("/downloads/" + archive.name).status_code, 404)
+                    self.assertTrue(c.get("/mac-availability").json()["available"])
+                    self.assertTrue(c.get("/api/session").json()["mac_preview"])
+                    other = "https://other.example"
+                    with TestClient(application(path, other), base_url=other) as alternate:
+                        alternate.headers.update({"Authorization": "Bearer " + token})
+                        self.assertFalse(alternate.get("/mac-availability").json()["available"])
+                        self.assertNotIn("mac_preview", alternate.get("/api/session").json())
+                        self.assertEqual(alternate.get("/api/mac-preview").status_code, 404)
                     result = c.get("/api/mac-preview")
                     self.assertEqual(result.content, archive.read_bytes())
                     self.assertEqual(result.headers["content-type"], "application/zip")

@@ -24,6 +24,38 @@ def check(origin, browser, token):
             "buffer": "\n".join(map(json.dumps, lines)).encode(),
         })
 
+    # A current Codex rollout may contain internal context, duplicate streams,
+    # attachments and hundreds of messages. The browser must search beyond the tail.
+    pg.get_by_role("button", name="Import session", exact=True).click()
+    modal.locator("summary").click()
+    sid = "01937c20-0123-7000-8123-0123456789ab"
+    modal.get_by_label("Codex session ID").fill(sid)
+    expect(modal.locator("code")).to_contain_text(".codex/sessions/")
+    rows = [{"type": "session_meta", "payload": {"id": sid}}]
+    for i in range(92):
+        role = "UserMessage" if i % 2 == 0 else "AgentMessage"
+        text = "earliest reference /Users/example/private.txt" if i == 0 else f"Later turn {i}"
+        rows.append({"type":"event_msg","payload":{"type":"item_completed","item":{
+            "type":role, "phase":"final_answer", "content":[{"type":"text","text":text}]}}})
+    rows.append({"type":"response_item","payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"<codex_internal_context>SECRET"}]}})
+    choose(rows[1:])
+    expect(modal.locator(".error")).to_contain_text("does not match")
+    choose(rows)
+    expect(modal.locator(".import-review strong")).to_contain_text("92 messages")
+    search = modal.get_by_label("Search the full conversation")
+    search.fill("earliest reference")
+    expect(modal.locator("textarea")).to_have_count(1)
+    modal.locator("input[type=checkbox]").first.check()
+    modal.get_by_text("Mask local paths").click()
+    expect(modal.locator("textarea")).to_have_value("earliest reference [local path]")
+    search.fill("SECRET")
+    expect(modal.locator("textarea")).to_have_count(0)
+    modal.get_by_label("Next step").select_option(index=2)
+    modal.get_by_text("Continue to setup", exact=True).click()
+    assert "acceptance criteria" in modal.locator("[name=prompt]").input_value()
+    modal.get_by_text("Cancel", exact=True).click()
+    assert not posts
     for source, target in [("codex", "claude"), ("claude", "codex")]:
         count = len(posts)
         pg.get_by_role("button", name="Import session", exact=True).click()

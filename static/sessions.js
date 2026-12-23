@@ -113,7 +113,7 @@ const researchSessions = (() => {
     if (data.sessions.some((s) => s.id === session.id)) paint();
     else await refresh(true);
   }
-  function start(handoff, imported) {
+  function start(handoff, imported, title, question) {
     const { body, action, d, f } = dialog(
       handoff ? "Continue research" : imported ? "Continue imported session" : "New research",
     );
@@ -133,12 +133,12 @@ const researchSessions = (() => {
     if (imported) {
       f.elements.title.value = "Imported " + titleOf[harness] + " session";
       body.append(el("small", imported.messages.length + " selected messages from " + titleOf[harness] +
-        ". Choose the agent for your next turn. Leave the question blank to save without sending a prompt."));
+        ". Saving stores this text on your lab server, where administrators can read it. Your next agent receives this context when you send a question. Leave the question blank to save only."));
     }
     body.append(
       group(
         "rs-pair",
-        field("harness", "Harness", Object.entries(titleOf), harness),
+        field("harness", "Research agent", Object.entries(titleOf), harness),
         field(
           "model",
           "Model ID",
@@ -174,6 +174,8 @@ const researchSessions = (() => {
       el("small", desktopLaunch.intro()),
     );
     const fields = f.elements;
+    if (title && !handoff) fields.title.value = title;
+    if (question) fields.prompt.value = question;
     fields.prompt.placeholder = "What should the agent investigate?";
     fields.harness.onchange = () => {
       fields.model.value =
@@ -885,6 +887,8 @@ const researchSessions = (() => {
   }
   function session(s) {
     const agent = desktopLaunch.control(s);
+    const needsAgent = !s.connected && s.status === "queued";
+    if (needsAgent) agent.classList.add("primary");
     const loop = sessionLoop(s, { dialog, field, download, busy });
     const head = group(
       "rs-heading",
@@ -895,7 +899,7 @@ const researchSessions = (() => {
           "actions",
           agent,
           loop.control,
-          button("Delegate", () => delegate(s), "primary", "graph"),
+          button("Delegate", () => delegate(s), needsAgent ? "" : "primary", "graph"),
         ),
       ),
       group(
@@ -1023,7 +1027,72 @@ const researchSessions = (() => {
     layout.dataset.session = s.id;
     return layout;
   }
+  function welcome({ create, bring, sharedButton, pending, downloadMac }) {
+    const sample = [10, 12, 11, 13, 12, 42, 11, 13, 12];
+    const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chart.setAttribute("viewBox", "0 0 288 80");
+    chart.setAttribute("role", "img");
+    chart.setAttribute("aria-label", "Sample response times in milliseconds: " + sample.join(", "));
+    const draw = (tag, attrs) => {
+      const node = document.createElementNS(chart.namespaceURI, tag);
+      for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+      chart.append(node);
+      return node;
+    };
+    for (const y of [12, 42, 72])
+      draw("path", { d: "M0 " + y + "h288", stroke: "#bfdbd1", "stroke-dasharray": "3 4" });
+    const points = sample.map((v, i) => [8 + 34 * i, 72 - v * 1.4]);
+    const line = "M" + points.map(p => p.join(",")).join("L");
+    draw("path", { d: line + "V72H8Z", fill: "#c6e7d9", opacity: 0.65 });
+    draw("path", { d: line, stroke: "currentColor", "stroke-width": 2, fill: "none" });
+    for (const [cx, cy] of points)
+      draw("circle", { cx, cy, r: 3.5, fill: "#fff", stroke: "currentColor", "stroke-width": 2 });
+    draw("text", { x: 190, y: 18, fill: "currentColor", "font-size": 12, "font-weight": 600 }).textContent = "42 ms";
+    const example = button("Try this question", () => start(null, null,
+      "How sensitive are response times to an outlier?",
+      "Here are nine response times in milliseconds: " + sample.join(", ") +
+      ". Compare the mean and median with and without the 42 ms observation. Show your calculations, explain whether excluding it is justified, and propose a follow-up test."
+    ));
+    example.dataset.rsAction = "example";
+    const intro = group(
+      "rs-intro",
+      el("h2", "What would you like to investigate?"),
+      el("p", "Start with a question or bring selected messages from Codex or Claude Code. You choose what to share with your lab."),
+      group("actions", create, bring),
+    );
+    const collaboration = group(
+      "rs-invitation",
+      group("rs-symbol", icon("note", 21)),
+      group("rs-guide-text",
+        el("h3", pending ? (pending === 1 ? "One task needs your attention" : pending + " tasks need your attention") : "Working with a collaborator?"),
+        el("p", pending ? "Review the brief and continue in your own session." : "Open a task someone shared with you and pick up where they left off.")),
+      sharedButton,
+    );
+    const setup = group(
+      "rs-invitation",
+      group("rs-symbol", icon("worker", 21)),
+      group("rs-guide-text",
+        el("h3", "Run an agent on your computer"),
+        el("p", macBrowser
+          ? "After creating a session, choose Connect agent. Your question waits until you connect a signed-in agent."
+          : "Choose Start on this Mac and approve the connection. Your local Codex or Claude Code account handles requests.")),
+    );
+    if (downloadMac) setup.append(downloadMac);
+    const main = group("surface rs-welcome",
+      group("rs-start", intro, group("rs-example",
+        el("small", "SAMPLE DATA · 9 REQUESTS"),
+        chart,
+        el("h3", "How much does one slow request affect the average?"),
+        example,
+      )),
+      ...(pending ? [setup] : [collaboration, setup]),
+    );
+    if (!pending) return main;
+    collaboration.classList.add("surface", "rs-priority");
+    return group("rs-welcome-stack", collaboration, main);
+  }
   function paint() {
+    const previousAction = host.querySelector("[data-rs-action]:focus")?.dataset.rsAction;
     const old = host.querySelector(".rs-layout");
     const prior = old?.querySelector(".rs-thread");
     const position =
@@ -1063,7 +1132,7 @@ const researchSessions = (() => {
     if (pending) {
       const counter = el("span", String(pending), "rs-count");
       counter.setAttribute("aria-hidden", "true");
-      sharedButton.title = pending + " shared tasks need attention";
+      sharedButton.title = pending === 1 ? "One shared task needs attention" : pending + " shared tasks need attention";
       sharedButton.append(counter);
     }
     sharedButton.setAttribute("aria-pressed", String(inbox === "received"));
@@ -1080,34 +1149,35 @@ const researchSessions = (() => {
       sentButton.title = reviews + " tasks ready for review";
       sentButton.append(counter);
     }
-    toolbar.append(
-      picker,
-      group(
-        "actions",
-        sharedButton,
-        sentButton,
-        button("Import session", () => chooseSessionLog(dialog, log => start(null, log))),
-        ...(macBrowser && token ? [button("Download for Mac", macGuide)] : []),
-        button("New research", () => start(), "primary", "plus"),
-      ),
-    );
-    const root = group("rs-workspace", toolbar);
-    if (inbox) root.append(shared());
-    else if (s) root.append(session(s));
-    else
-      root.append(
-        group(
-          "surface rs-splash",
-          icon("graph", 42),
-          el("h2", "Start your first session"),
-          el(
-            "p",
-            "Bring a question to Codex or Claude Code. Work privately, then share a checkpoint so a collaborator can take the next step.",
-          ),
-          button("Start a session", () => start(), "primary", "plus"),
-        ),
+    const create = button("New research", () => start(), "primary", "plus");
+    const bring = button("Import session", () =>
+      chooseSessionLog(dialog, (log, title, question) => start(null, log, title, question)));
+    const downloadMac = macBrowser && token && actor.mac_preview
+      ? button(null, macGuide, "rs-mac", "download") : null;
+    if (downloadMac) {
+      downloadMac.append(el("span", "Download for Mac"));
+      downloadMac.setAttribute("aria-label", "Download for Mac");
+      downloadMac.title = "Download for Mac";
+    }
+    for (const [key, control] of Object.entries({
+      create, bring, sharedButton, sentButton, downloadMac, picker,
+    })) if (control) control.dataset.rsAction = key;
+    const root = group("rs-workspace");
+    if (!inbox && !s) {
+      root.append(welcome({ create, bring, sharedButton, pending, downloadMac }));
+    } else {
+      toolbar.append(
+        s ? picker : button("Back to sessions", () => { inbox = false; paint(); }),
+        group("actions rs-folders", sharedButton, sentButton),
+        group("actions rs-tools", ...(downloadMac ? [downloadMac] : []), bring, create),
       );
+      root.append(toolbar, inbox ? shared() : session(s));
+    }
     host.replaceChildren(root);
+    if (previousAction) {
+      const control = root.querySelector('[data-rs-action="' + previousAction + '"]');
+      control?.focus({ preventScroll: true });
+    }
     const next = root.querySelector(".rs-thread");
     if (next) {
       const same = Number(old?.dataset.session) === currentId;

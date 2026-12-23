@@ -31,17 +31,17 @@ For a worker, supply `RESEARCH_OS_TOKEN` from the secret manager and set `RESEAR
 | Post tasks, comment and attach evidence | Yes | Yes | No |
 | Run the built-in sample, accept, reopen or cancel | Yes | No | No |
 
-An operator-issued project token grants access to one entire project. Use a separate project for any distinct data-sharing boundary. The server derives project membership from the credential and rejects client-supplied identity overrides. Task IDs are globally allocated and may have gaps. Event records identify both the credential ID and display name. Worker names and model IDs are self-reported. The event history is for operational traceability and can be modified by a database administrator.
+An operator-issued token gives the role access to the shared board for one project. Private research sessions belong to individual member IDs. A handoff exposes its published contents to the selected recipient or project. Use a separate project for any distinct data-sharing boundary. The server derives project membership from the credential and rejects client-supplied identity overrides. Task IDs are globally allocated and may have gaps. Event records identify both the credential ID and display name. Worker names and model IDs are self-reported. The event history is for operational traceability and can be modified by a database administrator.
 
 ## Rotate, revoke and recover
 
-1. Issue a replacement. Confirm its session, project and role.
-2. Run `python3 lab_access.py --db "$DB" list` to locate the old numeric ID. Revoke immediately on suspected exposure, even before provisioning a replacement.
-3. Run `python3 lab_access.py --db "$DB" revoke TOKEN_ID`, substituting that ID. Verify the old session returns 401. All its outstanding leases reopen in the same transaction. Credential expiry also denies access immediately and reopens work on the next successful project request.
-4. Stop the worker process separately if necessary. Revocation and cancellation block subsequent board operations. They cannot undo executed work, recall downloaded data or guarantee cancellation of a provider job.
+Find the numeric ID with `python3 lab_access.py --db "$DB" list`. Check the project, role, expiry and person against the current roster. Display names can repeat.
 
-Local and shared databases have different mode markers. Existing prototype boards stay local. Keep backups made with the SQLite online backup API, verify recovery in isolation and use the same access mode on restore. A restored backup may predate revocations. Revoke old tokens and reissue credentials before reconnecting clients. Never run legacy board binaries against a shared database.
+- **Renew a current member.** Run `python3 lab_access.py --db "$DB" rotate-member MEMBER_ID --days DAYS`, replacing the placeholders with the existing lead or researcher ID and the approved lifetime. This replaces the secret, keeps private workspaces and invalidates the member’s scoped agent keys. Transfer the new secret privately. Reconnect authorized runners with fresh session keys. Confirm the previous key returns HTTP 401 and the replacement can see the expected sessions. A fresh `issue` with the same display name creates a different owner.
+- **End access.** Run `python3 lab_access.py --db "$DB" revoke TOKEN_ID`. This also revokes scoped agents issued by that member. A revoked ID cannot be renewed with `rotate-member`. For a suspected leak, immediately replace the affected member’s key if their continued access is confirmed, otherwise revoke it. Verify denial and review prior actions. For a worker, revoke the old credential and issue a fresh one if needed.
+- **Stop local work.** Stop worker processes separately. Revocation blocks subsequent authenticated operations. It cannot recall downloaded data or guarantee cancellation of an in-flight provider job.
 
+Keep local and shared databases separate. Follow [the recovery procedure](deployment.md#restore-a-shared-lab) before reconnecting clients to a restored snapshot, since its membership may predate revocations. Never run legacy board binaries against a shared database.
 
 ## Temporary agent access
 

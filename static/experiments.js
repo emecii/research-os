@@ -1,5 +1,7 @@
 "use strict";
 
+let openExperimentRun;
+
 // Keep raw program and log text inert, including when a collaborator supplies it.
 function sessionExperiments(session, { dialog, download, busy }) {
   const path = "sessions/" + session.id + "/";
@@ -7,6 +9,8 @@ function sessionExperiments(session, { dialog, download, busy }) {
   const runs = [...(session.experiments || [])].sort((a, b) => b.id - a.id);
   const ready = session.experiment_connected;
   const running = runs.some(active);
+  if (openExperimentRun?.sessionId === session.id)
+    openExperimentRun.update(session, runs);
   const state = (run) => run.status[0].toUpperCase() + run.status.slice(1);
   const again = (run) =>
     run.replay_of ? " · Replay of #" + run.replay_of : "";
@@ -16,7 +20,7 @@ function sessionExperiments(session, { dialog, download, busy }) {
         ? run.created_at * 1000
         : run.created_at,
     );
-  function notice() {
+  function notice(currentSession = session) {
     return group(
       "rs-notice",
       el("strong", "Waiting for Docker"),
@@ -24,7 +28,7 @@ function sessionExperiments(session, { dialog, download, busy }) {
         "span",
         "Queued runs start when you connect an agent with experiments enabled.",
       ),
-      button("Set up runner", () => connectSession(session, true), "", "cpu"),
+      button("Set up runner", () => connectSession(currentSession, true), "", "cpu"),
     );
   }
   function create() {
@@ -129,18 +133,39 @@ function sessionExperiments(session, { dialog, download, busy }) {
     return detail;
   }
   async function inspect(summary) {
-    const { body, d, action, close, error } = dialog(
+    const { body, d, action, close, error, actions } = dialog(
       "Experiment #" + summary.id,
     );
     close.textContent = "Close";
     d.classList.add("exp-dialog");
     body.append(el("small", "Loading run record…"));
     d.showModal();
+    let currentSession = session;
+    let currentRuns = runs;
+    let status = summary.status;
+    let pending = false;
+    let requested = false;
+    const panel = {
+      sessionId: session.id,
+      update(nextSession, nextRuns) {
+        if (!d.open || !active({ status })) return;
+        currentSession = nextSession;
+        currentRuns = nextRuns;
+        const latest = nextRuns.find((r) => r.id === summary.id);
+        if (latest && latest.status !== status) load();
+      },
+    };
+    openExperimentRun = panel;
+    d.addEventListener("close", () => {
+      if (openExperimentRun === panel) openExperimentRun = null;
+    });
     const runAction = (label, route, cls = "") =>
       action(
         label,
-        async () => {
-          await api(path + route, { id: summary.id });
+        async (values) => {
+          const request = { id: summary.id };
+          if (route === "import") request.include_inputs = values.include_inputs === "on";
+          await api(path + route, request);
           return async () => {
             await refresh(true);
             if (route === "import")
@@ -149,9 +174,14 @@ function sessionExperiments(session, { dialog, download, busy }) {
         },
         cls,
       );
-    try {
-      const run = await api(path + "experiment/" + summary.id);
-      if (!d.open) return;
+    function renderRun(run) {
+      const expanded = new Set(
+        [...body.querySelectorAll("details[open] summary")].map((node) => node.textContent),
+      );
+      for (const control of [...actions.children]) {
+        if (control !== close) control.remove();
+      }
+      error.textContent = "";
       const result = run.result;
       body.replaceChildren(
         group(
@@ -161,19 +191,10 @@ function sessionExperiments(session, { dialog, download, busy }) {
         ),
       );
       if (active(run)) {
-        if (!ready && run.status === "queued") body.append(notice());
-        body.append(
-          button(
-            "Refresh run",
-            () => {
-              d.close();
-              inspect(run);
-            },
-            "",
-            "refresh",
-          ),
-        );
-        if (session.loop?.active) {
+        if (!currentSession.experiment_connected && run.status === "queued")
+          body.append(notice(currentSession));
+        body.append(button("Refresh run", load, "", "refresh"));
+        if (currentSession.loop?.active) {
           body.append(
             el(
               "small",
@@ -256,7 +277,7 @@ function sessionExperiments(session, { dialog, download, busy }) {
         ),
       );
       if (!active(run)) {
-        if (!ready)
+        if (!currentSession.experiment_connected)
           body.append(
             el(
               "small",
@@ -265,25 +286,61 @@ function sessionExperiments(session, { dialog, download, busy }) {
           );
         const replay = runAction("Reproduce run", "replay");
         replay.disabled =
-          !!session.loop?.active ||
-          runs.some((r) => r.id !== run.id && active(r));
+          !!currentSession.loop?.active ||
+          currentRuns.some((r) => r.id !== run.id && active(r));
         if (run.status === "completed") {
           body.append(
             el(
               "small",
-              busy(session)
+              busy(currentSession)
                 ? "Wait for the agent to finish before importing."
                 : "Add the manifest, script and output files to this workspace. Future agent turns include these files.",
             ),
           );
+          if (run.inputs.length) {
+            const input = el("input");
+            input.type = "checkbox";
+            input.name = "include_inputs";
+            input.disabled = busy(currentSession);
+            const label = el("label", null, "rs-check");
+            label.append(input, el("span", "Include frozen inputs in the manifest"));
+            body.append(
+              label,
+              el(
+                "small",
+                "This copies the original input contents to the workspace. Future agent turns can read them, and sharing the manifest shares those contents. Workspace file limits apply.",
+              ),
+            );
+          }
           runAction("Add to workspace", "import", "primary").disabled =
-            busy(session);
+            busy(currentSession);
         }
       }
-    } catch (e) {
-      body.replaceChildren();
-      error.textContent = e.message;
+      for (const node of body.querySelectorAll("details > summary"))
+        node.parentElement.open = expanded.has(node.textContent);
     }
+    async function load() {
+      if (pending) {
+        requested = true;
+        return;
+      }
+      pending = true;
+      try {
+        const run = await api(path + "experiment/" + summary.id);
+        if (!d.open) return;
+        status = run.status;
+        renderRun(run);
+      } catch (e) {
+        if (d.open) error.textContent = e.message;
+      } finally {
+        pending = false;
+        if (requested && d.open && active({ status })) {
+          requested = false;
+          void load();
+        }
+      }
+    }
+    await load();
   }
   const add = button("New run", create, "", "plus");
   add.disabled = running || !!session.loop?.active;

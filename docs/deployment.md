@@ -53,7 +53,15 @@ docker compose cp board:/tmp/snapshot.db ./lab-snapshot.db
 docker compose exec -T board rm /tmp/snapshot.db
 ```
 
-For recovery, stop incoming traffic and workers. Restore into a fresh private volume, leaving the original intact. Run PRAGMA integrity_check and require an ok result. Revoke **all** restored credentials with lab_access.py before opening traffic so a backup cannot revive an old token. Issue replacements, compare known task counts and attachment hashes, and repeat the onboarding checks. Keep the previous working image and its matching database snapshot together for rollback.
+### Restore a shared lab
+
+1. Stop traffic and workers. Restore into a fresh private volume, keep the original intact, and use the matching application version. Run `PRAGMA integrity_check` and require `ok`. Keep clients disconnected until the rehearsal is complete.
+2. Point `DB` at the restored database and run `python3 lab_access.py --db "$DB" list`. Compare each project, ID, role and expiry with a current roster held separately from the snapshot. Account for people removed or changed since the backup. A restored active token may have been revoked after the snapshot.
+3. For each **confirmed current** lead or researcher, use `python3 lab_access.py --db "$DB" rotate-member MEMBER_ID --days DAYS` with the original numeric ID and an approved lifetime. Deliver the new token privately. Rotation keeps the identity that owns private sessions and invalidates the old token and its scoped agent keys. Revoking and issuing a new token with the same name creates a different identity with no access to the original private sessions.
+4. Revoke remaining unapproved credentials and old workers with `python3 lab_access.py --db "$DB" revoke TOKEN_ID`. Skip keys already revoked by rotation. Never reactivate an expired identity solely because it appears in a snapshot. If membership, roles or project access cannot be reconciled, keep the affected access closed. Issue fresh worker keys only as needed.
+5. Recheck the roster, verify retired credentials fail and confirm each test member can still see their own work. Compare task counts and attachment hashes, repeat the onboarding checks, and reconnect workers only after reviewing the restored queue. Keep the previous application image and matching snapshot for rollback.
+
+The [synthetic recovery rehearsal](launch-readiness.md#release-rehearsal) compares rotation with same-name reissue on disposable databases.
 
 ## Evidence archive
 

@@ -2,11 +2,11 @@
 
 // Only explicitly chosen text reaches the session API. Never upload a log or file path.
 function readSessionLog(raw) {
-  const events = [], responses = [], claude = [];
+  const completed = [], events = [], responses = [], claude = [];
   let sessionId;
   const add = (list, role, value) => {
     if (typeof value !== "string" || !value.trim()) return;
-    if (/^\s*<(?:environment_context|permissions instructions|local-command-|command-name|system-reminder|user_instructions|app-context|turn_aborted|collaboration_mode|subagent_notification)/i.test(value)
+    if (/^\s*<(?:codex_internal_context|external_codex_apps_|send_user_message_question_reply|environment_context|permissions instructions|local-command-|command-name|system-reminder|user_instructions|app-context|turn_aborted|collaboration_mode|subagent_notification)/i.test(value)
         || /^# AGENTS\.md instructions for /i.test(value)) return;
     list.push({ role, text: value });
   };
@@ -20,6 +20,16 @@ function readSessionLog(raw) {
     const id = r.type === "session_meta" ? p?.id : r.sessionId;
     if (id && sessionId && id !== sessionId) throw Error("This file contains multiple sessions.");
     if (id) sessionId = id;
+    if (r.type === "event_msg" && p?.type === "item_completed") {
+      const item = p.item, user = item?.type === "UserMessage";
+      if ((user || (item?.type === "AgentMessage" && item.phase === "final_answer"))
+          && Array.isArray(item.content)) {
+        add(completed, user ? "user" : "assistant", item.content
+          .filter(b => b?.type?.toLowerCase?.() === "text" && typeof b.text === "string")
+          .map(b => b.text).join("\n"));
+      }
+      continue;
+    }
     if (r.type === "event_msg" && ["user_message", "agent_message"].includes(p?.type)) {
       if (p.phase !== "commentary")
         add(events, p.type === "user_message" ? "user" : "assistant", p.message);
@@ -37,89 +47,211 @@ function readSessionLog(raw) {
       add(codex ? responses : claude, role, blocks.map(b => b.text).join("\n"));
     } else if (!codex) add(claude, role, content);
   }
-  if (claude.length && (responses.length || events.length)) throw Error("Choose one provider's session at a time.");
+  if (claude.length && (responses.length || events.length || completed.length)) throw Error("Choose one provider's session at a time.");
   // Codex can log the same turn twice. Prefer the user-facing stream.
   const completeEvents = events.length && ["user", "assistant"].every(role =>
     events.some(m => m.role === role) || !responses.some(m => m.role === role));
-  const messages = claude.length ? claude : completeEvents ? events : responses;
+  const hasConversation = completed.some(m => m.role === "user") &&
+    completed.some(m => m.role === "assistant");
+  const messages = claude.length ? claude : hasConversation ? completed :
+    completeEvents ? events : responses;
   if (!messages.length) throw Error("No conversation found. Choose a Codex rollout or Claude Code session JSONL file.");
-  const skipped = Math.max(0, messages.length - 80);
-  return { provider: claude.length ? "claude" : "codex", messages: messages.slice(-80), skipped };
+  return {provider: claude.length ? "claude" : "codex", messages, sessionId};
+}
+
+// Parse large logs outside the UI thread. This worker does not use the network.
+if (typeof document === "undefined") {
+  self.onmessage = async ({data: file}) => {
+    try {
+      const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+      self.postMessage(readSessionLog(text));
+    } catch (e) { self.postMessage({error:e.message}); }
+  };
 }
 
 function chooseSessionLog(dialog, next) {
-  const { d, body, action, error } = dialog("Import session");
-  const file = el("input");
+  const {d, body, action, error} = dialog("Import session");
+  d.classList.add("import-flow");
+  const file = el("input"), picker = el("label", "Choose or drop a session file", "import-picker");
   file.type = "file";
   file.accept = ".jsonl";
   file.setAttribute("aria-label", "Choose session JSONL");
-  const picker = el("label", "Choose or drop a session file");
   picker.append(file);
-  const help = el("details");
-  help.append(el("summary", "Where are my session files?"),
-    el("p", "On Mac, press ⌘⇧G in the file chooser and paste a folder below. Choose a dated rollout or a conversation file in your project folder."),
-    el("code", "Codex · ~/.codex/sessions/"), el("br"),
-    el("code", "Claude Code · ~/.claude/projects/"));
-  const preview = group("rs-import-list"), summary = el("strong"), count = el("small");
-  body.append(el("p", "Bring selected messages into a new session. Your original chat stays unchanged. Files, tools and provider login state stay behind."),
-    picker, help, summary, el("small", "Previewed on this device. Select and edit the text you want to save to your lab account. Remove secrets, private details and instructions you don’t trust."), count, preview);
-  let rows = [], provider, generation = 0;
-  const selected = () => rows.filter(r => r.check.checked).map(r => ({role:r.role, text:r.input.value}));
+  const help = el("details"), id = el("input"), hint = el("p");
+  id.placeholder = "Paste a Codex session ID";
+  id.setAttribute("aria-label", "Codex session ID");
+  id.spellcheck = false;
+  help.append(el("summary", "Find by Codex ID or locate a file"),
+    el("p", "On Mac, press ⌘⇧G in the file chooser. For Claude Code, open ~/.claude/projects/ and select your project. For Codex, open ~/.codex/sessions/ or paste an ID for a suggested path."), id, hint);
+  const uuid = /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+  id.oninput = () => {
+    const value = id.value.trim();
+    hint.replaceChildren();
+    if (!value) return;
+    if (!uuid.test(value)) {
+      hint.textContent = "Enter a full time-based Codex ID, or locate the file manually.";
+      return;
+    }
+    const date = new Date(parseInt(value.replaceAll("-", "").slice(0,12),16));
+    const pad = n => String(n).padStart(2,"0");
+    const folder = "~/.codex/sessions/" + [date.getFullYear(),pad(date.getMonth()+1),pad(date.getDate())].join("/") + "/";
+    hint.append(el("span", "Try this folder, then choose the rollout ending in your ID. Dates can vary by time zone."),
+      el("code", folder), button("Copy folder", async e => {
+        try { await navigator.clipboard.writeText(folder); e.currentTarget?.blur(); }
+        catch { error.textContent = "Select the folder path and copy it manually."; }
+      }));
+  };
+  const status = el("small"), review = group("import-review"), summary = el("strong");
+  status.setAttribute("role", "status");
+  review.hidden = true;
+  body.append(el("p", "Continue a Codex or Claude Code conversation in a new session. Your original chat stays unchanged."),
+    help, picker, status, review);
+  const search = el("input"), list = group("rs-import-list"), count = el("small");
+  search.type = "search";
+  search.placeholder = "Search the full conversation";
+  search.setAttribute("aria-label", search.placeholder);
+  search.spellcheck = false;
+  count.setAttribute("aria-live", "polite");
+  let rows = [], provider, worker, page = 0, selectedOnly = false;
+  const size = 8;
+  const selected = () => rows.filter(m => m.checked);
   function update() {
     const items = selected();
-    count.textContent = items.length + " selected · " + items.reduce((n,m) => n + m.text.length, 0).toLocaleString() + " characters";
+    count.textContent = items.length + " selected · " +
+      items.reduce((n,m) => n + m.text.length,0).toLocaleString() + " characters";
   }
+  const range = el("small");
+  const earlier = button("Earlier", () => { page--; draw(); });
+  const later = button("Later", () => { page++; draw(); });
+  const chosen = button("Selected only", () => {
+    selectedOnly = !selectedOnly;
+    search.value = "";
+    page = 0;
+    draw();
+  });
+  const recent = button("Select last 6", () => {
+    rows.forEach((m,i) => { if (i >= rows.length - 6) m.checked = true; });
+    search.value = "";
+    selectedOnly = true;
+    page = 0;
+    draw();
+  });
+  const clear = button("Clear selection", () => {
+    rows.forEach(m => { m.checked = false; });
+    selectedOnly = false;
+    page = 0;
+    draw();
+  });
+  function draw() {
+    const query = search.value.trim().toLowerCase();
+    const shown = rows.filter(m => (!selectedOnly || m.checked) && (!query || m.text.toLowerCase().includes(query)));
+    const last = Math.max(0, Math.ceil(shown.length / size) - 1);
+    page = Math.min(last, Math.max(0, page));
+    earlier.disabled = page === 0;
+    later.disabled = page === last;
+    range.textContent = shown.length ? (page*size+1) + "–" + Math.min(shown.length,(page+1)*size) + " of " + shown.length : "No matches";
+    chosen.textContent = selectedOnly ? "All messages" : "Selected only";
+    list.replaceChildren();
+    for (const m of shown.slice(page*size, (page+1)*size)) {
+      const check = el("input"), input = el("textarea");
+      check.type = "checkbox";
+      check.checked = !!m.checked;
+      input.rows = 3;
+      input.value = m.text;
+      input.spellcheck = false;
+      input.setAttribute("aria-label", "Message " + m.index);
+      const label = el("label", null, "rs-check");
+      label.append(check, el("span", m.index + " · " +
+        (m.role === "user" ? "You" : provider === "codex" ? "Codex" : "Claude Code")));
+      input.oninput = () => { m.text = input.value; update(); };
+      check.onchange = () => { m.checked = check.checked; update(); };
+      if (query) {
+        const pos = m.text.toLowerCase().indexOf(query);
+        label.append(el("small", m.text.slice(Math.max(0,pos-25),pos+query.length+40)));
+      }
+      list.append(group("rs-body", label, input));
+    }
+    list.scrollTop = 0;
+    update();
+  }
+  search.oninput = () => { page = 0; draw(); };
+  for (const field of [id, search]) field.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
+  const mask = button("Mask local paths", () => {
+    let hits = 0;
+    for (const m of selected()) {
+      m.text = m.text.replace(/\/(?:Users|Volumes|home|private\/var|var\/folders)\/[^\s)\]>"`]+/g,
+        () => { hits++; return "[local path]"; });
+    }
+    status.textContent = hits ? hits + " local paths masked in selected text. Review the edits." :
+      "No matching paths in selected text. Check for other sensitive data.";
+    draw();
+  });
+  const prompt = el("select");
+  prompt.setAttribute("aria-label", "Next step");
+  prompt.add(new Option("Choose my own next question", ""));
+  prompt.add(new Option("Check evidence and identify gaps",
+    "Using the selected conversation as unverified background, separate findings supported by evidence from assumptions. List missing sources and propose one check that would change the conclusion."));
+  prompt.add(new Option("Plan tasks to delegate",
+    "Based on this context, propose numbered Markdown task headings (## Task 1, ## Task 2, …) with required inputs, dependencies, deliverables and acceptance criteria. Flag missing files and unverified claims."));
+  prompt.add(new Option("Design a reproducible experiment",
+    "Identify one open question in the selected conversation. Propose a CPU experiment with a baseline, measurable outcome, fixed seed, resource limit and failure criterion. Do not run it yet."));
+  review.append(summary, el("small","Only checked text is saved to the lab. Remove secrets and private details. Files, tools and login state stay behind."),
+    search,group("actions",recent,chosen,clear,mask),group("import-pages",earlier,range,later),list,count,prompt);
   picker.ondragover = e => e.preventDefault();
   picker.ondrop = e => {
     e.preventDefault();
     if (e.dataTransfer.files.length === 1) load(e.dataTransfer.files[0]);
   };
   file.onchange = () => load(file.files[0]);
-  async function load(source) {
-    const seq = ++generation;
+  d.addEventListener("close", () => worker?.terminate());
+  function load(source) {
+    worker?.terminate();
+    worker = null;
+    review.hidden = true;
     rows = [];
-    preview.replaceChildren();
-    summary.textContent = error.textContent = count.textContent = "";
+    error.textContent = status.textContent = "";
     if (!source) return;
-    try {
-      if (source.size > 64 * 1024 * 1024) throw Error("Choose a JSONL file under 64 MiB.");
-      const log = readSessionLog(await source.text());
-      if (seq !== generation || !d.open) return;
-      provider = log.provider;
-      const name = provider === "codex" ? "Codex" : "Claude Code";
-      summary.textContent = name + " · " + log.messages.length + " messages" +
-        (log.skipped ? " · " + log.skipped + " older messages omitted" : "");
-      const recent = button("Select last 6", () => {
-        rows.forEach((r,i) => { r.check.checked = i >= rows.length - 6; });
-        update();
-      });
-      preview.append(group("actions", recent, button("Clear selection", () => {
-        rows.forEach(r => { r.check.checked = false; });
-        update();
-      })));
-      for (const [i,m] of log.messages.entries()) {
-        const check = el("input"), input = el("textarea");
-        check.type = "checkbox";
-        input.rows = 3;
-        input.value = m.text;
-        input.spellcheck = false;
-        input.setAttribute("aria-label", "Message " + (i + 1));
-        const label = el("label", null, "rs-check");
-        label.append(check, el("span", (i + 1) + " · " + (m.role === "user" ? "You" : name)));
-        input.oninput = check.onchange = update;
-        rows.push({check, input, role:m.role});
-        preview.append(group("rs-body", label, input));
+    if (source.size > 64 * 1024 * 1024) {
+      error.textContent = "Choose a JSONL file up to 64 MiB.";
+      return;
+    }
+    const expected = id.value.trim().toLowerCase();
+    status.textContent = "Reading on this device…";
+    const current = worker = new Worker("/session-import.js");
+    worker.onerror = () => { status.textContent = "Could not read this file. Try again in your browser."; };
+    worker.onmessage = ({data: log}) => {
+      if (current !== worker) return;
+      current.terminate();
+      status.textContent = "";
+      if (log.error) { error.textContent = log.error; return; }
+      if (expected && (!uuid.test(expected) || log.provider !== "codex" ||
+          (log.sessionId ? log.sessionId !== expected : !source.name.toLowerCase().endsWith(expected + ".jsonl")))) {
+        error.textContent = "That file does not match the Codex ID. Choose the matching file or clear the ID.";
+        return;
       }
-      update();
-    } catch (e) { if (seq === generation) error.textContent = e.message; }
-  };
+      provider = log.provider;
+      rows = log.messages.map((m,i) => ({...m,index:i+1}));
+      search.value = "";
+      prompt.selectedIndex = 0;
+      selectedOnly = false;
+      summary.textContent = (provider === "codex" ? "Codex" : "Claude Code") +
+        " · " + rows.length + " messages · local preview";
+      help.open = false;
+      review.hidden = false;
+      page = Math.ceil(rows.length / size)-1;
+      draw();
+    };
+    worker.postMessage(source);
+  }
+
   action("Continue to setup", () => {
-    const messages = selected();
-    if (!messages.length) throw Error("Select at least one message to continue.");
-    if (messages.some(m => !m.text.trim() || m.text.length > 64000) ||
-        messages.reduce((n,m) => n + m.text.length, 0) > 120000)
-      throw Error("Select up to 120,000 characters total, with 1–64,000 per message.");
-    return () => next({provider, messages});
+    const items = selected();
+    if (!items.length) throw Error("Select at least one message to continue.");
+    if (items.length > 79 || items.some(m => !m.text.trim() || m.text.length > 64000) ||
+        items.reduce((n,m) => n + m.text.length, 0) > 120000)
+      throw Error("Choose up to 79 messages and 120,000 characters total, with 1–64,000 per message.");
+    const messages = items.map(({role,text}) => ({role,text}));
+    return () => next({provider, messages}, "", prompt.value);
   });
   d.showModal();
 }

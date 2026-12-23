@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -79,8 +80,58 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(files["data.txt"], "0")
         self.assertEqual(files["run-1-result.txt"], "42")
         self.assertIn(sha("42"), files["run-1.json"])
+        self.assertNotIn("inputs", json.loads(files["run-1.json"]))
         with self.assertRaises(Problem):
             self.post("import", id=self.id)
+
+    def test_import_frozen_inputs_requires_opt_in_and_preserves_snapshot(self):
+        self.post("file", name="data.txt", content="0")
+        self.finish(self.poll())
+        for who in (self.key, self.peer):
+            with self.assertRaises(Problem):
+                self.post("import", who, id=self.id, include_inputs=True)
+        with self.assertRaises(Problem):
+            self.post("import", id=self.id, include_inputs="yes")
+
+        self.post("import", id=self.id, include_inputs=True)
+        files = {f["name"]: f["content"] for f in self.call("")["sessions"][0]["files"]}
+        self.assertEqual(files["data.txt"], "0")
+        self.assertEqual(
+            json.loads(files["run-1.json"])["inputs"],
+            [{"name": "data.txt", "content": "42"}],
+        )
+
+    def test_large_frozen_inputs_import_fails_atomically(self):
+        self.post("cancel-experiment", id=self.id)
+        self.post("file", name="data.txt", content="\n" * 40_000)
+        run = self.post("experiment", script="print(42)", files=["data.txt"])
+        self.finish(self.poll())
+        with self.assertRaises(Problem) as failure:
+            self.post("import", id=run["id"], include_inputs=True)
+        self.assertEqual(failure.exception.status, 413)
+        self.assertIn("Download the run record", str(failure.exception))
+        self.assertEqual(
+            [f["name"] for f in self.call("")["sessions"][0]["files"]], ["data.txt"]
+        )
+        self.post("import", id=run["id"], include_inputs=False)
+
+    def test_frozen_inputs_import_checks_remaining_workspace_capacity(self):
+        self.post("cancel-experiment", id=self.id)
+        self.post("file", name="data.txt", content="x" * 61_000)
+        run = self.post("experiment", script="print(42)", files=["data.txt"])
+        self.finish(self.poll())
+        self.post("file", name="data.txt", content="y" * 8_000)
+        self.post("file", name="other.txt", content="z" * 60_000)
+
+        with self.assertRaises(Problem) as failure:
+            self.post("import", id=run["id"], include_inputs=True)
+        self.assertEqual(failure.exception.status, 413)
+        self.assertIn("workspace file limit", str(failure.exception))
+        self.assertEqual(
+            [f["name"] for f in self.call("")["sessions"][0]["files"]],
+            ["data.txt", "other.txt"],
+        )
+        self.post("import", id=run["id"])
 
     def test_scope_duplicate_and_cancellation(self):
         for who in [self.key, self.peer]:

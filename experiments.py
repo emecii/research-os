@@ -130,7 +130,12 @@ def owner(db, actor, sid, action, data):
     parent = None
     if action == "experiment" and set(data) <= {"script", "files"}:
         source = snapshot(row, data)
-    elif set(data) == {"id"}:
+    elif set(data) == {"id"} or (
+        action == "import" and set(data) == {"id", "include_inputs"}
+    ):
+        include_inputs = data.get("include_inputs", False)
+        if type(include_inputs) is not bool:
+            raise Problem(400, "Expected include_inputs to be true or false")
         run = detail(db, sid, data["id"])
         parent = run["id"]
         if action == "cancel-experiment" and run["status"] in ("queued", "running"):
@@ -153,10 +158,19 @@ def owner(db, actor, sid, action, data):
                     {k: f[k] for k in ("name", "sha256")} for f in result["files"]
                 ],
             }
+            if include_inputs:
+                manifest["inputs"] = run["inputs"]
+            manifest_content = json.dumps(manifest, ensure_ascii=False, indent=2)
+            if include_inputs and len(manifest_content) > sessions.MAX_TEXT:
+                raise Problem(
+                    413,
+                    "The manifest with frozen inputs exceeds 64,000 characters. "
+                    "Download the run record or import without frozen inputs.",
+                )
             additions = [
                 dict(
                     name=f"run-{parent}.json",
-                    content=json.dumps(manifest, ensure_ascii=False, indent=2),
+                    content=manifest_content,
                 ),
                 dict(name=f"run-{parent}.py", content=run["script"]),
             ]
@@ -166,6 +180,16 @@ def owner(db, actor, sid, action, data):
             )
             if {f["name"] for f in additions} & {f["name"] for f in row["files"]}:
                 raise Problem(409, "A run file already exists in this workspace")
+            if include_inputs and (
+                len(row["files"]) + len(additions) > sessions.MAX_FILES
+                or sum(len(f["content"]) for f in [*row["files"], *additions])
+                > sessions.MAX_WORKSPACE
+            ):
+                raise Problem(
+                    413,
+                    "This import with frozen inputs exceeds the workspace file limit. "
+                    "Download the run record or free up workspace space.",
+                )
             sessions._merge_files(row, additions)
             sessions.save(db, row)
             return {"ok": True}

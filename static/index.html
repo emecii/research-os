@@ -12,6 +12,8 @@
     <link rel="stylesheet" href="/store.css" />
     <link rel="stylesheet" href="/knowledge.css" />
     <link rel="stylesheet" href="/sessions.css" />
+    <link rel="stylesheet" href="/import.css" />
+    <link rel="stylesheet" href="/demo.css" />
     <link rel="stylesheet" href="/experiments.css" />
     <link rel="stylesheet" href="/loop.css" />
     <link rel="stylesheet" href="/reports.css" />
@@ -30,6 +32,7 @@
     <script src="/knowledge.js" defer></script>
     <script src="/objectives.js" defer></script>
     <script src="/board.js" defer></script>
+    <script src="/demo.js" defer></script>
   </head>
   <body>
     <svg width="0" height="0" class="defs" aria-hidden="true">
@@ -56,16 +59,30 @@
       </defs>
     </svg>
     <div id="entry">
-      <section class="surface auth">
-        <div class="brand">
-          <svg><use href="#mark" /></svg>Research OS
+      <div class="entry-layout">
+      <section class="entry-intro" aria-label="Research OS overview">
+        <div class="brand"><svg><use href="#mark" /></svg>Research OS</div>
+        <div class="entry-copy">
+          <h2>Research your team can pick up and verify.</h2>
+          <p>Bring a conversation from Codex or Claude Code. Share a task, replay the experiment and review the evidence together.</p>
         </div>
+        <figure>
+          <figcaption>What happens when one request slows down?</figcaption>
+          <svg viewBox="0 0 380 110" role="img" aria-label="Nine sample response times. The sixth rises to 42 milliseconds. The median stays at 12.">
+            <g stroke="#46716e" stroke-dasharray="3 5"><path d="M8 21H372M8 54H372M8 87H372"/></g>
+            <path d="M10 94L55 90 100 92 145 88 190 90 235 30 280 92 325 88 370 90" fill="none" stroke="#90e6be" stroke-width="2.5" />
+            <g fill="#b6f2d4"><circle cx="10" cy="94" r="3"/><circle cx="55" cy="90" r="3"/><circle cx="100" cy="92" r="3"/><circle cx="145" cy="88" r="3"/><circle cx="190" cy="90" r="3"/><circle cx="280" cy="92" r="3"/><circle cx="325" cy="88" r="3"/><circle cx="370" cy="90" r="3"/></g>
+            <circle cx="235" cy="30" r="6" fill="#ffce87"/><text x="249" y="34" fill="#ffda9e" font-size="14">42 ms</text>
+          </svg>
+          <div>9 sample requests · Median 12 ms</div>
+        </figure>
+      </section>
+      <section class="auth">
         <p id="connecting" role="status">Connecting to your workspace…</p>
         <form id="login" hidden>
           <h1>Open your workspace</h1>
           <p>
-            Use the access token issued by your lab administrator. It stays in
-            this tab for this session.
+            Ask your lab lead for a personal access token. It stays in this tab until you sign out or close it.
           </p>
           <label
             >Access token<input
@@ -80,9 +97,15 @@
           <button class="primary">Sign in</button>
           <button id="mac-entry" type="button" hidden>Download for Mac</button>
           <small id="mac-hint" hidden>Sign in with your lab token to get the Mac preview.</small>
+          <div class="entry-trial">
+            <strong>New here?</strong>
+            <p>Test a claim and review a handoff in your browser. No account or agent needed.</p>
+            <button id="try-demo" type="button">Try a research example</button>
+          </div>
         </form>
         <button id="retry" hidden>Retry connection</button>
       </section>
+      </div>
     </div>
     <dialog id="mac-guide" aria-labelledby="mac-title">
       <h2 id="mac-title">Research OS for Mac</h2>

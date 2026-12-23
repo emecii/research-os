@@ -291,24 +291,161 @@
 .rs-card + .rs-card {
   margin-top: 4px;
 }
-.rs-splash {
-  padding: clamp(24px, 6vw, 68px) clamp(20px, 5vw, 54px);
-  text-align: center;
+.rs-welcome-stack {
   display: grid;
-  gap: 16px;
-  justify-items: center;
-  background: radial-gradient(ellipse at top, #e9f6ee, transparent 68%), white;
+  gap: 14px;
 }
-.rs-splash svg {
+.rs-welcome {
+  overflow: hidden;
+}
+.rs-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
+  gap: clamp(20px, 4vw, 68px);
+  align-items: center;
+  padding: clamp(24px, 4vw, 64px);
+}
+.rs-intro h2 {
+  font-size: clamp(27px, 2.7vw, 42px);
+  max-width: 19ch;
+  line-height: 1.12;
+}
+.rs-intro p,
+.rs-invitation p {
+  color: var(--muted);
+  line-height: 1.6;
+}
+.rs-intro p {
+  max-width: 46ch;
+  margin: 16px 0 23px;
+  font-size: 15px;
+}
+.rs-intro button,
+.rs-invitation button {
+  min-height: 42px;
+  padding-inline: 16px;
+}
+.rs-example {
+  display: grid;
+  gap: 12px;
+  background: var(--rs-tint);
+  padding: clamp(17px, 2vw, 27px);
+  border: 1px solid var(--rs-stroke);
+  border-radius: 12px;
+}
+.rs-example small {
+  font: 600 11px/1.4 var(--mono);
+  letter-spacing: .07em;
   color: var(--rs-accent);
 }
-.rs-splash .primary svg {
-  color: inherit;
+.rs-example svg {
+  width: 100%;
+  max-height: 98px;
+  color: var(--rs-accent);
 }
-.rs-splash p {
-  color: var(--muted);
-  max-width: 54ch;
-  line-height: 1.65;
+.rs-example h3 {
+  font-size: 17px;
+  line-height: 1.35;
+  max-width: 36ch;
+}
+.rs-example button {
+  justify-self: start;
+  color: var(--rs-accent);
+  border-color: #adcfc2;
+}
+.rs-invitation {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+  padding: 22px clamp(24px, 4vw, 64px);
+}
+.rs-priority {
+  background: var(--rs-tint);
+  border: 1px solid #b1d6c5;
+}
+.rs-invitation p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.rs-symbol {
+  color: var(--rs-accent);
+  background: var(--rs-tint);
+  border-radius: 10px;
+  padding: 12px;
+}
+.rs-workspace {
+  container-type: inline-size;
+}
+.rs-toolbar select {
+  flex: 1 1 160px;
+  max-width: 400px;
+}
+.rs-toolbar .rs-tools {
+  margin-left: auto;
+}
+@container (max-width: 910px) {
+  .rs-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rs-toolbar select {
+    width: 100%;
+    max-width: none;
+  }
+  .rs-toolbar .rs-tools {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 700px) {
+  .rs-start {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 22px;
+  }
+  .rs-intro p {
+    margin: 12px 0 16px;
+    font-size: 14px;
+  }
+  .rs-example {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px 16px;
+    align-items: center;
+  }
+  .rs-example h3 {
+    font-size: 15px;
+  }
+  .rs-example svg {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    width: 155px;
+  }
+  .rs-invitation {
+    padding: 19px 22px;
+    gap: 12px;
+  }
+}
+@container (max-width: 510px) {
+  .rs-start { padding: 18px; gap: 16px; }
+  .rs-intro button { flex: auto; }
+  .rs-welcome button { min-height: 42px; }
+  .rs-example { grid-template-columns: minmax(0, 1fr); }
+  .rs-example svg { grid-area: auto; width: 100%; max-height: 65px; }
+  .rs-invitation {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding: 18px;
+    gap: 10px;
+  }
+  .rs-symbol { padding: 7px; }
+  .rs-invitation button { grid-column: 2; justify-self: start; }
+  .rs-toolbar { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .rs-toolbar .actions { width: 100%; }
+  .rs-toolbar .actions button { flex: auto; min-height: 42px; }
+  .rs-toolbar .rs-tools button.rs-mac { flex: 0 0 42px; }
+  .rs-toolbar .rs-mac span { display: none; }
+  .rs-toolbar select { font-size: 16px; }
 }
 @media (max-width: 820px) {
   .rs-layout {
@@ -337,9 +474,6 @@
   .rs-dialog .rs-pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .rs-toolbar select {
-    width: 100%;
-  }
   .rs-dialog {
     padding: 17px;
   }
@@ -348,12 +482,6 @@
     min-height: 38px;
     font-size: 12px;
     padding: 7px 10px;
-  }
-  .rs-toolbar .actions {
-    width: 100%;
-  }
-  .rs-toolbar .actions button {
-    flex: auto;
   }
   .rs-dialog :is(input, textarea, select),
   .rs-compose textarea {

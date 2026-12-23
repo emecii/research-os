@@ -142,7 +142,12 @@ async function api(path, body) {
 }
 const macBrowser = !window.webkit?.messageHandlers?.researchOS;
 let showMacAfterLogin = false;
-$("#mac-entry").hidden = !macBrowser;
+if (macBrowser && location.origin === "https://107.170.16.15") {
+  fetch("/mac-availability", {cache: "no-store", redirect: "error"})
+    .then(r => r.ok && r.json())
+    .then(info => { $("#mac-entry").hidden = !info?.available; })
+    .catch(() => {});
+}
 $("#mac-entry").onclick = () => {
   showMacAfterLogin = true;
   $("#mac-hint").hidden = false;
@@ -196,7 +201,7 @@ async function connect() {
     $("#entry").hidden = true;
     $("#token").value = "";
     await refresh(true);
-    if (showMacAfterLogin && canWrite()) {
+    if (showMacAfterLogin && actor.mac_preview && canWrite()) {
       showMacAfterLogin = false;
       macGuide();
     }

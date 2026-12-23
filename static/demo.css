@@ -1,0 +1,50 @@
+#try-demo { width: 100%; margin-top: 8px; color: var(--green); }
+dialog.demo {
+  width: min(714px, 95vw);
+  padding: clamp(16px, 3vw, 32px);
+  max-height: 94dvh;
+  overscroll-behavior: contain;
+}
+.demo-top, .demo-adjust .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.demo-top { margin-bottom: 16px; min-height: 38px; }
+.demo-top strong, .demo-plot small, .demo-findings small {
+  color: var(--green);
+  font: 600 11px/1.5 var(--mono);
+  letter-spacing: .055em;
+}
+.demo h2 { font-size: clamp(22px, 3vw, 29px); }
+.demo p { margin-top: 7px; line-height: 1.5; }
+.demo-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 29%);
+  gap: 12px;
+  margin-block: 20px;
+}
+.demo-plot, .demo-stat {
+  border-radius: 12px;
+  border: 1px solid #d5e5e0;
+  padding: 16px;
+  background: #f5faf8;
+  min-width: 0;
+}
+.demo-plot svg { width: 100%; margin-block: 10px; }
+.demo-metrics { display: grid; gap: 10px; }
+.demo-stat { display: grid; align-content: center; gap: 3px; background: white; }
+.demo-stat strong { font-size: clamp(19px, 3vw, 25px); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.demo-stat span { font-size: 13px; font-weight: 600; }
+.demo-adjust strong { color: var(--green); }
+.demo-adjust input { display: block; accent-color: var(--green); min-height: 30px; cursor: pointer; padding: 0; margin: 0; }
+.demo-findings:not(:empty) { display: grid; gap: 4px; padding: 14px; margin-bottom: 16px; border-radius: 9px; background: #eaf5ef; }
+.demo-stage { border-top: 1px solid var(--line); padding-top: 16px; }
+.demo-stage h3 { font-size: 18px; outline: none; }
+.demo-stage .actions { margin-top: 16px; }
+.demo button { min-height: 40px; }
+@media (max-width: 580px) {
+  .demo-grid { grid-template-columns: minmax(0, 1fr); margin-block: 14px; gap: 8px; }
+  .demo-metrics { grid-template-columns: repeat(2,minmax(0, 1fr)); gap: 8px; }
+  .demo-stat, .demo-plot { padding: 10px; }
+  .demo-plot svg { margin-block: 4px; }
+  .demo p { font-size: 13px; }
+  .demo-stage button { flex: auto; }
+  .demo-top { margin-bottom: 10px; }
+}
