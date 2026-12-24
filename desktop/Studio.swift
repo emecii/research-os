@@ -181,7 +181,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     let token = input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
     input.stringValue = ""
     let who = try await sync.link(token:token,expected:owner)
-    guard confirm("Use \(who.name) in \(who.project)?","Only the results you approve will be sent to this dashboard. This choice binds the vault to this membership.","Confirm")
+    guard confirm("Use \(who.name) in \(who.project)?","Publishing results and delegating tasks sends the reviewed material to your lab. This choice binds the vault to this membership.","Confirm")
       else { sync.unlink(); throw StudioFailure("Link cancelled.") }
     do { try write(state,revision,who) } catch { sync.unlink(); throw error }
     return ["linked":true]
@@ -231,6 +231,25 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             throw StudioFailure("Turn cancelled.")
           }
           reply(["text":try await turn.run(h,messages)],nil)
+        case "delegations":
+          guard !syncing else { throw StudioFailure("Wait for the current sync to finish.") }
+          syncing = true
+          defer { syncing = false }
+          if body["op"] as? String == "refresh" {
+            guard sync.linked else { reply(nil,nil);return }
+            reply(try await sync.tasks("list",nil,nil),nil)
+            return
+          }
+          if !sync.linked { _ = try await link() }
+          let op = body["op"] as? String ?? "list"
+          let payload = body["payload"] as? [String:Any]
+          if ["post","submit"].contains(op) {
+            let title = op == "post" ? "Post reviewed tasks to your lab?" : "Return the reviewed findings and evidence?"
+            guard confirm(title,"This sends the material in this review to "+(sync.identity?.project ?? "your lab")+". Open calls are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
+          }
+          reply(try await sync.tasks(op,body["id"] as? String,payload),nil)
+        case "contribute":
+          reply(try await contribution(body),nil)
         case "checkpoint", "native":
           reply(try await research(action,body),nil)
         case "recent": recent(reply)
@@ -256,7 +275,7 @@ extension Studio {
     guard let notebook = body["notebook"] as? String, UUID(uuidString:notebook) != nil,
           let library = state as? [String:Any], let rows = library["sessions"] as? [[String:Any]],
           let row = rows.first(where: {$0["id"] as? String == notebook}),
-          let provider = body["provider"] as? String, ["codex","claude"].contains(provider),
+          let provider = body["provider"] as? String, ["codex","claude","copilot"].contains(provider),
           let question = body["question"] as? String, question.utf16.count <= 128000
     else { throw StudioFailure("Save the research notebook before continuing.") }
     let ids = row["threads"] as? [String:String] ?? [:]
@@ -296,6 +315,17 @@ extension Studio {
       directory = base.appendingPathComponent("Research OS/Workspaces").appendingPathComponent(notebook)
       if action == "checkpoint" {
         guard id != nil else { throw StudioFailure("Send a first question to start this conversation.") }
+        if provider == "copilot" {
+          var approved = [[String:String]]()
+          let history = row["messages"] as? [[String:Any]] ?? []
+          for i in history.indices where i > 0 {
+            guard history[i]["role"] as? String == "assistant", history[i]["provider"] as? String == provider,
+              history[i-1]["role"] as? String == "user", let q = history[i-1]["text"] as? String,
+              let a = history[i]["text"] as? String else { continue }
+            approved += [["role":"user","text":q],["role":"assistant","text":a]]
+          }
+          request["messages"] = approved
+        }
         request["cwd"] = directory.path
         return try await turn.adapter("research_memory",request)
       }
@@ -304,7 +334,7 @@ extension Studio {
     guard let executable = Tools.paths(provider).first, !question.isEmpty else {
       throw StudioFailure("Install and sign in to the selected agent first.")
     }
-    let name = provider == "codex" ? "Codex" : "Claude Code"
+    let name = provider == "codex" ? "Codex" : provider == "copilot" ? "GitHub Copilot" : "Claude Code"
     let cross = body["handoff"] as? Bool == true
     let location = isOriginal ? directory.path : "Studio’s separate project folder"
     let operation = id == nil ? "Start a new conversation" : "Append to the existing conversation"
@@ -331,5 +361,36 @@ extension Studio {
           fork || id == nil || next.lowercased() == id?.lowercased(), let answer = response["text"] as? String,
           !answer.isEmpty else { throw StudioFailure("The provider didn’t confirm the conversation ID. Check the original session.") }
     return ["text":answer,"sessionId":next.lowercased(),"forked":fork]
+  }
+}
+
+extension Studio {
+  private func contribution(_ body:[String:Any]) async throws -> [String:Any] {
+    guard let id = body["id"] as? String, let question = body["prompt"] as? String,
+      !question.isEmpty, question.utf16.count <= 128000 else { throw StudioFailure("Invalid task input.") }
+    let task = try await sync.tasks("show",id,nil)
+    guard task["owner"] as? Int == sync.identity?.member, task["status"] as? String == "running",
+      let provider = task["runProvider"] as? String, ["codex","claude","copilot"].contains(provider),
+      let executable = Tools.paths(provider).first, let revision = task["revision"] as? Int,
+      revision == body["revision"] as? Int
+      else { throw StudioFailure("Check your agent installation, task ownership and budget. Refresh the inbox before retrying.") }
+    guard confirm("Run this task with "+provider+"?", "Sends the reviewed brief to your provider using your account in a separate folder. No original notebook or shell access. Up to five minutes, within the task budget. Review the result before returning it.", "Run once")
+      else { throw StudioFailure("Run cancelled.") }
+    let latest = try await sync.tasks("show",id,nil)
+    guard latest["status"] as? String == "running", latest["revision"] as? Int == revision,
+      let seconds = latest["remainingSeconds"] as? NSNumber, seconds.intValue > 1 else { throw StudioFailure("The task changed or its time ran out.") }
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    defer { try? fm.removeItem(at:dir) }
+    let stop = Task { @MainActor in
+      try await Task.sleep(nanoseconds:UInt64(min(300,seconds.intValue-1))*1_000_000_000)
+      if !Task.isCancelled { turn.cancel() }
+    }
+    defer { stop.cancel() }
+    let answer = try await turn.adapter("native_turn",["prompt":question,"provider":provider,"executable":executable,"cwd":dir.path])
+    guard let text = answer["text"] as? String else { throw StudioFailure("No provider response.") }
+    let digest = SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
+    return ["text":text,"digest":digest,"provider":provider]
   }
 }

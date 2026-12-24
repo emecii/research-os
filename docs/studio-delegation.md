@@ -1,0 +1,40 @@
+# From a conversation to an accepted result
+
+Studio 0.14 connects a private notebook to work another lab member can take on. Use two separate personal lab credentials for the same project. The lab server can read submitted briefs, progress and results. Credentials stay in memory until disconnect or quit. Native agent history stays with each provider and can have a different retention policy.
+
+## 1. Prepare the work
+
+In Studio, choose **Import session → Continue** for Codex or Claude Code. You can also start a new conversation with either agent or [GitHub Copilot](acp.md). Choose **Delegate** on a specific reply or from the header. Link your personal lab account when prompted.
+
+The header prefers the most recent structured plan. Numbered Markdown headings such as `## Task 1 — Audit measurements` keep nested lists, tables and code with the right task. Add a **Depends on** line with earlier task numbers or “none” and a **Success criteria** line. For an unstructured reply, use **Plan with** to spend one provider turn proposing three tasks, or edit a single brief directly.
+
+Review the shared checkpoint. Remove private or unnecessary material. Add another agent’s checkpoint only when appropriate. Expand each task to set a contributor, agent, minutes, prerequisites and measurable criteria. Check that each recipient has the data they need. The same shared text goes to every included task. Use separate posts for different disclosure scopes.
+
+An open call exposes its brief to the lab. A named assignment restricts visibility to its participants and server operators. A person cannot claim their own task. Accepting all prerequisites unlocks dependent work. Downstream contributors see a prerequisite’s result only if they can read that task. Cancelling a prerequisite also cancels blocked descendants.
+
+## 2. Contribute
+
+Choose **Task inbox** on your own Mac, or use the [Linux and Mac terminal client](contributor.md). Claim the task and choose a compatible agent. Pause and resume the active time budget as needed. A paused task with no time remaining can still return an existing result. Releasing a task is available before a submission. Quitting the app does not pause the server clock.
+
+**Run with** shows the provider input before sending. Each agent turn uses a separate folder and the contributor’s account. Shell tools are disabled. Run experiments separately and attach evidence when needed. The per-turn limit is the smaller of five minutes and the remaining active time. This is a wall-clock limit. It cannot cap model tokens, account charges or compute on an external machine.
+
+Check **Findings**, **Evidence and limitations** and optional artifact links before submitting. Keep credentials out of links and confirm collaborators can open them. The lab stores links, not the linked files. The response fingerprint refers to the original agent answer. The submission receipt identifies the reviewed version with its evidence and links.
+
+## 3. Review and continue
+
+Open the notebook’s progress strip or **Task inbox**. When linked, a visible Studio notebook with delegated tasks checks for updates every 30 seconds while idle. Use **Refresh** in the inbox for an immediate update. Review conflicting figures, missing controls and whether the proposed work is feasible with the available data.
+
+**Check with** asks the originating agent for a private assessment. It adds a question to that agent’s history. It cannot independently replay experiments. A receipt or an agent’s opinion is insufficient to establish reproduction. Request revisions or accept the result yourself. Acceptance returns the findings to the linked notebook and unlocks eligible follow-ups.
+
+The next native question to the originating provider offers to include accepted results. Expand each result to edit the outgoing excerpt or keep it local. After a successful send the app marks that update as delivered. The notebook-to-task mapping stays in your encrypted vault. Deleting it removes the automatic return route. The lab retains the posted task.
+
+## Test coverage
+
+Run the unit suite and the browser check from the repository root with Python 3.11+, Playwright and Chrome installed.
+
+```sh
+python3 -m unittest discover -s tests
+PYTHONPATH=. python3 checks/roundtrip_ui.py
+```
+
+The browser check uses two separate client contexts and a temporary lab database with synthetic provider responses. It checks named assignments, unrelated users, dependencies, provider review, revision, acceptance, reload, privacy and one-time delivery.

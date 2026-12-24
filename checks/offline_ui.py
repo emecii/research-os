@@ -243,7 +243,7 @@ if __name__=="__main__":
         base=Path(tmp)/"offline"
         shutil.copytree(ROOT/"desktop"/"offline",base)
         shutil.copyfile(ROOT/"desktop"/"continuation.js",base/"continuation.js")
-        for resource in ("markdown-it.min.js","katex.min.js","research-text.js","session-import.js"):
+        for resource in ("delegation.js","markdown-it.min.js","katex.min.js","research-text.js","session-import.js"):
             shutil.copyfile(ROOT/"static"/resource,base/resource)
         browser=pw.chromium.launch(channel="chrome")
         try:

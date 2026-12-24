@@ -10,7 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Research OS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runner"
 mkdir "$app/Contents/Resources/offline"
-cp desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
+cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
 cp desktop/{local_turn,native_turn,research_memory}.py "$app/Contents/Resources/runner/"
 mkdir "$app/Contents/Resources/recent"
 cp desktop/continuation.js desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"

@@ -193,12 +193,103 @@ def claude(binary, cwd, sid, prompt):
         return expected, reply["result"]
 
 
+class ACP:
+    """A text-only ACP v1 client. Never expose a client filesystem or shell."""
+    def __init__(self, process):
+        self.process = process
+        self.seq = 0
+
+    def send(self, **envelope):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **envelope},
+                                            ensure_ascii=False).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def call(self, method, params):
+        self.seq += 1
+        self.send(id=self.seq, method=method, params=params)
+        answer, size = [], 0
+        while True:
+            line = self.process.stdout.readline(4_000_000)
+            if not line.endswith(b"\n"):
+                raise TurnError("Copilot stopped. Check the installed Copilot CLI and your sign-in.")
+            msg = json.loads(line)
+            if msg.get("jsonrpc") != "2.0":
+                raise TurnError("The agent returned an invalid ACP response.")
+            event = msg.get("method")
+            if event and "id" in msg:
+                if event == "session/request_permission":
+                    self.send(id=msg["id"], result={"outcome": {"outcome": "cancelled"}})
+                else:
+                    self.send(id=msg["id"], error={"code": -32601, "message": "Unavailable in Studio"})
+                continue
+            if event:
+                data = msg.get("params", {})
+                # session/load streams the entire past transcript. Never
+                # mistake replayed chunks or reasoning for the current answer.
+                if (event == "session/update" and method == "session/prompt"
+                        and data.get("sessionId") == params["sessionId"]):
+                    update = data["update"]
+                    if update.get("sessionUpdate") == "agent_message_chunk":
+                        block = update["content"]
+                        if block["type"] == "text":
+                            size += len(block["text"])
+                            if size > 64000 or len(answer) >= 64000:
+                                raise TurnError("The ACP answer exceeded the Studio limit.")
+                            answer.append(block["text"])
+                continue
+            if msg.get("id") != self.seq:
+                continue
+            if "error" in msg:
+                if msg["error"].get("code") == -32000:
+                    raise TurnError("Sign in with copilot login in Terminal, then retry.")
+                if method == "session/load":
+                    raise TurnError("Copilot could not reload the original conversation. Check its ID and workspace.")
+                raise TurnError("Copilot could not complete " + method + ". Check your CLI version and sign-in.")
+            result = msg["result"]
+            if method == "session/prompt":
+                if result.get("stopReason") != "end_turn":
+                    raise TurnError("The Copilot turn did not finish. The partial response was discarded.")
+                return "".join(answer)
+            return result
+
+    def turn(self, cwd, sid, prompt):
+        hello = self.call("initialize", {
+            "protocolVersion": 1, "clientCapabilities": {},
+            "clientInfo": {"name": "research-studio", "version": "0.14"},
+        })
+        if hello.get("protocolVersion") != 1:
+            raise TurnError("This agent does not support ACP v1.")
+        context = {"cwd": str(cwd), "mcpServers": []}
+        if sid:
+            if hello.get("agentCapabilities", {}).get("loadSession") is not True:
+                raise TurnError("This ACP agent cannot reload conversations. Update Copilot CLI to continue.")
+            loaded = self.call("session/load", {**context, "sessionId": sid})
+            if loaded.get("sessionId", sid) != sid:
+                raise TurnError("Copilot returned a different conversation.")
+        else:
+            sid = session_id(self.call("session/new", context)["sessionId"])
+        answer = self.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]})
+        return sid, answer
+
+
+def copilot(binary, cwd, sid, prompt):
+    # Keep the equals sign. Copilot treats a bare --available-tools as
+    # the default tool set. The explicit empty value disables every tool.
+    if prompt.lstrip().startswith("/"):
+        raise TurnError("Enter a research question without a Copilot slash command.")
+    args = [binary, "--acp", "--stdio", "--no-auto-update", "--no-custom-instructions",
+            "--disable-builtin-mcps", "--disable-client-telemetry", "--no-ask-user",
+            "--available-tools=", "--deny-tool=shell,write,read,url"]
+    with child(args, cwd) as process:
+        return ACP(process).turn(cwd, sid, prompt)
+
+
 def run(request):
     provider = request["provider"]
     prompt = request["prompt"]
-    if (provider not in ("codex", "claude") or not isinstance(prompt, str) or not prompt.strip()
+    if (provider not in ("codex", "claude", "copilot") or not isinstance(prompt, str) or not prompt.strip()
             or len(prompt) > 128_000):
-        raise TurnError("Choose Codex or Claude Code and a question of up to 128,000 characters.")
+        raise TurnError("Choose Codex, Claude Code or Copilot and a question of up to 128,000 characters.")
     sid = request.get("sessionId")
     if sid is not None:
         sid = session_id(sid)
@@ -214,6 +305,8 @@ def run(request):
         sid, text, forked_from = codex(binary, cwd, sid, prompt,
                                        bool(sid and request.get("allowReads") is True),
                                        request.get("forkIfBusy") is True)
+    elif provider == "copilot":
+        sid, text = copilot(binary, cwd, sid, prompt)
     else:
         sid, text = claude(binary, cwd, sid, prompt)
     if not isinstance(text, str) or not text.strip() or len(text) > 64_000:

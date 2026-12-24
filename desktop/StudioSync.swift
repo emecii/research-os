@@ -79,3 +79,31 @@ final class StudioSync {
     else { throw StudioFailure("Unconfirmed response. Retry this selection.") }
   }
 }
+
+extension StudioSync {
+  func tasks(_ op:String,_ id:String?,_ payload:[String:Any]?) async throws -> [String:Any] {
+    guard let token = credential else { throw StudioFailure("Link your lab account first.") }
+    var path = "/api/delegations"
+    if !["list","post"].contains(op) {
+      guard let id, UUID(uuidString:id) != nil,
+        ["claim","progress","pause","resume","submit","release","changes","accept","cancel","show"].contains(op)
+        else { throw StudioFailure("Invalid task action.") }
+      path += "/" + id + (op == "show" ? "" : "/" + op)
+    }
+    var r = URLRequest(url:URL(string:origin + path)!)
+    r.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
+    if !["list","show"].contains(op) {
+      r.httpMethod = "POST"
+      r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+      r.httpBody = try JSONSerialization.data(withJSONObject:payload ?? [:])
+    }
+    let (data, response) = try await session.data(for:r)
+    guard let http = response as? HTTPURLResponse, let result = try JSONSerialization.jsonObject(with:data) as? [String:Any]
+    else { throw StudioFailure("The task service did not respond.") }
+    if http.statusCode == 401 { unlink() }
+    guard (200...201).contains(http.statusCode) else {
+      throw StudioFailure(result["error"] as? String ?? "Refresh tasks and retry.")
+    }
+    return result
+  }
+}
