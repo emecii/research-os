@@ -22,6 +22,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     NSApp.stopModal(withCode:.alertFirstButtonReturn)
   }
   private let turn = LocalTurn()
+  private var approved: ApprovedPlan?
   private var vault: StudioVault?
   private var revision = -1
   private var state: Any = NSNull()
@@ -70,7 +71,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   }
 
   func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true) }
-  func stop() { picker?.close(nil); turn.cancel(); sync.unlink() }
+  func stop() { approved = nil; picker?.close(nil); turn.cancel(); sync.unlink() }
   func forget() { picker?.close(nil) }
   func flush(_ completion: @escaping (Bool) -> Void) {
     guard !flushing else { return completion(false) }
@@ -112,6 +113,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     completionHandler(frame.isMainFrame && webView.url == page && confirm("Research Studio",message,"Continue"))
   }
   func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+    approved = nil
     turn.cancel()
     view.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
   }
@@ -287,7 +289,33 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             "claude":!Tools.paths("claude").isEmpty,"apple":turn.appleAvailable,
             "appleReason":"Requires macOS 26 and Apple Intelligence enabled with its model ready.",
             "linked":sync.linked,"remembered":login.remembered],nil)
-        case "cancel": turn.cancel(); reply(true,nil)
+        case "cancel": approved = nil; turn.cancel(); reply(true,nil)
+        case "approvePlan":
+          guard approved == nil, !turn.running,
+                let notebook = body["notebook"] as? String,
+                let remaining = body["remaining"] as? [String], let first = remaining.first,
+                let minutes = body["minutes"] as? Int,
+                let library = state as? [String:Any], let rows = library["sessions"] as? [[String:Any]],
+                let row = rows.first(where:{ $0["id"] as? String == notebook }),
+                let batches = row["localRuns"] as? [[String:Any]],
+                let batch = batches.first(where:{ batch in
+                  (batch["tasks"] as? [[String:Any]])?.contains(where:{ $0["id"] as? String == first }) == true
+                }) else { throw StudioFailure("Reopen the saved queue and try again.") }
+          var grant = try ApprovedPlan(snapshot:batch,remaining:remaining,minutes:minutes)
+          let outline = grant.jobs.map { job in
+            let title = job.title.components(separatedBy:.newlines).joined(separator:" ")
+            return "• "+String(title.prefix(72))+" · "+job.provider+" · "+String(job.budget)+" min"
+          }.joined(separator:"\n")
+          let count = grant.jobs.count
+          let summary = "Up to \(count) read-only turns in sequence, \(minutes) min total. No automatic retries.\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts. Stopping or quitting ends approval."
+          guard confirm("Approve this local plan?",summary,"Approve and run")
+            else { throw StudioFailure("Plan paused. Completed answers are saved.") }
+          grant.approve(now:ProcessInfo.processInfo.systemUptime)
+          approved = grant
+          reply(["token":grant.token],nil)
+        case "endPlan":
+          if let token = body["token"] as? String, approved?.token == token { approved = nil }
+          reply(true,nil)
         case "run":
           guard let h = body["harness"] as? String, ["codex","claude","apple"].contains(h),
             let messages = body["messages"] as? [[String:String]] else { throw StudioFailure("Invalid turn.") }
@@ -332,21 +360,30 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             reply(try await isolated(question,provider,executable,180),nil)
             return
           }
-          guard let minutes = body["budget"] as? Int, (1...1440).contains(minutes) else {
-            throw StudioFailure("Check the task time limit.")
+          guard let token = body["token"] as? String, var grant = approved, grant.token == token else {
+            throw StudioFailure("Approve the remaining plan before running.")
           }
-          let title = (body["title"] as? String ?? "Local task").components(separatedBy:.newlines).joined(separator:" ")
-          let position = body["position"] as? Int ?? 1
-          let total = body["total"] as? Int ?? 1
-          guard confirm("Run task \(position) of \(total) with \(provider)?", "\(title.prefix(180))\n\nThis sends the brief, included context and prerequisite answers to your provider. Read-only, up to \(min(minutes,5)) min. Cancel pauses the queue and keeps completed answers.", "Run once")
-            else { throw StudioFailure("Local task cancelled.") }
+          let (job,prepared,seconds) = try grant.start(id:id,now:ProcessInfo.processInfo.systemUptime)
+          guard job.provider == provider, prepared == question else {
+            approved = nil
+            throw StudioFailure("The approved brief changed. Review the remaining plan.")
+          }
+          approved = grant
           let progress: LocalTurn.Progress = { [weak self] stage in
             guard let self, self.view.url == self.page else { return }
             self.view.callAsyncJavaScript("window.studioTaskActivity?.(id,stage)",
               arguments:["id":id,"stage":stage],in:nil,in:.page,completionHandler:nil)
           }
           progress("approved")
-          reply(try await isolated(question,provider,executable,min(5,minutes)*60,progress:progress),nil)
+          do {
+            let out = try await isolated(prepared,provider,executable,seconds,progress:progress)
+            guard approved?.token == token, let text = out["text"] as? String else { throw StudioFailure("Plan stopped.") }
+            try approved?.finish(id:id,text:text)
+            reply(out,nil)
+          } catch {
+            if approved?.token == token { approved = nil }
+            throw error
+          }
         case "contribute":
           reply(try await contribution(body),nil)
         case "checkpoint", "native":

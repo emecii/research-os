@@ -473,6 +473,10 @@ function studioRoundtrip(ui) {
     let stopping=false, task, started, last, phase="Saving your plan", failure;
     const tasks=batch.tasks;
     const done=()=>tasks.filter(t=>t.answer).length;
+    const pending=tasks.filter(t=>!t.answer);
+    const minutes=pending.reduce((sum,t)=>sum+t.budget,0);
+    let token,deadline;
+    const allowance=element("small");
     const panel=element("div","","run-panel");
     const title=element("h3"), elapsed=element("strong","","run-clock");
     const meter=element("progress");
@@ -492,7 +496,7 @@ function studioRoundtrip(ui) {
     const stop=button("Stop run",async()=>{
       stopping=true;stop.disabled=true;
       phase="Stopping…";tick();
-      if (task && !task.answer) await call("cancel");
+      if (token) await call("cancel");
     },"danger");
     const show=()=>{
       sheet("Local tasks");
@@ -501,8 +505,8 @@ function studioRoundtrip(ui) {
     };
     const bar=button("",show,"run-bar");
     $("writing").prepend(bar);
-    panel.append(line(title,elapsed),meter,line(status,activity),queue,
-      element("small","One task at a time. Each needs approval. Agents can write answers here, but can’t edit files or run experiments. Nothing is posted to the lab."));
+    panel.append(line(title,elapsed),meter,line(status,activity),allowance,queue,
+      element("small","One approval covers this queue. Stop at any time. Agents can write answers here, but can’t edit files or run experiments. Nothing is posted to the lab."));
     running={s,show};
     ui.localBusy(s.id);
     show();
@@ -510,6 +514,7 @@ function studioRoundtrip(ui) {
       const now=Date.now();
       const time=started?clock(now-started)+" elapsed · "+clock(task.budget*60000)+" limit":"";
       elapsed.textContent=time;
+      allowance.textContent=deadline?"Plan budget · "+clock(deadline-now)+" left of "+minutes+" min":"Up to "+minutes+" minutes for "+pending.length+" remaining tasks";
       status.textContent=(task?label[task.provider]+" · ":"")+phase;
       const quiet=last?Math.max(0,now-last):0;
       activity.textContent=!last?"":quiet<2000?"Updated just now":quiet<30000?"Updated "+clock(quiet)+" ago":"No runner update for "+clock(quiet);
@@ -524,7 +529,7 @@ function studioRoundtrip(ui) {
         const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer);
         const mode=t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
         row.dataset.mode=mode;
-        state.textContent=({done:"Complete",current:started?"Running":"Needs approval",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
+        state.textContent=({done:"Complete",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
         if (t.answer && !row.querySelector(".run-answer")) {
           const answer=element("div","","run-answer");
           answer.append(renderResearchText(t.answer));
@@ -545,6 +550,12 @@ function studioRoundtrip(ui) {
     try {
       update();
       if (!await changed(s)) throw Error("Save your notebook before running.");
+      phase="Waiting for plan approval";
+      tick();
+      const grant=await call("approvePlan",{notebook:s.id,remaining:pending.map(t=>t.id),minutes});
+      if (!grant?.token) throw Error("No plan approval received.");
+      token=grant.token;
+      deadline=Date.now()+minutes*60000;
       while (!stopping) {
         task=tasks.find(t=>!t.answer && t.dependsOn.every(id=>tasks.some(v=>v.id===id && v.answer)));
         if (!task) {
@@ -552,12 +563,11 @@ function studioRoundtrip(ui) {
           break;
         }
         started=last=null;
-        phase="Waiting for approval";
+        phase="Starting runner";
         update();
         const prompt=localPrompt(batch,task);
         if (prompt.length>128000) throw Error("The combined evidence exceeds 128,000 characters. Delegate a smaller selection.");
-        const result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget,
-          title:task.title,position:done()+1,total:tasks.length});
+        const result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget,token});
         if (!result?.text?.trim() || result.provider!==task.provider) throw Error("No matching agent answer was returned.");
         task.answer=result.text;
         task.digest=result.digest;
@@ -568,6 +578,7 @@ function studioRoundtrip(ui) {
     } catch (e) { failure=e; }
     finally {
       clearInterval(timer);
+      if (token) await call("endPlan",{token}).catch(()=>{});
       delete window.studioTaskActivity;
       const visible=panel.isConnected && $("sheet").open;
       bar.remove();running=null;
@@ -605,7 +616,10 @@ function studioRoundtrip(ui) {
         }
         group.append(card);
       }
-      if (batch.tasks.some(t=>!t.answer)) group.append(button("Run remaining tasks",()=>runLocal(s,batch)));
+      const pending=batch.tasks.filter(t=>!t.answer);
+      if (pending.length) group.prepend(line(
+        element("strong",pending.length+" remaining · "+pending.reduce((n,t)=>n+t.budget,0)+" min max"),
+        button("Run remaining tasks",()=>runLocal(s,batch),"primary")));
       $("fields").append(group);
     }
   }

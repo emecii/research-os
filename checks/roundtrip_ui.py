@@ -90,7 +90,13 @@ class Client:
                 proposed.append(dict(number=row["number"], title=row["title"], description="Prepared brief",
                                      criteria="Report uncertainty", dependsOn=[4] if row.get("unresolved") else row["dependsOn"], reason="Evidence needed"))
             return dict(provider=req["provider"], text=json.dumps(dict(tasks=proposed)))
+        if op == "approvePlan":
+            return dict(token="test-grant")
+        if op == "endPlan":
+            assert req["token"] == "test-grant"
+            return True
         if op == "localTask":
+            assert req["token"] == "test-grant"
             if len(self.calls_for("localTask")) == 2:
                 raise RuntimeError("Provider unavailable")
             return dict(provider=req["provider"], text=FINDING if req["provider"] == "claude" else "Synthesis completed.")
@@ -149,7 +155,7 @@ def live_progress(browser, url, db):
     p.click("#delegate")
     prof.control("Run locally")
     p.wait_for_function("!!window.job")
-    expect(p.locator(".run-queue summary").first).to_contain_text("Needs approval")
+    expect(p.locator(".run-queue summary").first).to_contain_text("Starting")
     expect(p.locator(".run-queue summary").last).to_contain_text("Waiting for 1")
     p.evaluate("""() => {
         window.studioTaskActivity("unrelated","receiving");
@@ -228,7 +234,12 @@ def local_routes(browser, url, db):
     expect(p.locator(".local-result").first).to_contain_text("Added to notebook")
     p.click("#close")
     expect(p.locator("#messages")).to_contain_text("Local result · ready for Codex")
-    assert set(r["action"] for r in prof.calls) <= {"load", "save", "localTask"}
+    assert set(r["action"] for r in prof.calls) <= {"load", "save", "localTask", "approvePlan", "endPlan"}
+    grants = prof.calls_for("approvePlan")
+    assert [g["minutes"] for g in grants] == [7, 5]
+    assert grants[1]["remaining"] == [steps[1]["id"]]
+    assert len(prof.calls_for("endPlan")) == 2
+    assert "test-grant" not in json.dumps(prof.vault)
     assert not student.api()["tasks"]
     prof.remembered = True
     p.click("#sync")

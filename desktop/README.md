@@ -34,6 +34,8 @@ Keep a recoverable backup of the Mac and login Keychain. A vault file alone cann
 
 Choose **Delegate** and set a destination beside each task. **Local agent** runs on your Mac without lab sign-in. **Post to lab** creates an open call unless you expand the task and choose a member. **Remote agent** queues work for an opted-in lab runner. Uncheck **Shared context** to omit the checkpoint from every task. See [delegation](../docs/studio-delegation.md) and [managed sign-in](../docs/managed-auth.md).
 
+For local work, **Approve and run** covers the displayed tasks once, within the combined time budget. **Stop run** ends approval and keeps saved answers. Open **Local tasks → Run remaining tasks** to resume without repeating completed work. The agent can prepare answers and code drafts. Executing experiments requires a separate runner.
+
 ## Selective sync
 
 Choose **Share result** on a note or reply. The title starts generic to avoid copying the private notebook title. Edit the proposed text and review it. Only a random publication ID, title and text are uploaded. An account check identifies the destination before sending. Only an expiring Studio session is saved in Keychain. Your personal code is used for sign-in only. The encrypted vault remembers the membership, so a different account cannot consume a pending queue. Use token rotation to renew the same membership.

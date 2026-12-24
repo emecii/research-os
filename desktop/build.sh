@@ -35,7 +35,7 @@ if [[ "${1:-}" != --distribution && ( -f "$HOME/.config/research-os/local-signin
   flags+=(-DLOCAL_SIGNING desktop/KeychainChannel.swift "$stage/Pin.swift")
 fi
 for arch in arm64 x86_64; do
-  swiftc "${flags[@]}" -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn}.swift -o "$stage/$arch"
+  swiftc "${flags[@]}" -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn,ApprovedPlan}.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/ResearchOS"
 if [[ "${1:-}" == --distribution ]]; then
