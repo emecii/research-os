@@ -98,3 +98,33 @@ For a Developer ID release, install the signing identity and its private key in 
 Only the top frame of the configured HTTPS pilot can call the shared lab bridge. The bridge allows discovery, session start, stop and stop-all. The origin and runner entry point are fixed. A temporary session credential goes into the child process through a pipe. No shell command, arbitrary file path, provider secret or reusable lab login is passed through the launch arguments.
 
 The shared lab is remote code and must be trusted. Its operator can update the web UI. While authorized, the pilot can dispatch provider requests to local sessions. Keep the dashboard secure and review provider billing and session content. The default app does not start experiments unless explicitly approved. A fresh build is required to update the bundled runner.
+
+## Run a local experiment
+
+Choose **Prepare experiment** under a note, agent reply or local task result containing a fenced Python block. Select the block, review it, and optionally add UTF-8 data files. **Experiments** also accepts a new script or an imported JSON package. Nothing runs on import.
+
+Start local Docker and prepare the pinned Python image once.
+
+```sh
+docker pull python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+```
+
+Choose **Run in sandbox** and approve the local run. Python has the standard library, 1 CPU, 256 MiB, 32 processes and 1–60 seconds. No network, mounted host folders or host Python fallback. Write small UTF-8 results into the existing `output/` directory. **Stop run** interrupts active execution.
+
+Example import package with one input file
+
+```json
+{
+  "name": "Count measurements",
+  "entrypoint": "experiment.py",
+  "timeout": 10,
+  "files": [
+    {"name": "experiment.py", "content": "from pathlib import Path\nPath('output/count.txt').write_text(str(len(Path('data.txt').read_text().splitlines())))"},
+    {"name": "data.txt", "content": "3\n5\n"}
+  ]
+}
+```
+
+Use flat filenames and at most 20 files including the script, 64,000 characters per file and 128,000 combined. A run saves code, inputs, logs, runtime identity and captured results in the encrypted local notebook. **Add to notebook** inserts a reference and artifact hashes. **Replay exact run** checks the saved image, exit status, logs and artifacts. A failed script can fail identically. Review the operation and data independently before accepting a finding.
+
+**Export run** saves an unencrypted JSON file including input contents. Reimporting loads the code and inputs for review. For data-heavy experiments using custom dependencies or local models, a separate runner is still required. A scoring package can check that runner's evidence in Studio without regenerating it.

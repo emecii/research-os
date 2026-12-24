@@ -196,6 +196,7 @@
     const s = current(), host = $("messages");
     routing(s);
     collaboration.render(s,host);
+    experiments.render(s,host);
     $("title").textContent = s.title;
     $("title").title = s.title;
     if (!s.messages.length && active?.id !== s.id) host.append(intro());
@@ -228,6 +229,9 @@
       const meta = line(element("span",author(m),"byline"),element("time",date(m.at)));
       meta.className = "meta";
       const actions = line();
+      const record=m.experimentId && s.experiments?.find(run=>run.id===m.experimentId);
+      if (record) actions.append(button("View evidence",()=>experiments.report(s,record),"quiet"));
+      if (m.role!=="user") experiments.offer(s,actions,m.text,s.title);
       if (m.role === "note") actions.append(button("Edit", () => editNote(s,m), "quiet"));
       if (m.role === "assistant" || m.role === "note") actions.append(button("Delegate",()=>collaboration.delegate(s,m),"quiet"));
       if (m.role !== "user") actions.append(button("Share result…", () => publishPreview(s,m), "quiet"));
@@ -803,7 +807,10 @@
       $("retry").hidden = false;
     }
   }
-  const collaboration = studioRoundtrip({$,button,element,line,sheet,close,field,controls,explain,details,
+  const experiments=studioExperiments({$,button,element,line,sheet,field,controls,explain,details,
+    call,changed,draw,current,uuid,notify,busy:()=>!!active});
+  $("experiments").onclick=()=>experiments.open(current());
+  const collaboration = studioRoundtrip({experiments,$,button,element,line,sheet,close,field,controls,explain,details,
     exclusive,call,changed,draw,current,entry,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,
     library:()=>state, busy:()=>!!active,
     localBusy:id=>{active=id?{id,local:true}:null;draw(false);}});

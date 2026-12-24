@@ -602,7 +602,10 @@ function studioRoundtrip(ui) {
         const card=element("article","","local-result");
         card.append(element("small",label[t.provider]+" · "+(t.answer?"Reported":"Waiting")),
           element("h3",t.title));
-        if (t.answer) card.append(renderResearchText(t.answer));
+        if (t.answer) {
+          ui.experiments.offer(s,card,t.answer,t.title);
+          card.append(renderResearchText(t.answer));
+        }
         card.append(details("Brief and evidence",[t.description,batch.context,...t.criteria,
           t.digest && "Response SHA-256 · "+t.digest].filter(Boolean).join("\n\n")));
         if (t.answer) {

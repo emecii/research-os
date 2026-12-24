@@ -290,6 +290,39 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             "appleReason":"Requires macOS 26 and Apple Intelligence enabled with its model ready.",
             "linked":sync.linked,"remembered":login.remembered],nil)
         case "cancel": approved = nil; turn.cancel(); reply(true,nil)
+        case "exportExperiment":
+          guard let notebook = body["notebook"] as? String,
+            let id = body["id"] as? String, UUID(uuidString:id) != nil,
+            let data = state as? [String:Any], let sessions = data["sessions"] as? [[String:Any]],
+            let session = sessions.first(where:{ $0["id"] as? String == notebook }),
+            let runs = session["experiments"] as? [[String:Any]],
+            let run = runs.first(where:{ $0["id"] as? String == id }),
+            var package = run["snapshot"] as? [String:Any]
+          else { throw StudioFailure("Save this experiment before exporting.") }
+          package["name"] = run["name"]
+          package["record"] = run.filter { $0.key != "snapshot" }
+          let bytes = try JSONSerialization.data(withJSONObject:package, options:[.prettyPrinted,.sortedKeys])
+          let save = NSSavePanel()
+          save.nameFieldStringValue = "experiment-"+String(id.prefix(8))+".json"
+          save.message = "Export an unencrypted copy of the script, inputs, logs and outputs."
+          guard save.runModal() == .OK, let url = save.url else { reply(false,nil); return }
+          try bytes.write(to:url,options:.atomic)
+          reply(true,nil)
+        case "experiment":
+          guard approved == nil, !turn.running, let seconds = body["timeout"] as? Int,
+            (1...60).contains(seconds), let files = body["files"] as? [[String:String]],
+            (1...20).contains(files.count), let script = body["entrypoint"] as? String,
+            script.hasSuffix(".py"), files.contains(where:{ $0["name"] == script }),
+            script.rangeOfCharacter(from:.controlCharacters) == nil
+          else { throw StudioFailure("Finish any active run and check the script and time limit.") }
+          let summary = "\(script) and \(files.count-1) input files. Up to \(seconds) seconds, 1 CPU, 256 MiB RAM. No network or mounted folders. The local notebook stores the script, inputs, logs and outputs."
+          guard confirm("Run Python in local Docker?", summary, "Run experiment")
+            else { throw StudioFailure("Cancelled. No code ran.") }
+          var request:[String:Any] = ["entrypoint":script,"files":files,"timeout":seconds]
+          if let image = body["image_id"] as? String { request["image_id"] = image }
+          let receipt = try await turn.adapter("experiment_turn",request)
+          guard let result = receipt["result"] as? [String:Any] else { throw StudioFailure("Invalid sandbox receipt.") }
+          reply(result,nil)
         case "approvePlan":
           guard approved == nil, !turn.running,
                 let notebook = body["notebook"] as? String,
