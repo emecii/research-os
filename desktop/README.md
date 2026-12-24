@@ -32,7 +32,7 @@ Keep a recoverable backup of the Mac and login Keychain. A vault file alone cann
 
 ## Delegate from a reply
 
-Choose **Delegate** and review the prepared briefs. **Local agents** requires no lab sign-in. **Cloud members** lets you choose a person or post an open call. **Cloud agents** queues work for an opted-in lab runner. See [delegation](../docs/studio-delegation.md) and [managed sign-in](../docs/managed-auth.md).
+Choose **Delegate** and set a destination beside each task. **Local agent** runs on your Mac without lab sign-in. **Post to lab** creates an open call unless you expand the task and choose a member. **Remote agent** queues work for an opted-in lab runner. Uncheck **Shared context** to omit the checkpoint from every task. See [delegation](../docs/studio-delegation.md) and [managed sign-in](../docs/managed-auth.md).
 
 ## Selective sync
 

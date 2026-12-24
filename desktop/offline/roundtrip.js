@@ -47,40 +47,23 @@ function studioRoundtrip(ui) {
   // Drafts are entirely local. Only the two cloud routes ask the bridge for lab data.
   async function delegate(s,source=sourceOf(s)) {
     if (busy()) throw Error("Wait for your agent to finish.");
-    sheet("Delegate from this conversation");
+    sheet("Delegate tasks");
     explain("Preparing task briefs on this Mac…");
     await indexing.get(s.id);
     if (!$("sheet").open || current()!==s) return;
     const {drafts,warning}=buildDrafts(s,source);
     $("fields").replaceChildren();
-    let route="local", data;
-    const routes=element("div","","task-routes");
-    routes.setAttribute("role","group");
-    routes.setAttribute("aria-label","Execution destination");
+    const destinations=[["local","Local agent"],["member","Post to lab"],["agent","Remote agent"]];
+    const header=element("div","","route-header");
+    const count=element("strong");
+    header.append(count);
+    const bulk=select(header,"Apply to selected",[["","Set destination…"],...destinations],"");
+    bulk.id="route-all";
+    bulk.parentElement.hidden=drafts.length<2;
+    const list=element("div","","route-list");
     const hint=element("p","","route-hint");
     hint.setAttribute("role","status");
-    const copy={
-      local:"Run in order on this Mac. Your selected providers receive each brief, its context and prerequisite answers. Provider usage applies. Nothing goes to the lab.",
-      member:"Choose a contributor for each brief or leave it open to your lab. Only the task briefs and shared context will be posted.",
-      agent:"Queue tasks for compatible agents volunteered by your lab. Any lab member can see the briefs and context. Tasks wait until a runner connects."
-    };
-    for (const [key,name] of [["local","Local agents"],["member","Cloud members"],["agent","Cloud agents"]]) {
-      const item=button(name,async()=>{
-        if (key===route) return;
-        $("problem").textContent="";
-        if (key!=="local" && !data) {
-          hint.textContent="Connecting to your lab… Your drafts stay on this Mac.";
-          try { data=await exclusive(board); }
-          finally { hint.textContent=copy[route]; }
-          if (!data) return;
-        }
-        route=key;
-        update();
-      });
-      item.id="route-"+key;
-      routes.append(item);
-    }
-    $("fields").append(routes,hint);
+    let data;
     if (warning) explain(warning);
     if (s.provider && !/^#{1,6}\s+(?:\*\*)?Task\s*#?\d+/im.test(source?.text||"")) {
       $("fields").append(button("Plan with "+label[s.provider],async()=>{
@@ -89,8 +72,31 @@ function studioRoundtrip(ui) {
         if (answer && current()===s) await delegate(s,s.messages.at(-1));
       }));
     }
+    $("fields").append(header,list);
+    const background=element("details","","route-context");
+    const preview=element("summary");
+    background.append(preview);
+    const contextRow=element("div","","context-row");
+    const include=element("input");
+    include.type="checkbox";
+    include.setAttribute("aria-label","Include shared context");
+    contextRow.append(include,background);
+    $("fields").append(contextRow,hint);
     const shared=field("Shared context",text(s.snapshots?.[s.provider]?.text || s.checkpoint?.text || "",64000),true,64000);
+    background.append(shared.parentElement);
     shared.rows=4;
+    include.checked=!!shared.value.trim();
+    const context=()=>include.checked?shared.value.trim():"";
+    function showContext() {
+      include.disabled=!shared.value.trim();
+      preview.textContent="Shared context · "+(shared.value.trim()?shared.value.trim().length.toLocaleString()+" characters"+(include.checked?" for every task":" excluded"):"Add background");
+    }
+    include.onchange=showContext;
+    shared.oninput=()=>{
+      if (include.disabled || !shared.value.trim()) include.checked=!!shared.value.trim();
+      showContext();
+    };
+    showContext();
     shared.placeholder="Optional background included with every selected task";
     const other=Object.entries(s.snapshots||{}).filter(([key])=>key!==s.provider);
     if (other.length) {
@@ -100,26 +106,39 @@ function studioRoundtrip(ui) {
           if (shared.value.length+snapshot.text.length+2>64000) throw Error("Shorten the context before adding another checkpoint.");
           shared.value+="\n\n"+snapshot.text;
           add.disabled=true;
+          include.checked=true;
+          showContext();
           shared.focus();
         });
         choices.append(add);
       }
-      $("fields").append(choices);
+      background.append(choices);
     }
     const defaultAgent=[s.destination,s.provider].find(a=>agents.includes(a)) || "codex";
     const providers=agents.map(a=>[a,label[a]]);
     const forms=drafts.map((draft,i)=>{
-      const card=element("details","","task-card");
+      const item=element("div","","task-card");
+      const keep=element("input");keep.type="checkbox";keep.checked=true;
+      const card=element("details");
       card.open=drafts.length===1;
       const summary=element("summary");
       const caption=element("span"), destination=element("small");
       summary.append(caption,destination);card.append(summary);
-      const keep=element("input");keep.type="checkbox";keep.checked=true;
-      const check=element("label","","check");check.append(keep,element("span","Include task"));card.append(check);
+      item.append(keep,card);
+      const picker=select(item,"",destinations,"local");
+      picker.parentElement.className="destination";
+      let route;
       const title=input(card,"Title",draft.title,300),description=input(card,"Brief",draft.description,16000,4);
       const criteria=input(card,"Success criteria · one per line",draft.criteria,4096,2);
       const row=element("div","","task-grid");card.append(row);
       const who=select(row,"Contributor",[["","Open to the lab"]],"");
+      const assign=button("Choose a lab member…",async()=>{
+        data=await exclusive(board);
+        if (!data) return;
+        for (const f of forms) f.members();
+        who.focus();
+      });
+      who.parentElement.append(assign);
       const provider=select(row,"Agent",providers,defaultAgent);
       const budget=input(row,"Minutes","5",4);budget.type="number";budget.min=1;budget.max=5;
       const prior=drafts.filter(d=>d!==draft).map(d=>{
@@ -128,34 +147,46 @@ function studioRoundtrip(ui) {
         return [box,d.id];
       });
       const settings={local:[defaultAgent,"5"],member:["any","15"],agent:["any","15"]};
-      let last;
+
       function describe() {
         caption.textContent=(i+1)+". "+(title.value.trim() || "Untitled task");
-        destination.textContent=keep.checked ? [route==="member" && who.selectedOptions[0]?.text,
-          provider.selectedOptions[0]?.text,budget.value+" min"].filter(Boolean).join(" · ") : "Skipped";
+        keep.setAttribute("aria-label","Include "+caption.textContent);
+        picker.setAttribute("aria-label","Destination for "+caption.textContent);
+        picker.disabled=!keep.checked;
+        item.classList.toggle("skipped",!keep.checked);
+        const where=route==="member"?who.selectedOptions[0]?.text:route==="local"?"This Mac":"Lab runner";
+        const waiting=prior.filter(([box])=>box.checked).map(([,id])=>drafts.findIndex(d=>d.id===id)+1);
+        destination.textContent=keep.checked ? [where,
+          provider.value==="any"?"Any agent":provider.selectedOptions[0]?.text,budget.value+" min",waiting.length && "After "+waiting.join(", ")].filter(Boolean).join(" · ") : "Skipped";
       }
-      card.addEventListener("input",()=>{
+      card.addEventListener("input",()=>{describe();totals();});
+      keep.onchange=()=>{describe();totals();};
+      picker.onchange=()=>{update(picker.value);totals();};
+      list.append(item);
+      function members() {
+        if (!data) return;
+        for (const m of data.members) if (m.id!==data.me.id) who.add(new Option(m.name,m.id));
+        assign.hidden=true;
+        who.hidden=false;
+      }
+      who.hidden=true;
+      function update(next) {
+        if (route) settings[route]=[provider.value,budget.value];
+        route=picker.value=next;
+        item.dataset.route=route;
+        who.parentElement.hidden=route!=="member";
+        row.classList.toggle("with-member",route==="member");
+        provider.replaceChildren();
+        if (route!=="local") provider.add(new Option("Any supported agent","any"));
+        for (const [key,value] of providers) provider.add(new Option(value,key));
+        budget.max=route==="local"?5:1440;
+        [provider.value,budget.value]=settings[route];
         describe();
-        totals();
-      });
-      $("fields").append(card);
+      }
+      update("local");
       return {
-        keep,budget,
-        update() {
-          if (last) settings[last]=[provider.value,budget.value];
-          last=route;
-          who.parentElement.hidden=route!=="member";
-          if (route==="member" && who.options.length===1)
-            for (const m of data.members) if (m.id!==data.me.id) who.add(new Option(m.name,m.id));
-          row.classList.toggle("with-member",route==="member");
-          provider.replaceChildren();
-          if (route!=="local") provider.add(new Option("Any supported agent","any"));
-          for (const [key,value] of providers) provider.add(new Option(value,key));
-          budget.max=route==="local"?5:1440;
-          [provider.value,budget.value]=settings[route];
-          describe();
-        },
-        read:()=>keep.checked ? {id:draft.id,title:title.value.trim(),description:description.value.trim(),context:shared.value.trim(),
+        keep,budget,picker,update,members,
+        read:()=>keep.checked ? {id:draft.id,title:title.value.trim(),description:description.value.trim(),context:context(),
           criteria:criteria.value.split("\n").map(x=>x.trim()).filter(Boolean),provider:provider.value,
           budget:Number(budget.value),assignee:route==="member"?Number(who.value)||null:null,target:route,
           dependsOn:prior.filter(([b])=>b.checked).map(([,id])=>id)} : null
@@ -164,50 +195,74 @@ function studioRoundtrip(ui) {
     const summary=element("small","","route-total");
     function totals() {
       const selected=forms.filter(f=>f.keep.checked);
-      const minutes=selected.reduce((n,f)=>n+Number(f.budget.value),0);
-      summary.textContent=selected.length+" of "+forms.length+" selected · "+minutes+" min total";
+      $("problem").textContent="";
+      const local=selected.filter(f=>f.picker.value==="local");
+      const lab=selected.length-local.length;
+      const remote=selected.some(f=>f.picker.value==="agent");
+      count.textContent=selected.length+" of "+forms.length+" selected";
+      const minutes=local.reduce((n,f)=>n+Number(f.budget.value),0);
+      summary.textContent=[local.length && minutes+" min on Mac",lab && lab+" for lab"].filter(Boolean).join(" · ");
+      hint.textContent=[
+        lab && "The lab receives posted briefs, criteria and any included context.",
+        remote && "Remote tasks wait for a compatible lab runner.",
+        local.length && "Local tasks use your provider account. Local results stay on this Mac."
+      ].filter(Boolean).join(" ");
+      hint.hidden=!selected.length;
       submit.disabled=!selected.length;
+      submit.textContent=lab && local.length?"Post "+lab+" & run "+local.length+" locally":lab?"Post tasks":"Run locally";
     }
+    bulk.onchange=()=>{
+      if (!bulk.value) return;
+      for (const f of forms) if (f.keep.checked) f.update(bulk.value);
+      bulk.value="";
+      totals();
+    };
     const submit=button("",async()=>{
       const tasks=forms.map(f=>f.read()).filter(Boolean);
-      const max=route==="local"?5:1440;
-      if (!tasks.length || tasks.some(t=>!t.description||!t.title||!t.criteria.length||!Number.isInteger(t.budget)||t.budget<1||t.budget>max))
-        throw Error("Include at least one task with a title, brief, criteria and 1–"+max+" minutes.");
+      if (!tasks.length) throw Error("Select a task first.");
+      for (const t of tasks) {
+        const max=t.target==="local"?5:1440;
+        if (!t.description||!t.title||!t.criteria.length||!Number.isInteger(t.budget)||t.budget<1||t.budget>max)
+          throw Error("Check “"+(t.title||"Untitled task")+"”. Include a title, brief, criteria and 1–"+max+" minutes.");
+        for (const id of t.dependsOn) {
+          const parent=tasks.find(d=>d.id===id);
+          if (!parent) throw Error("Include each prerequisite or clear its dependency.");
+          if ((parent.target==="local")!==(t.target==="local"))
+            throw Error("“"+t.title+"” waits for “"+parent.title+"”. Keep both on this Mac or both in the lab, or edit the dependency.");
+        }
+      }
       if (tasks.some(t=>t.criteria.length>20||t.criteria.some(c=>c.length>2048)))
         throw Error("Use up to 20 criteria per task, with at most 2,048 characters each.");
-      if (tasks.some(t=>t.dependsOn.some(id=>!tasks.some(d=>d.id===id)))) throw Error("Include each prerequisite or clear its dependency.");
       const left=new Set(tasks.map(t=>t.id));
       while (left.size) {
         const ready=tasks.find(t=>left.has(t.id) && t.dependsOn.every(id=>!left.has(id)));
         if (!ready) throw Error("Two or more tasks wait for each other. Remove a dependency.");
         left.delete(ready.id);
       }
-      if (route==="local") {
-        const batch={context:shared.value.trim(),tasks:tasks.map(({context,...task})=>task)};
-        s.localRuns ||= [];
-        s.localRuns.unshift(batch);
-        return runLocal(s,batch);
+      const local=tasks.filter(t=>t.target==="local");
+      const posts=tasks.filter(t=>t.target!=="local");
+      // Confirm the lab portion first. A cancelled sign-in must never start local work.
+      if (posts.length) {
+        const saved=await exclusive(async()=>{
+          s.taskLinks ||= {};
+          for (const t of posts) s.taskLinks[t.id]={provider:s.provider || s.destination || "codex",status:"posting",title:t.title};
+          if (!await changed(s)) throw Error("Save the notebook first.");
+          const out=await rpc("post",null,{tasks:posts});
+          for (const t of out.tasks) s.taskLinks[t.id].status=t.status;
+          await changed(s);
+          return out;
+        });
+        if (!saved) return;
+        draw(false);
+        if (!local.length) return inbox(s);
       }
-      const saved=await exclusive(async()=>{
-        s.taskLinks ||= {};
-        for (const t of tasks) s.taskLinks[t.id]={provider:s.provider || s.destination || "codex",status:"posting",title:t.title};
-        if (!await changed(s)) throw Error("Save the notebook first.");
-        const out=await rpc("post",null,{tasks});
-        for (const t of out.tasks) s.taskLinks[t.id].status=t.status;
-        await changed(s);
-        return out;
-      });
-      if (saved) {draw(false);await inbox(s);}
+      const batch={context:context(),tasks:local.map(({context,...task})=>task)};
+      s.localRuns ||= [];
+      s.localRuns.unshift(batch);
+      return runLocal(s,batch,posts.length);
     },"primary");
-    function update() {
-      for (const item of routes.children) item.setAttribute("aria-pressed",String(item.id==="route-"+route));
-      hint.textContent=copy[route];
-      for (const form of forms) form.update();
-      submit.textContent=route==="local"?"Run locally":"Post tasks";
-      totals();
-    }
     controls(summary,submit);
-    update();
+    totals();
   }
 
   function localPrompt(batch,task) {
@@ -216,7 +271,7 @@ function studioRoundtrip(ui) {
       task.title,task.description,batch.context,...inputs.map(t=>"Prerequisite · "+t.title+"\n"+t.answer),
       "Success criteria",...task.criteria].filter(Boolean).join("\n\n");
   }
-  async function runLocal(s,batch) {
+  async function runLocal(s,batch,posted=0) {
     let stopping=false;
     sheet("Local tasks");
     const headline=element("strong");
@@ -250,6 +305,7 @@ function studioRoundtrip(ui) {
       $("close").disabled=false;
       draw(false);
       localResults(s);
+      if (posted) controls(button("View lab posts ("+posted+")",()=>inbox(s)));
       if (failure || stopping) notify(stopping?"Stopped. Completed answers are saved.":failure);
     }
   }

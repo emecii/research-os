@@ -132,7 +132,7 @@ def local_routes(browser, url, db):
     student = Client(browser, url, db, issue(db, "routes", "Researcher", "researcher"))
     p = prof.page
     p.click("#delegate")
-    expect(p.locator("#route-local")).to_have_attribute("aria-pressed", "true")
+    expect(p.locator(".destination select").first).to_have_value("local")
     cards = p.locator(".task-card")
     expect(cards).to_have_count(2)
     first = cards.first
@@ -181,18 +181,20 @@ def local_routes(browser, url, db):
     first.locator("summary").click()
     first.get_by_label("Brief").fill("Keep edits when changing destination")
     prof.cancel_login = True
-    p.click("#route-member")
+    p.select_option("#route-all", "member")
+    first.get_by_text("Choose a lab member…").click()
     expect(p.locator("#problem")).to_contain_text("Sign-in cancelled")
-    expect(p.locator("#route-local")).to_have_attribute("aria-pressed", "true")
+    p.select_option("#route-all", "local")
+    expect(p.locator(".destination select").first).to_have_value("local")
     expect(first.get_by_label("Brief")).to_have_value("Keep edits when changing destination")
     prof.cancel_login = False
-    p.click("#route-agent")
-    expect(p.locator("#route-agent")).to_have_attribute("aria-pressed", "true")
+    p.select_option("#route-all", "agent")
+    expect(p.locator(".destination select").first).to_have_value("agent")
     expect(first.get_by_label("Contributor")).not_to_be_visible()
     first.get_by_label("Agent").select_option("claude")
-    p.click("#route-local")
+    p.select_option("#route-all", "local")
     expect(first.get_by_label("Agent")).to_have_value("codex")
-    p.click("#route-agent")
+    p.select_option("#route-all", "agent")
     expect(first.get_by_label("Agent")).to_have_value("claude")
     expect(first.get_by_label("Brief")).to_have_value("Keep edits when changing destination")
     assert p.locator("#sheet").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -211,6 +213,64 @@ def local_routes(browser, url, db):
     prof.ctx.close()
 
 
+def mixed_routes(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "mixed", "Professor", "lead"), professor=True)
+    student = Client(browser, url, db, issue(db, "mixed", "Reviewer", "researcher"))
+    p = prof.page
+    prof.vault["state"]["sessions"][0]["messages"][-1]["text"] = """## Task 1 — Analyze pilot results
+Depends on: none
+Private pilot observations.
+
+## Task 2 — Verify published benchmarks
+Depends on: 1
+Check the reported results against the paper.
+
+## Task 3 — Reproduce baseline scores
+Depends on: none
+Use the published dataset and report the mean score."""
+    p.reload()
+    p.click("#delegate")
+    cards = p.locator(".task-card")
+    routes = cards.locator(".destination select")
+    expect(routes).to_have_count(3)
+    cards.first.locator("> input").uncheck()
+    p.select_option("#route-all", "member")
+    expect(routes.first).to_have_value("local")
+    cards.first.locator("> input").check()
+    routes.last.select_option("agent")
+    prof.control("Post 2 & run 1 locally")
+    expect(p.locator("#problem")).to_contain_text("Keep both on this Mac")
+    assert not prof.calls_for("delegations") and not prof.calls_for("localTask")
+    second = cards.nth(1)
+    second.locator("summary").click()
+    second.get_by_label("Wait for Analyze pilot results").uncheck()
+    second.locator("summary").click()
+    p.get_by_label("Include shared context").uncheck()
+    expect(p.locator(".route-context summary")).to_contain_text("excluded")
+    for width in (390, 1160):
+        p.set_viewport_size({"width": width, "height": 800})
+        assert p.locator("#sheet").evaluate("el => el.scrollWidth <= el.clientWidth")
+    prof.cancel_login = True
+    prof.control("Post 2 & run 1 locally")
+    expect(p.locator("#problem")).to_contain_text("Sign-in cancelled")
+    assert not prof.calls_for("localTask") and not student.api()["tasks"]
+    prof.cancel_login = False
+    prof.control("Post 2 & run 1 locally")
+    expect(p.locator(".local-result")).to_have_count(1)
+    posted = student.api()["tasks"]
+    assert sorted(t["target"] for t in posted) == ["agent", "member"]
+    runs = prof.calls_for("localTask")
+    assert len(runs) == 1 and "Private pilot" in runs[0]["prompt"]
+    assert "published dataset" not in runs[0]["prompt"]
+    sent = json.dumps(prof.calls_for("delegations"))
+    assert SENT not in sent and SENT not in runs[0]["prompt"] and all(x not in sent for x in ("Private pilot", "Analyze pilot", PRIVATE, prof.thread))
+    prof.control("View lab posts (2)")
+    expect(p.locator(".inbox-card")).to_have_count(2)
+    assert not prof.errors, prof.errors
+    student.ctx.close()
+    prof.ctx.close()
+
+
 def exercise(browser, folder):
     local = folder / "offline"
     shutil.copytree(ROOT / "desktop/offline", local)
@@ -218,6 +278,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    mixed_routes(browser, url, folder / "mixed.db")
     local_routes(browser, url, folder / "routes.db")
     db = folder / "board.db"
     prof = Client(browser, url, db, issue(db, "lab", "Professor", "lead"), professor=True)
@@ -227,12 +288,14 @@ def exercise(browser, folder):
     p.click("#delegate")
     cards = p.locator(".task-card")
     expect(cards).to_have_count(2)
-    expect(p.get_by_label("Shared context")).to_have_value(SENT)
+    expect(p.get_by_label("Shared context", exact=True)).to_have_value(SENT)
     assert not prof.calls_for("delegations")
-    p.click("#route-member")
+    p.select_option("#route-all", "member")
     for i in range(2):
         card = cards.nth(i)
         card.locator("summary").click()
+        if not i:
+            card.get_by_text("Choose a lab member…").click()
         card.get_by_label("Contributor").select_option(str(student.me))
         card.get_by_label("Agent").select_option("claude")
         if i:

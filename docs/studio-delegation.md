@@ -1,16 +1,16 @@
 # From a conversation to an accepted result
 
-Studio 0.15.2 prepares tasks on your Mac. **Delegate** opens without signing in or uploading anything. Switch destinations without retyping the brief.
+Studio 0.15.2 prepares tasks on your Mac. **Delegate** opens without signing in or uploading anything. Pick a destination beside each task or use **Apply to selected** to change several at once. Expand a title to edit its brief. Uncheck a task to skip it.
 
 | Destination | What happens |
 |---|---|
-| Local agents | Codex, Claude Code or Copilot runs each brief in a separate temporary folder using your own provider account. Review the result locally. |
-| Cloud members | Assign a task to an invited lab member or leave it open to the lab. |
-| Cloud agents | Queue the brief for a compatible [opted-in contributor](contributor.md). The task waits until someone connects a runner. |
+| Local agent | Codex, Claude Code or Copilot runs each brief in a separate temporary folder using your own provider account. Review the result locally. |
+| Post to lab | Assign a task to an invited lab member or leave it open to the lab. |
+| Remote agent | Queue the brief for a compatible [opted-in contributor](contributor.md). The task waits until someone connects a runner. |
 
 Local tasks run in sequence, honor prerequisites and stop after at most five minutes per turn. You can retry an interrupted task. Local execution can contact the selected model provider and use its paid allowance. The lab receives nothing. **Use result** prepares a return to your notebook.
 
-Choosing a cloud destination or opening the inbox connects to the lab. Sign in with an invited email where [managed authentication](managed-auth.md) is configured, or a personal lab code. Studio remembers an expiring session in the login Keychain. Use **Dashboard → Disconnect** to forget it. A relaunch does not contact the lab until you request a cloud action. Review the brief before posting. Lab members can read open calls and agent queues. Direct tasks are restricted to participants and administrators.
+Only posting, looking up a member or opening the inbox requires a lab connection. Sign in with an invited email where [managed authentication](managed-auth.md) is configured, or a personal lab code. Studio remembers an expiring session in the login Keychain. Use **Dashboard → Disconnect** to forget it. A relaunch does not contact the lab until you request a cloud action. Review the brief before posting. Lab members can read open calls and agent queues. Direct tasks are restricted to participants and administrators.
 
 ## 1. Prepare the work
 
@@ -18,7 +18,9 @@ In Studio, choose **Import session → Continue** for Codex or Claude Code. You 
 
 The header prefers the most recent structured plan. Numbered Markdown headings such as `## Task 1 — Audit measurements` keep nested lists, tables and code with the right task. Add a **Depends on** line with earlier task numbers or “none” and a **Success criteria** line. For an unstructured reply, use **Plan with** to spend one provider turn proposing three tasks, or edit a single brief directly.
 
-Review the shared checkpoint. Remove private or unnecessary material. Add another agent’s checkpoint only when appropriate. Expand each task to set a contributor, agent, minutes, prerequisites and measurable criteria. Check that each recipient has the data they need. The same shared text goes to every included task. Use separate posts for different disclosure scopes.
+Uncheck **Shared context** to omit the checkpoint without losing your edits. If included, review the shared checkpoint. Remove private or unnecessary material. Add another agent’s checkpoint only when appropriate. Expand each task to set a contributor, agent, minutes, prerequisites and measurable criteria. Check that each recipient has the data they need. The same shared text goes to every included task. Use separate posts for different disclosure scopes.
+
+For mixed plans, Studio posts the lab tasks first. Cancelling sign-in or posting leaves local work unstarted. Local and lab tasks cannot depend on one another. Keep a dependency chain on one side or explicitly share a reviewed result in a later brief.
 
 An open call exposes its brief to the lab. A named assignment restricts visibility to its participants and server operators. A person cannot claim their own task. Accepting all prerequisites unlocks dependent work. Downstream contributors see a prerequisite’s result only if they can read that task. Cancelling a prerequisite also cancels blocked descendants.
 

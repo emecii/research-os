@@ -309,8 +309,10 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           let op = body["op"] as? String ?? "list"
           let payload = body["payload"] as? [String:Any]
           if ["post","submit"].contains(op) {
-            let title = op == "post" ? "Post reviewed tasks to your lab?" : "Return the reviewed findings and evidence?"
-            guard confirm(title,"This sends the material in this review to "+(sync.identity?.project ?? "your lab")+". Open calls and agent queues are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
+            let posts = payload?["tasks"] as? [[String:Any]] ?? []
+            let title = op == "post" ? "Post \(posts.count) lab task\(posts.count == 1 ? "" : "s")?" : "Return the reviewed findings and evidence?"
+            let material = op == "post" ? "This sends only the lab tasks and included shared context to " : "This sends the material in this review to "
+            guard confirm(title,material+(sync.identity?.project ?? "your lab")+". Open calls and agent queues are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
           }
           reply(try await sync.tasks(op,body["id"] as? String,payload),nil)
         case "localTask":
