@@ -1,6 +1,6 @@
 # Google sign-in for the private results dashboard
 
-Google sign-in gives a pre-approved lab member a one-hour read-only browser session. They can view the dashboard projection for their existing membership, including their own accepted summaries and saved reports. The session cannot open private chat history, post tasks, approve work, create runner credentials or launch an agent. The desktop workspace still needs a personal lab credential. This setting concerns access to existing server data. It does not relocate any stored research.
+Google sign-in gives a pre-approved lab member a one-hour read-only browser session. They can view the dashboard projection for their existing membership, including their own accepted summaries and saved reports. The session cannot open private chat history, post tasks, approve work, create runner credentials or launch an agent. Studio and the Problems board support [managed email sign-in](managed-auth.md) or a personal lab credential. This setting concerns access to existing server data. It does not relocate any stored research.
 
 ## Set up the host
 

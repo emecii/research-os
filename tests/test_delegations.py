@@ -144,6 +144,28 @@ class DelegationTests(unittest.TestCase):
             self.rejected(400, self.prof, dict(self.task, **bad))
         self.assertEqual(self.call(self.prof)["tasks"], [])
 
+    def test_cloud_agent_route_is_explicit_and_provider_bound(self):
+        agent = dict(self.task, assignee=None, target="agent")
+        self.rejected(400, self.prof, dict(self.task, target="agent"))
+        self.rejected(400, self.prof, dict(agent, target="local"))
+        self.assertEqual(self.call(self.prof, agent)["target"], "agent")
+        self.rejected(409, self.prof, dict(agent, target="member"))
+        claim = dict(self.claim, target="agent")
+        self.rejected(409, self.student, self.claim, "claim")
+        self.rejected(403, self.prof, claim, "claim")
+        self.rejected(403, self.worker, claim, "claim")
+        self.rejected(404, self.foreign, claim, "claim")
+        self.rejected(409, self.student, dict(claim, provider="codex"), "claim")
+        self.assertEqual(self.call(self.student, claim, "claim")["owner"], self.sid)
+        self.rejected(404, self.peer, claim, "claim")
+        self.call(self.student, self.returned, "submit")
+        self.assertEqual(self.call(self.prof, {}, "accept")["status"], "accepted")
+        person = dict(self.task, id=uid())
+        first = self.call(self.prof, person)
+        self.assertEqual(first["target"], "member")
+        self.assertEqual(first, self.call(self.prof, dict(person, target="member")))
+        self.rejected(409, self.student, dict(claim, requestId=uid()), "claim", person["id"])
+
     def test_racing_claims_preserve_one_owner(self):
         self.call(self.prof, dict(self.task, assignee=None))
         def claim(token):

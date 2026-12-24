@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive lab inbox and one-shot JSON client. Requires Python 3.11+."""
+"""Lab inbox, one-shot cloud agent and JSON client. Requires Python 3.11+."""
 import argparse
 import getpass
 import json
@@ -135,6 +135,62 @@ def local_answer(provider, prompt, deadline):
             return result["text"]
 
 
+def agent_once(origin, token, provider, minutes, task_id=None, wait=0):
+    """Opt in to at most one new agent task. Never auto-run personal assignments."""
+    if (provider not in PROVIDERS or type(minutes) is not int or not 1 <= minutes <= 5
+            or type(wait) is not int or not 0 <= wait <= 300):
+        raise ClientError("Choose a supported provider, 1–5 active minutes and 0–300 seconds to wait.")
+    if task_id is not None:
+        task_id = str(UUID(task_id))
+    if not shutil.which(provider) or not (Path(__file__).resolve().parent / "desktop" / "native_turn.py").is_file():
+        raise ClientError("Install the selected CLI and run from the Research OS checkout.")
+    stop = time.monotonic() + wait
+    while True:
+        inbox = request(origin, token, "list")
+        me = inbox["me"]["id"]
+        for task in reversed(inbox["tasks"]):
+            if (task.get("target") != "agent" or task["status"] != "open" or task["creator"] == me
+                    or task["provider"] not in (provider, "any") or task["assignee"] is not None
+                    or (task_id and task["id"] != task_id) or task["remainingSeconds"] <= 1):
+                continue
+            key = task["id"]
+            start = time.monotonic()
+            try:
+                claimed = request(origin, token, "claim", key, dict(provider=provider, target="agent",
+                                  revision=task["revision"], requestId=str(uuid4())))
+            except ClientError as exc:
+                if exc.status in (404, 409):  # A different runner won the race.
+                    continue
+                raise
+            if (claimed.get("target") != "agent" or claimed["id"] != key or claimed["owner"] != me
+                    or claimed["status"] != "running" or claimed["runProvider"] != provider):
+                raise ClientError("Could not verify the agent claim. Check the inbox.")
+            revision = claimed["revision"]
+            deadline = start + min(minutes * 60, claimed["remainingSeconds"] - 1)
+            try:
+                answer = local_answer(provider, brief(claimed), deadline)
+                if time.monotonic() >= deadline:
+                    raise ClientError("Agent exceeded the approved time. No result submitted.")
+            except (ClientError, OSError, ValueError, KeyboardInterrupt):
+                # Failure before submission can safely return the original brief.
+                # A revision check keeps concurrent cancellation or edits authoritative.
+                try:
+                    request(origin, token, "release", key, dict(revision=revision, requestId=str(uuid4()),
+                            message="Cloud agent stopped before submission."))
+                except ClientError as error:
+                    raise ClientError("Agent stopped. Check the inbox to confirm task status.") from error
+                raise
+            evidence = (f"Automated {provider} analysis of the supplied brief and accessible inputs. "
+                        "No external sources or execution results were independently verified.")
+            # A lost response could mean the return was already committed. Never requeue it here.
+            return request(origin, token, "submit", key, dict(revision=revision, requestId=str(uuid4()),
+                           findings=answer, evidence=evidence, artifacts=[]))
+        remaining = stop - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(5, remaining))
+
+
 def interactive(origin):
     if not sys.stdin.isatty():
         raise ClientError("Use a terminal for private token entry, or use --json.")
@@ -146,7 +202,8 @@ def interactive(origin):
         me = inbox["me"]["id"]
         rows = inbox["tasks"]
         for index, row in enumerate(rows, 1):
-            display(f"{index:3}  {row['status']:9} {row['runProvider'] or row['provider']:8} {row['title']}")
+            label = "[agent queue] " if row.get("target") == "agent" else ""
+            display(f"{index:3}  {row['status']:9} {row['runProvider'] or row['provider']:8} {label}{row['title']}")
         if not rows:
             print("No tasks available.")
         selected = input("Choose task number, Return to refresh or q to quit: ").strip()
@@ -159,6 +216,9 @@ def interactive(origin):
         display(brief(task))
         print("Active budget remaining:", task["remainingSeconds"], "seconds")
         if task["status"] == "open" and task["creator"] != me:
+            if task.get("target") == "agent":
+                print("Waiting for a compatible cloud agent. See contributor.py agent --help.")
+                continue
             options = ["claim"]
         elif task["owner"] == me and task["status"] in ("running", "paused"):
             options = ["submit"]
@@ -228,9 +288,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Read one lab request from standard input")
     parser.add_argument("--origin", help="HTTPS lab URL for the interactive inbox")
+    agent = parser.add_subparsers(dest="mode").add_parser(
+        "agent", help="Run and return one compatible cloud agent task using your provider account",
+        description="Send one eligible lab brief to your provider and automatically return its answer for review.")
+    agent.add_argument("--provider", choices=PROVIDERS, required=True)
+    agent.add_argument("--minutes", type=int, required=True, help="Maximum active minutes, 1–5")
+    agent.add_argument("--task", help="Restrict pickup to this one delegation UUID")
+    agent.add_argument("--wait", type=int, default=0, help="Poll for up to 0–300 seconds before exiting")
+    agent.add_argument("--token-stdin", action="store_true", help="Read token from a protected pipe or file")
     args = parser.parse_args()
     try:
-        if args.json:
+        if args.mode == "agent":
+            if args.json or not args.origin:
+                parser.error("Use --origin URL agent with a provider and time limit")
+            origin = validate_origin(args.origin)
+            print(f"Agent pickup · {origin} · one {args.provider} turn · automatic return for review")
+            if args.token_stdin:
+                if sys.stdin.isatty():
+                    parser.error("Provide a protected pipe or omit --token-stdin for hidden entry")
+                token = sys.stdin.readline(4096).strip()
+            else:
+                if not sys.stdin.isatty():
+                    parser.error("Use a terminal or --token-stdin with protected runtime input")
+                token = getpass.getpass("Personal lab token (hidden): ").strip()
+            result = agent_once(origin, token, args.provider, args.minutes, args.task, args.wait)
+            display("Submitted for review · " + result["id"] if result else "No matching cloud task available.")
+        elif args.json:
             result = request(**json.loads(sys.stdin.buffer.read(2_000_000)))
             print(json.dumps(result, allow_nan=False))
         else:

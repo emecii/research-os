@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/session-tools.css">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/cloud.css">
+  <link rel="stylesheet" href="/managed.css">
+  <script defer src="/managed.js"></script>
   <script defer src="/markdown-it.min.js"></script>
   <script defer src="/katex.min.js"></script>
   <script defer src="/research-text.js"></script>
@@ -48,6 +50,14 @@
       <div class="web-sign">
         <h2>Open your dashboard</h2>
         <p>For invited lab members</p>
+        <form id="email-login" hidden>
+          <label>Invited email<input id="lab-email" type="email" autocomplete="email" required maxlength="254" spellcheck="false"></label>
+          <label id="code-field" hidden>Email code<input id="lab-otp" type="text" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code"></label>
+          <div id="email-hint" role="status"></div>
+          <button type="submit" class="primary" id="email-submit">Email me a code</button>
+          <button type="button" id="email-change" hidden>Change email or request a new code</button>
+          <div class="email-divider">or</div>
+        </form>
         <button id="google" hidden>Sign in with Google</button>
         <form id="login">
           <label for="token">Personal lab token</label>
@@ -63,7 +73,7 @@
   </main>
   <dialog id="install" aria-labelledby="install-title">
     <h2 id="install-title">Research OS for Mac</h2>
-    <p>Studio 0.14 keeps an encrypted notebook on your Mac. Use Codex, Claude Code or Copilot. Delegate tasks from a conversation and review the returned evidence in Studio. You choose which results to copy to the dashboard. Shared lab opens separately and stores its sessions on the server.</p>
+    <p>Studio 0.15 keeps an encrypted notebook on your Mac. Use Codex, Claude Code or Copilot. Delegate tasks from a conversation and review the returned evidence in Studio. You choose which results to copy to the dashboard. Shared lab opens separately and stores its sessions on the server.</p>
     <p>Requires macOS 13 or later. Codex and Claude Code need Python 3.11+ and a provider account. The preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings and use the source build guide.</p>
     <p><a href="https://github.com/emecii/research-os/tree/main/desktop" target="_blank" rel="noreferrer">Build from source with repository access ↗</a></p>
     <div id="download-error" role="alert"></div>

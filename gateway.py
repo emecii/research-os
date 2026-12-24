@@ -12,6 +12,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import server
+import managed_auth
 
 
 def application(path, origin):
@@ -136,7 +137,8 @@ def application(path, origin):
                 "Referrer-Policy": "no-referrer",
                 "X-Frame-Options": "DENY",
                 "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; "
-                "frame-ancestors 'none'; form-action 'self'; img-src 'self' data:",
+                "frame-ancestors 'none'; form-action 'self'; img-src 'self' data:;"
+                + (" connect-src 'self' " + managed_auth.connect_src() if managed_auth.connect_src() else ""),
                 "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
             }
         )

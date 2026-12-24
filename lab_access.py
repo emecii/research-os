@@ -126,7 +126,8 @@ def revoke(path, token_id):
 
 
 @contextmanager
-def authorized(path, authorization=None, shared=True, *, stage_access=False, dashboard_access=False):
+def authorized(path, authorization=None, shared=True, *, stage_access=False, dashboard_access=False,
+               studio_access=False):
     """Authorize and mutate in one transaction, including when revocation races a claim."""
     with transaction(path) as db:
         check_mode(db, shared)
@@ -134,6 +135,15 @@ def authorized(path, authorization=None, shared=True, *, stage_access=False, das
             yield db, LOCAL.copy()
             return
         method, _, token = (authorization or "").partition(" ")
+        if studio_access and method.lower() == "bearer" and token.startswith("ros_studio_"):
+            import managed_auth
+            if not re.fullmatch(managed_auth.TOKEN, token):
+                raise Problem(401, "Invalid Studio session")
+            row = managed_auth.member(db, token, time.time())
+            if not row:
+                raise Problem(401, "Studio sign-in expired. Sign in again.")
+            yield db, dict(zip(("id", "project", "name", "role"), row))
+            return
         if (dashboard_access and method.lower() == "bearer"
                 and re.fullmatch(r"ros_view_[A-Za-z0-9_-]{43}", token)):
             import dashboard

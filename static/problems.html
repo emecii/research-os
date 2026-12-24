@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#132f31">
   <title>Problems · Research OS</title>
   <link rel="stylesheet" href="/problems.css">
+  <link rel="stylesheet" href="/managed.css">
+  <script defer src="/managed.js"></script>
   <script defer src="/markdown-it.min.js"></script>
   <script defer src="/katex.min.js"></script>
   <script defer src="/research-text.js"></script>
@@ -22,11 +24,21 @@
       <div><p class="kicker">Lab workspace</p><h1>Research problems</h1>
         <p>Share a solution with or without AI. Check the evidence behind a colleague’s result. See what your lab has accepted and why.</p>
       </div>
-      <form id="signin" class="card">
-        <label>Personal lab access code<input type="password" id="token" autocomplete="off" required></label>
-        <small>Use your own code so reviews and decisions are attributed to you.</small>
-        <button type="submit" id="login" class="primary">Open problems</button>
-      </form>
+      <div class="card">
+        <form id="email-login" hidden>
+          <label>Invited email<input id="lab-email" type="email" autocomplete="email" required maxlength="254" spellcheck="false"></label>
+          <label id="code-field" hidden>Email code<input id="lab-otp" type="text" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code"></label>
+          <div id="email-hint" role="status"></div>
+          <button type="submit" class="primary" id="email-submit">Email me a code</button>
+          <button type="button" id="email-change" hidden>Change email or request a new code</button>
+          <div class="email-divider">or</div>
+        </form>
+        <form id="signin">
+          <label>Personal lab access code<input type="password" id="token" autocomplete="off" required></label>
+          <small>Use your own code so reviews and decisions are attributed to you.</small>
+          <button type="submit" id="login" class="primary">Open problems</button>
+        </form>
+      </div>
     </section>
     <div id="status" role="status">Opening problems…</div>
     <section id="workspace" hidden>

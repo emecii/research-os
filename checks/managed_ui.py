@@ -1,0 +1,137 @@
+"""Use actual Studio and dashboard sessions on a temporary lab. Only Supabase is simulated."""
+import os
+import secrets
+import sqlite3
+import tempfile
+import threading
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from playwright.sync_api import expect, sync_playwright
+
+from lab_access import issue
+import managed_auth
+from server import make_server
+
+
+AUTH = "https://demo.supabase.co"
+ADDRESS = "invited@example.org"
+PUBLISHABLE = "sb_publishable_" + secrets.token_urlsafe(12)
+RAW = secrets.token_urlsafe(32)
+REFRESH = secrets.token_urlsafe(32)
+OTP = "01234567"
+
+
+def check(browser, lab, board):
+    page = browser.new_page(viewport={"width":375,"height":810})
+    page.set_default_timeout(5000)
+    errors, requests, revoked = [], [], []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    def route(r):
+        req = r.request
+        url = urlsplit(req.url)
+        path = url.path
+        assert not url.query and not url.fragment
+        requests.append(path)
+        authorization = req.headers.get("authorization")
+        if req.url.startswith(AUTH + "/"):
+            assert req.headers.get("apikey") == PUBLISHABLE
+            assert not authorization and req.method == "POST"
+            assert not req.headers.get("referer")
+            headers = {"Access-Control-Allow-Origin": lab}
+            if path == "/auth/v1/otp":
+                assert req.post_data_json == {"email": ADDRESS, "create_user": False}
+                return r.fulfill(json={}, headers=headers)
+            assert path == "/auth/v1/verify"
+            data = req.post_data_json
+            assert data == dict(email=ADDRESS, type="email", token=data["token"])
+            if data["token"] != OTP:
+                return r.fulfill(status=403, json={"message":"PRIVATE error"}, headers=headers)
+            return r.fulfill(json=dict(access_token=RAW, refresh_token=REFRESH), headers=headers)
+        assert req.url.startswith(lab + "/")
+        if path == "/api/managed/exchange":
+            assert not authorization and req.post_data_json == {"access_token":RAW}
+        if path in ("/api/managed/logout","/api/dashboard/login","/api/problems"):
+            assert authorization.startswith("Bearer ros_studio_")
+        if path in ("/api/dashboard","/api/dashboard/logout"):
+            assert not board and authorization.startswith("Bearer ros_view_")
+        if path.endswith("/logout"):
+            assert req.post_data_json == {}
+            revoked.append(authorization)
+        return r.continue_()
+
+    page.route("**/*", route)
+    page.goto(lab + ("/problems.html" if board else "/dashboard.html"))
+    expect(page.locator("#email-login")).to_be_visible()
+    expect(page.locator("#token")).to_be_visible()
+    assert "/auth/v1/otp" not in requests
+    page.fill("#lab-email",ADDRESS)
+    page.click("#email-submit")
+    expect(page.locator("#lab-otp")).to_be_visible()
+    page.fill("#lab-otp", "123456")
+    page.click("#email-submit")
+    expect(page.locator("#email-hint")).to_contain_text("Could not verify")
+    assert "PRIVATE" not in page.locator("body").inner_text()
+    assert "/api/managed/exchange" not in requests
+    expect(page.locator("#lab-otp")).to_have_value("")
+    page.click("#email-change")
+    expect(page.locator("#lab-email")).to_be_editable()
+    page.click("#email-submit")
+    expect(page.locator("#lab-otp")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.fill("#lab-otp",OTP)
+    page.click("#email-submit")
+    expect(page.locator("#identity")).to_have_text("Invited member")
+    expect(page.locator("#welcome")).not_to_be_visible()
+    expect(page.locator("#lab-email")).to_have_value("")
+    expect(page.locator("#lab-otp")).to_have_value("")
+    stored = page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href,document.cookie])")
+    assert all(value not in stored for value in (ADDRESS, RAW, REFRESH, OTP, "ros_studio_"))
+    if board:
+        assert not revoked and "ros_view_" not in stored
+    else:
+        assert len(revoked) == 1 and "ros_view_" in stored
+        page.reload()
+        expect(page.locator("#identity")).to_have_text("Invited member")
+    with page.expect_response(lambda res: res.url.endswith("/logout")) as logout:
+        page.click("#logout")
+    assert logout.value.ok
+    expect(page.locator("#welcome")).to_be_visible()
+    expect(page.locator("#identity")).to_have_text("")
+    assert len(revoked) == (1 if board else 2)
+    for credential in revoked:
+        endpoint = "/api/problems" if "ros_studio_" in credential else "/api/dashboard"
+        assert page.request.get(lab + endpoint,headers={"Authorization":credential}).status == 401
+    assert "ros_view_" not in page.evaluate("JSON.stringify(sessionStorage)")
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    subject = str(uuid4())
+
+    def user(settings, access_token):
+        assert settings == (AUTH, PUBLISHABLE) and access_token == RAW
+        return dict(id=subject,role="authenticated",email=ADDRESS,email_confirmed_at="2020-01-01T00:00:00+00:00")
+
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw, \
+            patch.dict(os.environ,RESEARCH_OS_SUPABASE_URL=AUTH,RESEARCH_OS_SUPABASE_KEY=PUBLISHABLE), \
+            patch.object(managed_auth,"_user",user):
+        db = folder + "/lab.db"
+        issue(db,"lab","Invited member","researcher")
+        with sqlite3.connect(db) as conn:
+            member = conn.execute("SELECT id FROM credentials").fetchone()[0]
+        conn.close()
+        managed_auth.enroll(db,member,ADDRESS)
+        with make_server(0,db,True) as srv:
+            threading.Thread(target=srv.serve_forever,daemon=True).start()
+            browser = pw.chromium.launch(channel="chrome")
+            try:
+                for board in (False,True):
+                    check(browser, f"http://127.0.0.1:{srv.server_port}", board)
+            finally:
+                browser.close()
+                srv.shutdown()
+    print("Simulated email OTP, live lab session exchange, retry and revocation passed on both surfaces.")

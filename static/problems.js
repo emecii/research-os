@@ -46,7 +46,11 @@
     return data;
   }
   function logout() {
-    generation++;
+    const old = token;
+    const version = ++generation;
+    window.labEmail.revoke(old).catch(() => {
+      if (generation === version) notice("Signed out of this tab. Server sign-out could not be confirmed.",true);
+    });
     token = ""; me = null; problems = [];
     $("identity").textContent = $("token").value = $("search").value = "";
     $("logout").hidden = $("workspace").hidden = true;
@@ -75,13 +79,19 @@
       notice(e.message,true);
     }
   }
+  const emailLogin = window.labEmail.setup(async credential => {
+    token = credential;
+    $("token").value = "";
+    await load();
+  });
   $("signin").onsubmit = async e => {
     e.preventDefault();
+    emailLogin.then(clear => clear?.());
     token = $("token").value.trim();
     $("token").value = "";
-    $("login").disabled = true;
+    $("email-submit").disabled = $("login").disabled = true;
     await load();
-    $("login").disabled = false;
+    $("email-submit").disabled = $("login").disabled = false;
   };
   $("logout").onclick = logout;
   $("refresh").onclick = load;

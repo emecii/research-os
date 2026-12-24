@@ -1,0 +1,13 @@
+#email-login { display:grid; gap:10px; padding:0; margin:0 0 18px; width:100%; }
+#email-login label { display:grid; gap:6px; }
+#email-login input,#email-login button { width:100%; min-width:0; min-height:44px; }
+#email-login input[readonly] { background:#f3f7f6; color:var(--muted); }
+#lab-otp { font-variant-numeric:tabular-nums; letter-spacing:.15em; }
+#email-login #email-change { border:none; background:transparent; color:var(--green); min-height:32px; padding:4px; }
+#email-hint { color:var(--muted); font-size:14px; }
+#email-hint.failed { color:#97371f; }
+#email-hint:empty { display:none; }
+.email-divider { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:13px; margin-top:7px; }
+.email-divider::before,.email-divider::after { content:""; height:1px; flex:1; background:#dbe6e1; }
+#email-login:not([hidden]) ~ form button.primary { color:var(--green); background:white; border-color:#b4cec4; }
+#email-login:not([hidden]) ~ form button.primary:hover { background:#eff8f3; }

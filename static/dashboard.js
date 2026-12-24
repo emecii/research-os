@@ -62,17 +62,25 @@
   async function enter(response) {
     token = response.token;
     store.setItem(key, token);
+    emailLogin.then(clear => clear?.());
     get("token").value = "";
     get("login-error").textContent = "";
     await update();
   }
+  const emailLogin = window.labEmail.setup(async credential => {
+    // Exchange the temporary write credential for a read-only dashboard session.
+    let session;
+    try { session = await request("dashboard/login", {}, credential); }
+    finally { await window.labEmail.revoke(credential).catch(() => error(Error("Temporary session revocation was not confirmed."))); }
+    await enter(session);
+  });
   get("login").onsubmit = async e => {
     e.preventDefault();
     const button = e.currentTarget.querySelector("button");
-    button.disabled = true;
+    get("email-submit").disabled = button.disabled = true;
     try { await enter(await request("dashboard/login", {}, get("token").value.trim())); }
     catch (e) {error(e);}
-    finally {button.disabled = false;}
+    finally {get("email-submit").disabled = button.disabled = false;}
   };
   get("google").onclick = async () => {
     get("google").disabled = true;

@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.14
+# Research OS for Mac · 0.15
 
 ## On this Mac
 
@@ -10,7 +10,7 @@ Open the bundled notebook with **Research → On this Mac** (⌘1). It works wit
 - **Research state** saves a checkpoint locally after import and native turns. Search for a term or enter a reference such as `M42`. Each provider has its own history. The index uses visible text, English and Chinese cues, and keyword retrieval. It can miss paraphrases or conflicting results. References show project-relative names, file sizes and SHA-256 digests for up to 12 cited files up to 8 MiB each. They establish file identity only. There is no automatic replay.
 - **Review handoff** prepares text locally for the receiving agent. Open **Edit** to inspect the exact outgoing text. Review private facts, quoted instructions and filenames. Automated masking can miss sensitive material. File bodies are not automatically attached. The recipient may already have its own history. After approval the provider saves a native session, which Studio reuses on subsequent turns.
 - **Quick question** uses a separate one-off model request with optional context. Use this for an on-device Apple model when available or to select text for a one-off question. **Choose messages** and importing arbitrary files create local copies without attaching a native agent. Logs are limited to 64 MiB each.
-- **Research → Stop all local runners** also stops the active local turn. Quit to clear any dashboard link token from memory.
+- **Research → Stop all local runners** also stops the active local turn. Use Dashboard → Disconnect to remove the saved login.
 
 ## Work across people
 
@@ -30,9 +30,13 @@ The vault uses a fresh nonce and atomic replacement, rejects competing writers a
 
 Keep a recoverable backup of the Mac and login Keychain. A vault file alone cannot restore a lost key. There is no cloud vault backup, key escrow, recovery phrase or automatic transfer to another Mac. Do not delete the Keychain entry or the vault to resolve a load error. Restore the matching pair or contact your lab administrator.
 
+## Delegate from a reply
+
+Choose **Delegate** and review the prepared briefs. **Local agents** requires no lab sign-in. **Cloud members** lets you choose a person or post an open call. **Cloud agents** queues work for an opted-in lab runner. See [delegation](../docs/studio-delegation.md) and [managed sign-in](../docs/managed-auth.md).
+
 ## Selective sync
 
-Choose **Share result** on a note or reply. The title starts generic to avoid copying the private notebook title. Edit the proposed text and review it. Only a random publication ID, title and text are uploaded. An account check identifies the destination before sending. Your personal token stays in native memory until disconnect or quit. The encrypted vault remembers the membership, so a different account cannot consume a pending queue. Use token rotation to renew the same membership.
+Choose **Share result** on a note or reply. The title starts generic to avoid copying the private notebook title. Edit the proposed text and review it. Only a random publication ID, title and text are uploaded. An account check identifies the destination before sending. Only an expiring Studio session is saved in Keychain. Your personal code is used for sign-in only. The encrypted vault remembers the membership, so a different account cannot consume a pending queue. Use token rotation to renew the same membership.
 
 **Save for later** queues the exact reviewed text locally. Open **Dashboard** to send, retry, cancel an unsent copy or withdraw a result. Nothing retries automatically. A lost acknowledgement leaves an unconfirmed copy. Retrying uses the same ID. Withdrawal clears the active server copy and retains an ID marker so a delayed retry cannot restore it. Downloads and backups can remain. A result belongs to your own dashboard and is accessible to server administrators. It is a snapshot. Editing or deleting the original does not alter that copy or pending transfers.
 

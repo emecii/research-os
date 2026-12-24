@@ -15,9 +15,9 @@ from sessions import _member, _text
 ROOT = "/api/delegations"
 PROVIDERS = ("codex", "claude", "copilot")
 CREATE = {"id", "title", "description", "criteria", "context", "assignee", "provider",
-          "budget", "dependsOn"}
+          "budget", "dependsOn", "target"}
 ACTIONS = {
-    "claim": ({"open"}, {"provider"}),
+    "claim": ({"open"}, {"provider", "target"}),
     "pause": ({"running"}, set()),
     "resume": ({"paused"}, set()),
     "progress": ({"running"}, set()),
@@ -100,7 +100,12 @@ def _new(data, actor, now):
     provider = data.get("provider", "any")
     if provider not in (*PROVIDERS, "any"):
         raise Problem(400, "Choose codex, claude, copilot or any")
+    target = data.get("target", "member")
+    if target not in ("member", "agent"):
+        raise Problem(400, "Choose a lab member or the cloud agent queue")
     assignee = data.get("assignee")
+    if target == "agent" and assignee is not None:
+        raise Problem(400, "Cloud agent requests cannot name a personal assignee")
     if assignee is not None and (type(assignee) is not int or assignee <= 0 or assignee == actor["id"]):
         raise Problem(400, "Choose another lab member")
     budget = data.get("budget", 30)
@@ -114,6 +119,9 @@ def _new(data, actor, now):
                   context=_text(data.get("context", ""), "context", 64000, blank=True),
                   criteria=[_text(c, "criterion", 2048) for c in _array(data.get("criteria"), 1)],
                   provider=provider, budget=budget, assignee=assignee, dependsOn=deps)
+    # Keep the original member-task fingerprint for retries from earlier clients.
+    if target == "agent":
+        fields["target"] = target
     task = dict(fields, creator=actor["id"], owner=None, runProvider="", revision=0,
                 status="blocked" if deps else "open", events=[], findings="", evidence="",
                 artifacts=[], submissions=[], createdAt=_stamp(now), spent=0, started=None)
@@ -177,6 +185,7 @@ def _view(db, actor, task, now):
         raise Problem(404, "Unknown delegation")
     _refresh(db, project, task, now)
     result = {k: v for k, v in task.items() if k not in ("started", "spent")}
+    result.setdefault("target", "member")
     remaining = _remaining(task, now)
     # A release returns only the original brief to the inbox. Keep previous
     # claimants' private progress in the creator's audit trail.
@@ -289,6 +298,8 @@ def _action(db, actor, ident, action, data, now):
         raise Problem(409, f"Cannot {action} a task in state {task['status']}")
     message = _text(data.get("message", ""), "message", 4096, blank=action not in ("progress", "changes"))
     if action == "claim":
+        if data.get("target", "member") != task.get("target", "member"):
+            raise Problem(409, "Claim through the matching member or cloud agent queue")
         provider = data.get("provider")
         if provider not in PROVIDERS or task["provider"] not in (provider, "any"):
             raise Problem(409, "Choose a compatible agent")

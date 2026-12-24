@@ -1,6 +1,6 @@
 # Run a problem review in your lab
 
-[Open Problems](https://107.170.16.15/problems.html) in a browser. Each participant needs a separate personal lab access code for the same project. A professor, a contributor and one independent reviewer are enough to try it. No desktop app, AI subscription or worker connection is required.
+[Open Problems](https://107.170.16.15/problems.html) in a browser. Each participant needs a distinct membership in the same project, using an invited email where configured or a personal lab code. A professor, a contributor and one independent reviewer are enough to try it. No desktop app, AI subscription or worker connection is required.
 
 ## 1. Professor · post the question
 

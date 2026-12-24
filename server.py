@@ -172,6 +172,9 @@ def transition(db, task_id, action, data, now, actor=LOCAL):
 
 
 def tasks(path, route, data=None, authorization=None, shared=False):
+    if route == "/api/managed" or route.startswith("/api/managed/"):
+        import managed_auth
+        return managed_auth.dispatch(path, route, data, authorization, shared)
     if route.startswith("/api/auth/google"):
         import google_identity
         return google_identity.dispatch(path, route, data, authorization, shared)
@@ -181,7 +184,9 @@ def tasks(path, route, data=None, authorization=None, shared=False):
     if route == "/api/demo" or route.endswith("/files") or "/files/" in route:
         from evidence import dispatch
         return dispatch(path, route, data, authorization, shared)
-    with authorized(path, authorization, shared, stage_access=True,
+    studio_access = ((route == "/api/dashboard/login" and data == {})
+                     or (route + "/").startswith(("/api/publications/", "/api/delegations/", "/api/problems/")))
+    with authorized(path, authorization, shared, stage_access=True, studio_access=studio_access,
                     dashboard_access=((data is None and route in ("/api/session", "/api/dashboard"))
                                       or (route == "/api/dashboard/logout" and data == {}))) as (db, actor):
         import pairing
@@ -268,8 +273,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; "
-                         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        policy = ("default-src 'self'; object-src 'none'; base-uri 'none'; "
+                  "frame-ancestors 'none'; form-action 'self'")
+        if self.server.shared:
+            import managed_auth
+            origin = managed_auth.connect_src()
+            if origin:
+                policy += "; connect-src 'self' " + origin
+        self.send_header("Content-Security-Policy", policy)
         self.end_headers()
         self.wfile.write(body)
 

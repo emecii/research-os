@@ -11,7 +11,7 @@
 
 ## Browser collaboration
 
-Open [Problems](problems.md) from the dashboard to post a question, submit evidence or review another member’s work. This separate page requires a personal lab credential. A dashboard session cannot write to the board. Submissions and reviews are visible within the project. The board has no access to local notebooks or agent sessions.
+Open [Problems](problems.md) from the dashboard to post a question, submit evidence or review another member’s work. This separate page requires a personal lab login. A dashboard session cannot write to the board. Submissions and reviews are visible within the project. The board has no access to local notebooks or agent sessions.
 
 ## What reaches the dashboard
 

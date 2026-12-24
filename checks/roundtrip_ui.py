@@ -45,6 +45,7 @@ class Client:
         self.db, self.token = db, token
         self.me = self.api()["me"]["id"]
         self.calls, self.errors = [], []
+        self.remembered, self.cancel_login = False, False
         self.vault = dict(revision=0, state=None)
         self.thread = str(uuid4())
         self.notebook = str(uuid4())
@@ -78,8 +79,17 @@ class Client:
             self.vault = dict(state=req["state"], revision=req["revision"] + 1)
             return {"revision": self.vault["revision"]}
         if op == "status":
-            return dict(linked=True, codex=True, claude=True, python=True)
+            return dict(linked=False, remembered=self.remembered, codex=True, claude=True, python=True)
+        if op == "unlink":
+            self.remembered = False
+            return dict(linked=False, remembered=False)
+        if op == "localTask":
+            if len(self.calls_for("localTask")) == 2:
+                raise RuntimeError("Provider unavailable")
+            return dict(provider=req["provider"], text=FINDING if req["provider"] == "claude" else "Synthesis completed.")
         if op == "delegations":
+            if self.cancel_login:
+                raise RuntimeError("Sign-in cancelled")
             verb = req["op"]
             tail = "" if verb in ("list", "post") else "/" + req["id"]
             if verb not in ("list", "post", "show"):
@@ -117,6 +127,90 @@ class Client:
         expect(self.page.locator("#sheet-title")).to_have_text(title)
 
 
+def local_routes(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "routes", "Professor", "lead"), professor=True)
+    student = Client(browser, url, db, issue(db, "routes", "Researcher", "researcher"))
+    p = prof.page
+    p.click("#delegate")
+    expect(p.locator("#route-local")).to_have_attribute("aria-pressed", "true")
+    cards = p.locator(".task-card")
+    expect(cards).to_have_count(2)
+    first = cards.first
+    first.locator("summary").click()
+    first.get_by_label("Agent").select_option("claude")
+    first.get_by_label("Minutes").fill("2")
+    first.get_by_label("Brief").fill("Check the error counts against the evidence.")
+    expect(first.get_by_label("Contributor")).not_to_be_visible()
+    second = cards.last
+    second.locator("summary").click()
+    second.get_by_label("Wait for Audit counts").check()
+    first.get_by_label("Wait for Synthesize results").check()
+    prof.control("Run locally")
+    expect(p.locator("#problem")).to_contain_text("wait for each other")
+    assert not prof.calls_for("localTask")
+    first.get_by_label("Wait for Synthesize results").uncheck()
+    prof.control("Run locally")
+    expect(p.locator(".local-result")).to_have_count(2)
+    expect(p.locator(".local-result").first).to_contain_text(FINDING)
+    steps = prof.calls_for("localTask")
+    assert len(steps) == 2 and steps[0]["provider"] == "claude" and steps[0]["budget"] == 2
+    assert steps[1]["provider"] == "codex" and FINDING in steps[1]["prompt"]
+    assert SENT in steps[0]["prompt"] and "Check the error counts" in steps[0]["prompt"]
+    assert PRIVATE not in json.dumps(steps) and prof.thread not in json.dumps(steps)
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("1 of 2 complete")
+    p.click(".local-strip")
+    p.get_by_role("button", name="Run remaining tasks").click()
+    expect(p.locator(".local-result").last).to_contain_text("Synthesis completed.")
+    assert len(prof.calls_for("localTask")) == 3
+    p.locator(".local-result").first.get_by_role("button", name="Use result").click()
+    expect(p.locator(".local-result").first).to_contain_text("Added to notebook")
+    p.click("#close")
+    expect(p.locator("#messages")).to_contain_text("Local result · ready for Codex")
+    assert set(r["action"] for r in prof.calls) <= {"load", "save", "localTask"}
+    assert not student.api()["tasks"]
+    prof.remembered = True
+    p.click("#sync")
+    expect(p.locator("#fields")).to_contain_text("Saved in Keychain")
+    p.get_by_role("button", name="Disconnect", exact=True).click()
+    expect(p.locator("#fields")).to_contain_text("Disconnected")
+    assert prof.calls_for("unlink") and not prof.calls_for("link")
+    p.click("#close")
+    p.set_viewport_size({"width": 520, "height": 680})
+    p.click("#delegate")
+    first.locator("summary").click()
+    first.get_by_label("Brief").fill("Keep edits when changing destination")
+    prof.cancel_login = True
+    p.click("#route-member")
+    expect(p.locator("#problem")).to_contain_text("Sign-in cancelled")
+    expect(p.locator("#route-local")).to_have_attribute("aria-pressed", "true")
+    expect(first.get_by_label("Brief")).to_have_value("Keep edits when changing destination")
+    prof.cancel_login = False
+    p.click("#route-agent")
+    expect(p.locator("#route-agent")).to_have_attribute("aria-pressed", "true")
+    expect(first.get_by_label("Contributor")).not_to_be_visible()
+    first.get_by_label("Agent").select_option("claude")
+    p.click("#route-local")
+    expect(first.get_by_label("Agent")).to_have_value("codex")
+    p.click("#route-agent")
+    expect(first.get_by_label("Agent")).to_have_value("claude")
+    expect(first.get_by_label("Brief")).to_have_value("Keep edits when changing destination")
+    assert p.locator("#sheet").evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert not student.api()["tasks"]
+    prof.control("Post tasks")
+    expect(p.locator(".inbox-card")).to_have_count(2)
+    queued = student.api()["tasks"]
+    assert all(t["target"] == "agent" and t["assignee"] is None for t in queued)
+    assert all(v not in json.dumps(queued) for v in (PRIVATE, FINDING, prof.notebook, prof.thread))
+    student.page.click("#inbox")
+    student.task("open")
+    expect(student.page.locator("#fields")).to_contain_text("Waiting for an opted-in")
+    expect(student.page.get_by_role("button", name="Claim task")).to_have_count(0)
+    assert not prof.errors and not student.errors, (prof.errors, student.errors)
+    student.ctx.close()
+    prof.ctx.close()
+
+
 def exercise(browser, folder):
     local = folder / "offline"
     shutil.copytree(ROOT / "desktop/offline", local)
@@ -124,6 +218,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    local_routes(browser, url, folder / "routes.db")
     db = folder / "board.db"
     prof = Client(browser, url, db, issue(db, "lab", "Professor", "lead"), professor=True)
     student = Client(browser, url, db, issue(db, "lab", "Collaborator", "researcher"))
@@ -133,6 +228,8 @@ def exercise(browser, folder):
     cards = p.locator(".task-card")
     expect(cards).to_have_count(2)
     expect(p.get_by_label("Shared context")).to_have_value(SENT)
+    assert not prof.calls_for("delegations")
+    p.click("#route-member")
     for i in range(2):
         card = cards.nth(i)
         card.locator("summary").click()
@@ -235,4 +332,4 @@ if __name__ == "__main__":
             exercise(browser, Path(folder))
         finally:
             browser.close()
-    print("Two-client Studio delegation, revision, acceptance, dependency and private return passed.")
+    print("Local restart, cloud agents, two-client delegation, revision, acceptance and private return passed.")

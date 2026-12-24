@@ -167,24 +167,63 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     owner = account
   }
 
-  private func link() async throws -> [String:Bool] {
+  private var login: StudioLogin {
+    StudioLogin(account:origin + "/" + (fixture?.lastPathComponent ?? "main"))
+  }
+  private func prompt(_ title:String, _ detail:String, _ label:String, _ action:String,
+                      secret:Bool = true, alternate:Bool = false) throws -> String? {
     let alert = NSAlert()
-    alert.messageText = "Link your private dashboard"
-    alert.informativeText = "Enter your personal lab token for \(origin). It stays in memory until disconnect or quit. This notebook will sync only with the same lab membership."
-    let input = NSSecureTextField(frame:NSRect(x:0,y:0,width:320,height:26))
-    input.placeholderString = "Personal lab token"
+    alert.messageText = title
+    alert.informativeText = detail
+    let frame = NSRect(x:0,y:0,width:330,height:26)
+    let input:NSTextField = secret ? NSSecureTextField(frame:frame) : NSTextField(frame:frame)
+    input.placeholderString = label
     alert.accessoryView = input
     alert.window.initialFirstResponder = input
-    alert.addButton(withTitle:"Link dashboard")
+    alert.addButton(withTitle:action)
     alert.addButton(withTitle:"Cancel")
-    guard alert.runModal() == .alertFirstButtonReturn else { throw StudioFailure("Link cancelled.") }
-    let token = input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-    input.stringValue = ""
-    let who = try await sync.link(token:token,expected:owner)
-    guard confirm("Use \(who.name) in \(who.project)?","Publishing results and delegating tasks sends the reviewed material to your lab. This choice binds the vault to this membership.","Confirm")
-      else { sync.unlink(); throw StudioFailure("Link cancelled.") }
-    do { try write(state,revision,who) } catch { sync.unlink(); throw error }
-    return ["linked":true]
+    if alternate { alert.addButton(withTitle:"Use lab code") }
+    let choice = alert.runModal()
+    defer { input.stringValue = "" }
+    if alternate && choice == .alertThirdButtonReturn { return nil }
+    guard choice == .alertFirstButtonReturn else { throw StudioFailure("Sign-in cancelled. Your draft stays here.") }
+    let value = input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+    guard !value.isEmpty else { throw StudioFailure("Enter your " + label.lowercased() + ".") }
+    return value
+  }
+  private func link() async throws -> [String:Bool] {
+    if let token = try login.read() {
+      do {
+        let who = try await sync.link(token:token,expected:owner)
+        guard owner != nil else { sync.unlink(); throw LoginExpired() }
+        return ["linked":sync.identity == who,"remembered":true]
+      } catch is LoginExpired { try login.clear() }
+    }
+    let token:String
+    if let service = try await sync.service(),
+       let email = try prompt("Sign in to your lab","We’ll send a one-time code through Supabase. Your research stays on this Mac until you choose to share it.","Invited email","Send code",secret:false,alternate:true) {
+      try await sync.sendCode(service,email)
+      guard let code = try prompt("Check your email","Enter the code sent to \(email).","Email code","Sign in")
+        else { throw StudioFailure("Sign-in cancelled.") }
+      token = try await sync.exchange(service,email,code)
+    } else {
+      guard let key = try prompt("Connect to your lab","Use your personal access code for \(origin). Studio only saves an expiring session in Keychain.","Personal lab code","Sign in"),
+        key.range(of:#"\Aros_[A-Za-z0-9_-]{43}\z"#,options:.regularExpression) != nil
+        else { throw StudioFailure("Enter your personal lab code.") }
+      token = try await sync.issue(personal:key)
+    }
+    do {
+      let who = try await sync.link(token:token,expected:owner)
+      guard confirm("Connect as \(who.name) in \(who.project)?","This notebook will use this membership. Save the session in Keychain on this Mac until it expires or you disconnect. Sharing requires a separate confirmation.","Connect")
+        else { throw StudioFailure("Sign-in cancelled.") }
+      try write(state,revision,who)
+      try login.store(token)
+      return ["linked":true,"remembered":true]
+    } catch {
+      sync.unlink()
+      try? await sync.revoke(token)
+      throw error
+    }
   }
 
   private func publish(_ payload:[String:Any], remove:Bool) async throws {
@@ -221,7 +260,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           reply(["python":Tools.python != nil,"codex":!Tools.paths("codex").isEmpty,
             "claude":!Tools.paths("claude").isEmpty,"apple":turn.appleAvailable,
             "appleReason":"Requires macOS 26 and Apple Intelligence enabled with its model ready.",
-            "linked":sync.linked],nil)
+            "linked":sync.linked,"remembered":login.remembered],nil)
         case "cancel": turn.cancel(); reply(true,nil)
         case "run":
           guard let h = body["harness"] as? String, ["codex","claude","apple"].contains(h),
@@ -245,9 +284,20 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           let payload = body["payload"] as? [String:Any]
           if ["post","submit"].contains(op) {
             let title = op == "post" ? "Post reviewed tasks to your lab?" : "Return the reviewed findings and evidence?"
-            guard confirm(title,"This sends the material in this review to "+(sync.identity?.project ?? "your lab")+". Open calls are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
+            guard confirm(title,"This sends the material in this review to "+(sync.identity?.project ?? "your lab")+". Open calls and agent queues are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
           }
           reply(try await sync.tasks(op,body["id"] as? String,payload),nil)
+        case "localTask":
+          guard let id = body["id"] as? String, UUID(uuidString:id) != nil,
+                let provider = body["provider"] as? String, ["codex","claude","copilot"].contains(provider),
+                let question = body["prompt"] as? String, !question.isEmpty, question.utf16.count <= 128000,
+                let minutes = body["budget"] as? Int, (1...1440).contains(minutes),
+                let executable = Tools.paths(provider).first else {
+            throw StudioFailure("Check the agent installation, brief and time limit.")
+          }
+          guard confirm("Run locally with " + provider + "?", "Only the prepared brief goes to your provider using your account. The lab receives nothing. Runs in a fresh folder for up to \(min(minutes,5)) min.","Run once")
+            else { throw StudioFailure("Local task cancelled.") }
+          reply(try await isolated(question,provider,executable,min(5,minutes)*60),nil)
         case "contribute":
           reply(try await contribution(body),nil)
         case "checkpoint", "native":
@@ -259,7 +309,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           syncing = true
           defer { syncing = false }
           if action == "link" { reply(try await link(),nil) }
-          else if action == "unlink" { sync.unlink(); reply(["linked":false],nil) }
+          else if action == "unlink" { try await sync.disconnect(login); reply(["linked":false,"remembered":false],nil) }
           else { try await publish(body,remove:action == "remove"); reply(["ok":true],nil) }
         default: throw StudioFailure("Unsupported Studio action.")
         }
@@ -379,12 +429,16 @@ extension Studio {
     let latest = try await sync.tasks("show",id,nil)
     guard latest["status"] as? String == "running", latest["revision"] as? Int == revision,
       let seconds = latest["remainingSeconds"] as? NSNumber, seconds.intValue > 1 else { throw StudioFailure("The task changed or its time ran out.") }
+    return try await isolated(question,provider,executable,min(300,seconds.intValue-1))
+  }
+
+  private func isolated(_ question:String,_ provider:String,_ executable:String,_ limit:Int) async throws -> [String:Any] {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
     defer { try? fm.removeItem(at:dir) }
     let stop = Task { @MainActor in
-      try await Task.sleep(nanoseconds:UInt64(min(300,seconds.intValue-1))*1_000_000_000)
+      try await Task.sleep(nanoseconds:UInt64(limit)*1_000_000_000)
       if !Task.isCancelled { turn.cancel() }
     }
     defer { stop.cancel() }

@@ -1,10 +1,20 @@
 # From a conversation to an accepted result
 
-Studio 0.14 connects a private notebook to work another lab member can take on. Use two separate personal lab credentials for the same project. The lab server can read submitted briefs, progress and results. Credentials stay in memory until disconnect or quit. Native agent history stays with each provider and can have a different retention policy.
+Studio 0.15 prepares tasks on your Mac. **Delegate** opens without signing in or uploading anything. Switch destinations without retyping the brief.
+
+| Destination | What happens |
+|---|---|
+| Local agents | Codex, Claude Code or Copilot runs each brief in a separate temporary folder using your own provider account. Review the result locally. |
+| Cloud members | Assign a task to an invited lab member or leave it open to the lab. |
+| Cloud agents | Queue the brief for a compatible [opted-in contributor](contributor.md). The task waits until someone connects a runner. |
+
+Local tasks run in sequence, honor prerequisites and stop after at most five minutes per turn. You can retry an interrupted task. Local execution can contact the selected model provider and use its paid allowance. The lab receives nothing. **Use result** prepares a return to your notebook.
+
+Choosing a cloud destination or opening the inbox connects to the lab. Sign in with an invited email where [managed authentication](managed-auth.md) is configured, or a personal lab code. Studio remembers an expiring session in the login Keychain. Use **Dashboard → Disconnect** to forget it. A relaunch does not contact the lab until you request a cloud action. Review the brief before posting. Lab members can read open calls and agent queues. Direct tasks are restricted to participants and administrators.
 
 ## 1. Prepare the work
 
-In Studio, choose **Import session → Continue** for Codex or Claude Code. You can also start a new conversation with either agent or [GitHub Copilot](acp.md). Choose **Delegate** on a specific reply or from the header. Link your personal lab account when prompted.
+In Studio, choose **Import session → Continue** for Codex or Claude Code. You can also start a new conversation with either agent or [GitHub Copilot](acp.md). Choose **Delegate** on a specific reply or from the header.
 
 The header prefers the most recent structured plan. Numbered Markdown headings such as `## Task 1 — Audit measurements` keep nested lists, tables and code with the right task. Add a **Depends on** line with earlier task numbers or “none” and a **Success criteria** line. For an unstructured reply, use **Plan with** to spend one provider turn proposing three tasks, or edit a single brief directly.
 

@@ -79,6 +79,84 @@ class ContributorTests(unittest.TestCase):
         self.assertGreater(deadline, time.monotonic())
         self.assertEqual(self.call(self.lead, "show")["submissions"], [])
 
+    def test_one_agent_task_only_and_no_personal_data(self):
+        personal = self.create()
+        template = dict(title="Agent task", description="Check the arithmetic", context="7/12, 9/12",
+                        target="agent", budget=1, provider="any", criteria=["State the difference"])
+        other = dict(template, id=str(uuid4()), provider="copilot")
+        self.call(self.lead, "create", other)
+        mine = dict(template, id=str(uuid4()))
+        self.call(self.worker, "create", mine)
+        first, second = str(uuid4()), str(uuid4())
+        self.call(self.lead, "create", dict(tasks=[dict(template, id=first), dict(template, id=second)]))
+        with patch("contributor.shutil.which", return_value="/test/claude"), \
+                patch("contributor.local_answer", return_value="Two steps fewer.") as turn:
+            start = time.monotonic()
+            result = contributor.agent_once(self.origin, self.worker, "claude", 5)
+            self.assertEqual((result["status"], result["id"]), ("review", first))
+            self.assertIn("Automated claude", result["evidence"])
+            self.assertEqual(turn.call_count, 1)
+            provider, prompt, deadline = turn.call_args.args
+            self.assertEqual(provider, "claude")
+            self.assertLess(deadline, start+61)
+            self.assertIn("7/12", prompt)
+            self.assertNotIn(personal["context"], prompt)
+            self.assertNotIn(self.worker, prompt)
+            for row in (mine, other, personal):
+                self.assertIsNone(contributor.agent_once(self.origin, self.worker, "claude", 1, row["id"]))
+            self.assertEqual(turn.call_count, 1)
+            self.assertEqual(contributor.request(self.origin, self.lead, "show", second)["status"], "open")
+            self.assertEqual(contributor.request(self.origin, self.lead, "accept", first)["status"], "accepted")
+
+    def test_agent_command_with_protected_input_and_isolated_provider(self):
+        self.call(self.lead, "create", dict(id=self.key, target="agent", title="Review",
+                  description="Check three of four", criteria=["Explain"], provider="claude"))
+        binary = self.home / "claude"
+        binary.write_text("""#!/usr/bin/env python3
+import json, os, sys
+assert "RESEARCH_OS_TOKEN" not in os.environ
+assert "Check three of four" in sys.stdin.read()
+assert sys.argv[sys.argv.index("--tools")+1] == ""
+assert "--strict-mcp-config" in sys.argv and "--safe-mode" in sys.argv
+assert os.path.basename(os.getcwd()).startswith("research-task-")
+print(json.dumps(dict(result="3 / 4 = 75%", subtype="success",
+                      session_id=sys.argv[sys.argv.index("--session-id")+1])))
+""")
+        binary.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.home)+os.pathsep+os.environ["PATH"],
+                   RESEARCH_OS_TOKEN="guard")
+        args = [sys.executable, "-I", "-B", contributor.__file__, "--origin", self.origin, "agent",
+                "--provider", "claude", "--minutes", "1", "--task", self.key, "--token-stdin"]
+        reply = subprocess.run(args, env=env, text=True, input=self.worker, capture_output=True, timeout=15)
+        self.assertNotIn(self.worker, reply.stdout + reply.stderr)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertNotIn("75%", reply.stdout)
+        answer = self.call(self.lead, "show")
+        self.assertEqual((answer["status"], answer["findings"]), ("review", "3 / 4 = 75%"))
+        self.assertEqual(self.call(self.lead, "accept")["status"], "accepted")
+
+    def test_agent_failure_releases_before_submission_and_stale_run_cannot_publish(self):
+        self.call(self.lead, "create", dict(id=self.key, target="agent", title="Review",
+                  description="Check the counts", criteria=["Recount"], provider="claude"))
+        def cancel(*args):
+            self.call(self.lead, "cancel")
+            return "Answer after cancellation"
+        with patch("contributor.shutil.which", return_value="/test/claude"), \
+                patch("contributor.local_answer", side_effect=contributor.ClientError("stopped")) as turn:
+            for minutes in (0, 6):
+                with self.assertRaises(contributor.ClientError):
+                    contributor.agent_once(self.origin, self.worker, "claude", minutes)
+            turn.assert_not_called()
+            with self.assertRaisesRegex(contributor.ClientError, "stopped"):
+                contributor.agent_once(self.origin, self.worker, "claude", 1)
+            self.assertEqual(self.call(self.lead, "show")["status"], "open")
+            turn.side_effect = cancel
+            with self.assertRaises(contributor.ClientError):
+                contributor.agent_once(self.origin, self.worker, "claude", 1)
+            last = self.call(self.lead, "show")
+            self.assertEqual(last["status"], "cancelled")
+            self.assertEqual(last["submissions"], [])
+
     def test_run_budget_and_origin_boundaries(self):
         for url in ("http://example.org", "https://host/path", "https://x@host", "https://x#fragment",
                     "https://x?param=y", "https://x\\z", "http://127.0.0.1:43@remote"):

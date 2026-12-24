@@ -30,6 +30,7 @@ jobs:
       - run: PYTHONPATH=. python checks/offline_ui.py
       - run: PYTHONPATH=. python checks/roundtrip_ui.py
       - run: PYTHONPATH=. python checks/recent_bridge.py
+      - run: PYTHONPATH=. python checks/managed_ui.py
       - run: PYTHONPATH=. python checks/problems_ui.py
       - run: PYTHONPATH=. python checks/dashboard_ui.py
       - run: PYTHONPATH=. python checks/cloud_view.py
