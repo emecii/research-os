@@ -7,7 +7,7 @@ const element = (tag,text) => {
   e.textContent = text;
   return e;
 };
-let sessions = [], active = null, turns = [], loading = false;
+let local = false, sessions = [], active = null, turns = [], loading = false;
 const selection = () => turns.filter(t => t.selected);
 function update() {
   const items = selection();
@@ -24,7 +24,7 @@ function render() {
   const contains = value => value.toLocaleLowerCase().includes(q);
   if (!active) {
     const entries = sessions.filter(s => (!$("source").value || $("source").value === s.provider) &&
-      contains([s.title,s.project,name(s)].join(" ")));
+      contains([s.title,s.project,name(s),s.sessionId].join(" ")));
     $("status").textContent = entries.length+" conversations on this Mac";
     for (const s of entries) {
       const row = element("button","");
@@ -34,8 +34,19 @@ function render() {
       const when = time.toLocaleString(undefined, {dateStyle:sameDay?undefined:"medium",timeStyle:"short"});
       row.append(element("strong",s.title),element("span",[name(s),s.project].filter(Boolean).join(" · ")),
         element("time",when));
-      row.onclick = () => openSession(s);
-      main.append(row);
+      row.onclick = () => openSession(s,local);
+      if (local) {
+        const pair = element("div","");
+        pair.className = "choice";
+        const manual = element("button","Choose messages");
+        manual.className = "manual";
+        manual.setAttribute("aria-label","Choose messages from "+s.title);
+        manual.onclick = () => openSession(s,false);
+        row.setAttribute("aria-label","Continue "+s.title);
+        row.append(element("b","Continue →"));
+        pair.append(row,manual);
+        main.append(pair);
+      } else main.append(row);
     }
   } else {
     turns.forEach((t,i) => {
@@ -63,25 +74,33 @@ function changeView(s) {
   active = s;
   const browsing = !s;
   $("library").hidden = $("source").hidden = !browsing;
+  $("continue").textContent = local ? "Open notebook" : "Continue to setup";
   $("review").hidden = $("back").hidden = browsing;
   document.querySelector("h1").textContent = s ? s.title : "Recent research";
-  $("note").textContent = s ? name(s)+" · Select messages to keep. Edit the text to remove private details." :
-    "Search local conversations by title, project or agent. Nothing is saved until you choose.";
+  $("note").textContent = s ? name(s) + (local ? " · Customize the context to keep on this Mac." : " · Only checked messages will enter the shared lab page.") :
+    local ? "Choose a conversation to pick up where you left off. Studio prepares a short recap on this Mac." :
+      "Choose what to send to the shared lab. You can review it first.";
   $("search").value = browsing ? priorQuery : "";
-  $("search").placeholder = browsing ? "Search titles or projects" : "Search all messages";
+  $("search").placeholder = browsing ? "Search conversations or session IDs" : "Search all messages";
   $("search").setAttribute("aria-label",$("search").placeholder);
   render();
   if (s) $("results").scrollTop = $("results").scrollHeight;
   $("search").focus();
 }
 let priorQuery = "";
-async function openSession(entry) {
+async function openSession(entry,quick) {
   if (loading) return;
   loading = true;
   $("status").textContent = "Reading on this Mac…";
   try {
     const log = readSessionLog(await ask("read",{index:entry.index}));
     if (log.provider !== entry.provider) throw Error("Unexpected conversation format.");
+    if (quick) {
+      if (entry.sessionId && log.sessionId && log.sessionId.toLowerCase() !== entry.sessionId)
+        throw Error("Session ID changed. Reopen the picker.");
+      await ask("quick",{index:entry.index,brief:continuationBrief(log)});
+      return;
+    }
     priorQuery = $("search").value;
     turns = log.messages;
     $("title").value = "Research from " + name(entry);
@@ -123,7 +142,8 @@ $("continue").onclick = async () => {
   const messages = selection().map(({text,role}) => ({text,role}));
   await ask("continue",{selection:{provider:active.provider,messages,title:$("title").value.trim(),question:prompts[$("goal").value]||""}});
 };
-ask("list").then(rows=>{
-  sessions=rows.map((r,index)=>({...r,index}));
-  render();
+ask("list").then(({entries,local:onDevice})=>{
+  local = onDevice;
+  sessions=entries.map((r,index)=>({...r,index}));
+  changeView(null);
 }).catch(e=>{$("status").textContent=e.message;});

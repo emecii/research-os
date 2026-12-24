@@ -198,8 +198,30 @@
     $("title").title = s.title;
     host.replaceChildren();
     if (!s.messages.length && active?.id !== s.id) host.append(intro());
+    $("draft").placeholder = s.continuation ? "Ask a follow-up or add a note…" : "Write a note or question in Markdown…";
     for (const m of s.messages) {
       const block = element("article","","entry");
+      if (m.recap) {
+        block.classList.add("recap");
+        const tag = m.recap.kind === "summary" ? "Session summary + recent excerpts" : "Recent excerpts";
+        const heading = element("div","","line");
+        heading.append(element("span",label[m.provider] + " · " + tag,"byline"),
+          element("small",m.recap.count + " messages in original"));
+        const body = element("div","","recap-body");
+        body.append(renderResearchText(m.text));
+        const toggle = button("Show more", () => {
+          const expanded = body.classList.toggle("expanded");
+          toggle.textContent = expanded ? "Show less" : "Show more";
+          toggle.setAttribute("aria-expanded",String(expanded));
+        },"quiet");
+        toggle.setAttribute("aria-expanded","false");
+        block.append(heading,element("h2","Where you left off"),body,
+          line(toggle,button("Edit context",()=>editNote(s,m),"quiet")));
+        host.append(block);
+        requestAnimationFrame(()=>{ if (body.isConnected && !body.classList.contains("expanded"))
+          toggle.hidden = body.scrollHeight <= body.clientHeight + 1; });
+        continue;
+      }
       const meta = line(element("span",author(m),"byline"),element("time",date(m.at)));
       meta.className = "meta";
       const actions = line();
@@ -295,7 +317,7 @@
     $("draft").focus();
   };
   function editNote(s,m) {
-    sheet("Edit research note");
+    sheet(m.recap ? "Edit continuation context" : "Edit research note");
     const text = field("Note",m.text,true,64000);
     explain("Existing dashboard copies are separate. Editing this note won’t update them.");
     controls(button("Save changes", () => {
@@ -306,6 +328,30 @@
     },"primary"));
     text.focus();
   }
+  async function continueLocal(result) {
+    const brief = result.brief || continuationBrief(result);
+    const source = result.sessionId ? result.provider + ":" + result.sessionId : "";
+    // A repeat open returns to the matching notebook, including unsent drafts.
+    // Only a changed source recap adds a new entry. Never replace a local edit.
+    const existing = source && state.sessions.find(s => s.continuation?.source === source);
+    const s = existing || create(result.title || "Research from " + label[result.provider]);
+    const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(brief.text)))).join("-");
+    if (s.continuation?.fingerprint !== fingerprint) {
+      const note = entry("note",brief.text,result.provider);
+      note.recap = {count:brief.count,kind:brief.kind};
+      s.messages.push(note);
+      s.continuation = {source, fingerprint, id:note.id, provider:result.provider};
+    }
+    if (!existing) return addSession(s);
+    state.current = s.id;
+    $("search").value = "";
+    menu(false);
+    close();
+    changed();
+    draw();
+    $("draft").focus();
+  }
   async function importResearch() {
     menu(false);
     try {
@@ -313,9 +359,17 @@
       if (!result) return;
       if (result.browse) {
         sheet("Import a local conversation");
-        explain("Choose a Codex or Claude Code JSONL file. You’ll select the messages to keep before anything is saved.");
-        controls(button("Choose file…", () => $("file").click(), "primary"));
-      } else importPreview(result, true);
+        explain("Continue from a short local recap or choose specific messages from a Codex or Claude Code JSONL file.");
+        const browse = manual => { $("file").dataset.mode = manual ? "manual" : "quick"; $("file").click(); };
+        controls(button("Choose messages",()=>browse(true)),button("Continue from file…",()=>browse(false),"primary"));
+      } else if (result.brief) await continueLocal(result);
+      else {
+        // The native picker already reviewed and edited the selection.
+        const s = create(result.title || "Research from " + label[result.provider]);
+        s.messages = result.messages.map(m=>entry(m.role,m.text,result.provider));
+        s.draft = result.question || "";
+        addSession(s);
+      }
     } catch (error) { notify(error); }
   }
   $("import").onclick = importResearch;
@@ -325,7 +379,9 @@
     if (!file) return;
     try {
       if (file.size > 64*1024*1024) throw Error("Choose a file no larger than 64 MiB.");
-      importPreview(readSessionLog(await file.text()),false);
+      const result = readSessionLog(await file.text());
+      if ($("file").dataset.mode === "manual") importPreview(result,false);
+      else await continueLocal(result);
     } catch (e) { notify(e); }
   };
   function importPreview(result, checked) {
@@ -382,6 +438,9 @@
       }
       const available = [...provider.options].find(item => !item.disabled);
       if (available) provider.value = available.value;
+      const recap = s.messages.find(m=>m.recap && m.id === s.continuation?.id);
+      const original = recap && [...provider.options].find(o=>o.value === recap.provider && !o.disabled);
+      if (original) provider.value = original.value;
       group.append(provider);
       $("fields").append(group);
       if (!tools.apple && tools.appleReason)
@@ -390,9 +449,19 @@
       const prior = element("input");
       prior.type = "checkbox";
       const row = element("label","","check");
-      row.append(prior,element("span","Include earlier notes and messages (" + s.messages.length + ")"));
+      const earlier = s.messages.filter(m=>!m.recap);
+      const resume = element("input");
+      resume.type = "checkbox";
+      resume.checked = !!original;
+      if (recap) {
+        const use = element("label","","check");
+        use.append(resume,element("span","Include the visible continuation context from " + label[recap.provider]));
+        $("fields").append(use);
+      }
+      row.append(prior,element("span","Include earlier notes and messages (" + earlier.length + ")"));
       const review = element("div");
-      const context = () => [...(prior.checked ? s.messages.map(({role,text})=>({role,text})) : []),
+      const context = () => [...(resume.checked && recap ? [{role:"note",text:recap.text}] : []),
+        ...(prior.checked ? earlier.map(({role,text})=>({role,text})) : []),
         {role:"user",text:s.draft.trim()}];
       const send = button("Send question",async () => {
         const messages = context(), harness = provider.value;
@@ -429,9 +498,14 @@
           context().map(m => m.role + "\n" + m.text).join("\n\n")));
       };
       $("fields").append(note);
-      if (s.messages.length) $("fields").append(row);
+      if (earlier.length) $("fields").append(row);
       $("fields").append(review);
-      prior.onchange = provider.onchange = update;
+      resume.onchange = prior.onchange = update;
+      provider.onchange = () => {
+        // A provider change is a new disclosure decision.
+        resume.checked = prior.checked = false;
+        update();
+      };
       update();
       controls(send);
     } catch (e) { notify(e); }

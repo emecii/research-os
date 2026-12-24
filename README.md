@@ -4,6 +4,10 @@
 
 **Research Studio opens on your Mac without a login.** Write notes, search research and import selected Codex or Claude Code messages offline. The local library is encrypted. **Shared lab** opens an independent online workspace for delegation, experiments and review. Existing lab sessions stay there.
 
+## Continue a conversation in Studio 0.12
+
+In a [local build](desktop/README.md#build-and-verify), choose **Import session**, search by title or session ID and click **Continue**. Read **Where you left off** and type your next question. **Choose messages** is optional. Studio prepares context offline and leaves the source conversation untouched. **Ask an agent** previews the input and includes the recap by default with the original provider when available. You can remove it before sending.
+
 ## Professor quick start · Mac preview 0.11
 
 [Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.11.0/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.

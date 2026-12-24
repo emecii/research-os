@@ -37,6 +37,19 @@ import WebKit
         const copy = data.state.publications[0];
         if (copy.text !== 'Two gains' || copy.status !== 'pending') throw Error('Queue not restored');
         try { await bridge.postMessage({action:'save',state:data.state,revision:data.revision-1}); return false; } catch {}
+        if(reopen){
+          const files = new DataTransfer();
+          const records = [
+            {type:'session_meta',payload:{id:'fixture',summary:'A readable summary of the earlier work in this session.'}},
+            {type:'event_msg',payload:{type:'user_message',message:'What next?'}},
+            {type:'event_msg',payload:{type:'agent_message',message:'Review the evidence.'}}
+          ];
+          files.items.add(new File([records.map(x=>JSON.stringify(x)).join(String.fromCharCode(10))],'sample.jsonl'));
+          el('file').files=files.files;
+          el('file').dispatchEvent(new Event('change'));
+          await wait(()=>el('messages').textContent.includes('Where you left off'));
+          if(!await window.flushStudio()) throw Error('Recap save failed');
+        }
         return true;
         """,arguments:["reopen":reopen],in:nil,in:.page) { result in
         guard case .success(let value) = result, value as? Bool == true else {

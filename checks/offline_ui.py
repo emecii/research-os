@@ -24,7 +24,7 @@ window.webkit={messageHandlers:{studio:{postMessage:async req=>{
     case "link":window.linked=true;return {linked:true};
     case "unlink":window.linked=false;return {linked:false};
     case "run":return {text:"## Paired result\\n\\nTwo gains. <img src='https://invalid.test/api'>"};
-    case "recent":return {title:"Study B",provider:"claude",messages:[{role:"user",text:"Prior question"},{role:"assistant",text:"Previous answer"}],question:"Check this."};
+    case "recent":return window.choice || {title:"Study B",provider:"claude",messages:[{role:"assistant",text:"Previous answer"}],question:"Check this."};
     case "publish":if(window.failure) throw Error("No connection");return {ok:true};
     case "remove":return {ok:true};
     case "lab":return true;
@@ -116,8 +116,7 @@ def exercise(browser, page_url):
     assert calls("remove") == [{"action":"remove","id":record["id"]}]
     close()
     page.click("#import")
-    page.locator("#fields [type=checkbox]").first.uncheck()
-    press("Import selected")
+    expect(page.locator("#sheet")).to_be_hidden()
     expect(page.locator("#messages")).to_contain_text("Previous answer")
     expect(page.locator("#messages")).not_to_contain_text("Prior question")
     expect(page.locator("#draft")).to_have_value("Check this.")
@@ -127,6 +126,48 @@ def exercise(browser, page_url):
     expect(page.locator("#messages")).to_contain_text("Paired result")
     assert calls("run")[0]["harness"]=="apple"
     assert len(calls("run")[0]["messages"])==2
+    def brief(records):
+        return page.evaluate("raw=>continuationBrief(readSessionLog(raw))",
+                             "\n".join(json.dumps(record) for record in records))
+    claude = brief([
+        {"type":"summary","summary":"Prior observations support a second trial."},
+        {"type":"user","message":{"role":"user","content":"Run the trial."}},
+        {"type":"assistant","message":{"role":"assistant","content":[
+            {"type":"thinking","thinking":"PRIVATE"},{"type":"text","text":"Result available."}]}}
+    ])
+    assert claude["kind"]=="summary" and "Prior observations" in claude["text"]
+    assert "PRIVATE" not in claude["text"]
+    codex = brief([
+        {"type":"compacted","payload":{"message":"PRIVATE"}},
+        {"type":"event_msg","payload":{"type":"user_message","message":"Compare trials."}},
+        {"type":"event_msg","payload":{"type":"agent_message","message":
+            "Finding with limitations. "*6+" /Users/test/private.txt api_key=PRIVATE"}},
+        {"type":"event_msg","payload":{"type":"user_message","message":"Next?"}},
+        {"type":"event_msg","payload":{"type":"agent_message","message":"Repeat."}}
+    ])
+    assert codex["kind"]=="excerpts" and codex["count"]==4
+    assert all(x in codex["text"] for x in ("Finding","Next?","Repeat.","[local path]"))
+    assert "PRIVATE" not in codex["text"]
+    page.evaluate("""window.choice={provider:"codex",sessionId:"unique",title:"RSI",brief:{text:"## Research question\\n\\nDoes the check work?",count:193,kind:"excerpts"}}""")
+    page.click("#import")
+    expect(page.locator(".recap")).to_contain_text("193 messages")
+    expect(page.locator("#sheet")).to_be_hidden()
+    page.fill("#draft","Continue the analysis.")
+    saved=flush()
+    page.click("#import")
+    expect(page.locator("#draft")).to_have_value("Continue the analysis.")
+    assert len(flush()["state"]["sessions"])==len(saved["state"]["sessions"])
+    page.click("#agent")
+    expect(page.locator("#fields select")).to_have_value("codex")
+    expect(page.locator("#fields input[type=checkbox]")).to_be_checked()
+    page.locator("#fields select").select_option("claude")
+    expect(page.locator("#fields input[type=checkbox]")).not_to_be_checked()
+    close()
+    page.click("#agent")
+    press("Send question")
+    expect(page.locator("#messages")).to_contain_text("Paired result")
+    assert len(calls("run")[-1]["messages"])==2
+    assert calls("run")[-1]["messages"][0]["text"].endswith("Does the check work?")
     page.click("#create")
     page.get_by_label("Research title").fill("New test")
     press("Create on this Mac")
@@ -160,6 +201,7 @@ if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         base=Path(tmp)/"offline"
         shutil.copytree(ROOT/"desktop"/"offline",base)
+        shutil.copyfile(ROOT/"desktop"/"continuation.js",base/"continuation.js")
         for resource in ("markdown-it.min.js","katex.min.js","research-text.js","session-import.js"):
             shutil.copyfile(ROOT/"static"/resource,base/resource)
         browser=pw.chromium.launch(channel="chrome")

@@ -3,7 +3,7 @@
 // Only explicitly chosen text reaches the session API. Never upload a log or file path.
 function readSessionLog(raw) {
   const completed = [], events = [], responses = [], claude = [];
-  let sessionId;
+  let sessionId, summary;
   const add = (list, role, value) => {
     if (typeof value !== "string" || !value.trim()) return;
     if (/^\s*<(?:codex_internal_context|external_codex_apps_|send_user_message_question_reply|environment_context|permissions instructions|local-command-|command-name|system-reminder|user_instructions|app-context|turn_aborted|collaboration_mode|subagent_notification)/i.test(value)
@@ -17,6 +17,10 @@ function readSessionLog(raw) {
     if (!r || typeof r !== "object" || Array.isArray(r)) continue;
     const p = r.payload;
     if (r.isSidechain || r.isMeta) continue;
+    // Only named session-level fields. Compaction and reasoning are private.
+    const recap = r.type === "session_meta" ? p?.summary :
+      r.type === "summary" && !p ? r.summary : undefined;
+    if (typeof recap === "string" && recap.trim()) summary = recap.trim();
     const id = r.type === "session_meta" ? p?.id : r.sessionId;
     if (id && sessionId && id !== sessionId) throw Error("This file contains multiple sessions.");
     if (id) sessionId = id;
@@ -56,7 +60,7 @@ function readSessionLog(raw) {
   const messages = claude.length ? claude : hasConversation ? completed :
     completeEvents ? events : responses;
   if (!messages.length) throw Error("No conversation found. Choose a Codex rollout or Claude Code session JSONL file.");
-  return {provider: claude.length ? "claude" : "codex", messages, sessionId};
+  return {provider: claude.length ? "claude" : "codex", messages, sessionId, ...(summary ? {summary} : {})};
 }
 
 // Folder access lasts only while the import dialog is open. Read bounded

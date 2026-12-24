@@ -2,12 +2,12 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <link rel="stylesheet" href="picker.css">
-<script defer src="session-import.js"></script><script defer src="picker.js"></script>
+<script defer src="session-import.js"></script><script defer src="continuation.js"></script><script defer src="picker.js"></script>
 </head><body>
 <header>
   <div class="line"><h1>Recent research</h1><small>On this Mac</small></div>
-  <p id="note">Search your local conversations. Choose the messages to copy to the window that opened this picker.</p>
-  <div class="line"><input id="search" type="search" placeholder="Search titles or projects" aria-label="Search titles or projects" autofocus>
+  <p id="note">Looking for conversations on this Mac…</p>
+  <div class="line"><input id="search" type="search" placeholder="Search conversations or session IDs" aria-label="Search conversations or session IDs" autofocus>
   <select id="source" aria-label="Provider"><option value="">All agents</option><option value="codex">Codex</option><option value="claude">Claude Code</option></select>
   <button id="back" hidden>All sessions</button></div>
 </header>

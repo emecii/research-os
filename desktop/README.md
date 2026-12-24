@@ -1,11 +1,13 @@
-# Research OS for Mac · 0.11
+# Research OS for Mac · 0.12
 
 ## On this Mac
 
 Open the bundled notebook with **Research → On this Mac** (⌘1). It works without a login or network. The local page cannot connect to external websites. Its dedicated native bridge handles storage, user-initiated model requests and approved publications. The remote lab page has a different bridge with no vault access.
 
 - Start a notebook, add Markdown notes, search, rename or delete a session. Drafts save after a short pause. Wait for **Encrypted on this Mac** before force-quitting. A failed save leaves the unsaved text visible for retry.
-- Choose **Import session** to search local Codex and Claude Code history or choose a JSONL file. Review the selected messages before import. File contents, tool state and attachments are not imported. Import makes a one-time copy. The original log is untouched and may itself be unencrypted.
+- Choose **Import session** and allow local discovery once. Search by title, project or session ID. Click **Continue** to open a notebook with **Where you left off**. Reopening the same ID keeps your draft and adds fresh context only when the recap changes. You can also choose **Continue from file** for a JSONL file up to 64 MiB.
+- Studio uses a readable session summary when available and extracts recent visible exchanges locally. Short follow-ups can appear alongside an earlier substantial reply. Excerpts can miss details. Use **Edit context** or **Choose messages** when needed. Common secrets and paths are masked in automatic excerpts, but sensitive content can remain. The source log stays untouched. The notebook does not restore provider permissions, attachments, tools or the original runtime.
+- Opening a recap uses no model tokens. The original agent is preselected when available. The recap is included by default for that agent. Review the exact input or uncheck it before sending. Other notes stay excluded by default.
 - **Ask an agent** sends only the reviewed question and optional prior messages. On macOS 26 with Apple Intelligence available, Apple’s on-device model can work offline. Context limits depend on the device. The bundled Python adapter runs Codex or Claude Code in a temporary directory with tools disabled. These calls send the selected text to a provider, use its account and may incur charges. The app does not control provider-side retention.
 - **Research → Stop all local runners** also stops the active local turn. Quit to clear any dashboard link token from memory.
 
@@ -29,7 +31,7 @@ Choose **Shared lab** (⌘2) for the existing connected workspace. It still requ
 
 The initial chat grant lasts until logout, stopping all runners or quitting. Each experiment-enabled launch asks for separate native approval. A maximum of eight session runners may be active in this app. On session-key expiry, reconnect from **Agent on this Mac**. Use **Research → Stop all local runners** or quit to stop every app-managed runner. This does not uninstall any separate login companion.
 
-## Continue existing research
+## Continue existing research in Shared lab
 
 In the Mac app, open **Research sessions → Continue existing research**. Approve local discovery once, or choose **Browse a file instead**. Use **Research → Forget history permission** to withdraw permission. The next time you open the picker it will ask again.
 
@@ -54,7 +56,7 @@ open ".runs/Research OS.app"
 
 The build creates an ad hoc signed binary for Intel and Apple silicon. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
 
-Run `checks/vault.sh --keychain` for an isolated temporary Keychain and file test. Use `--check-offline` on the built executable to verify encrypted save, reload and pending publication retention. The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
+Run `checks/vault.sh --keychain` for an isolated temporary Keychain and file test. Use `--check-continue` to test local continuation by session ID. Use `--check-offline` on the built executable to verify encrypted save, reload and pending publication retention. The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
 
 ## Release packaging
 

@@ -31,3 +31,9 @@ textarea{width:100%;display:block;resize:vertical;min-height:80px}
 [hidden]{display:none!important}
 footer p{margin-bottom:0;font-size:12px}
 @media(max-height:510px){header,footer{padding:8px 16px}#note{display:none}}
+.choice{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:8px}
+.choice .session{min-width:0;flex:1;border:0;grid-template-columns:minmax(0,1fr) auto}
+.choice time{grid-row:2;grid-column:2;font-size:11px}
+.choice b{grid-row:1;grid-column:2;color:var(--accent);justify-self:end}
+.choice .manual{font-size:12px;color:#506968;border-color:transparent}
+@media(max-width:560px){.choice time{display:none}.choice .session span{grid-column:1/-1}}

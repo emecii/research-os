@@ -121,7 +121,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     if !UserDefaults.standard.bool(forKey:key) {
       let a = NSAlert()
       a.messageText = "Choose recent research on this Mac?"
-      a.informativeText = "Search local Codex and Claude Code folders. Only selected messages enter the encrypted notebook. Revoke under Research → Forget history permission."
+      a.informativeText = "Search local Codex and Claude Code folders. Continue saves a short recap in the encrypted notebook. You can also choose messages. Nothing is sent to a provider or lab when you open a conversation. Revoke under Research → Forget history permission."
       a.addButton(withTitle:"Show recent sessions")
       a.addButton(withTitle:"Browse a file")
       a.addButton(withTitle:"Cancel")
@@ -131,7 +131,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
       default: return reply(nil,nil)
       }
     }
-    guard let panel = RecentPicker(history:LocalHistory(home:FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()))
+    guard let panel = RecentPicker(history:LocalHistory(home:FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()),localOnly:true)
       else { return reply(["browse":true],nil) }
     picker = panel
     panel.present(window) { [weak self] selected in self?.picker = nil; reply(selected,nil) }

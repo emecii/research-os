@@ -10,10 +10,10 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Research OS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runner"
 mkdir "$app/Contents/Resources/offline"
-cp desktop/offline/{index.html,studio.css,studio.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
+cp desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
 cp desktop/local_turn.py "$app/Contents/Resources/runner/"
 mkdir "$app/Contents/Resources/recent"
-cp desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"
+cp desktop/continuation.js desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"
 cp desktop/recent-bridge.js "$app/Contents/Resources/"
 cp desktop/Info.plist "$app/Contents/"
 python3 -I -B - "$app/Contents/Resources/runner" <<'PY'

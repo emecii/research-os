@@ -136,6 +136,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
   private let smoke = CommandLine.arguments.contains("--smoke-test")
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if CommandLine.arguments.contains("--check-continue") { verifyRecentPicker(quick:true); return }
     if CommandLine.arguments.contains("--check-recent") { verifyRecentPicker(); return }
     if CommandLine.arguments.contains("--check-offline") { checkOfflineStudio(); return }
     let menu = NSMenu()

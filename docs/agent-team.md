@@ -1,5 +1,9 @@
 # How we run a Research OS product cycle
 
+## Attention check for every product cycle
+
+Apply [Protect researcher attention](design.md#protect-researcher-attention). The PM identifies the decision that needs a human. UX counts required actions before useful work. Engineering automates reversible preparation. QA verifies that people can correct the default, recover their work and control disclosure. Record the before and after in the release review.
+
 ## Decision for the pilot
 
 Use a lead, a UX owner, a developer, a simulated researcher and an independent release reviewer. A small team can combine the lead and developer roles. Keep release review separate. Run bounded parallel work against the same acceptance test and merge after the independent check. Use GitHub for code, reviews and CI. Keep project data and provider credentials out of issues.

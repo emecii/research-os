@@ -1,5 +1,13 @@
 # Research OS design and pilot guide
 
+## Protect researcher attention
+
+Every interaction spends a researcher’s attention. Reserve it for decisions where their judgment changes the outcome. If the software already has the information, use it. Prepare reversible work locally, show what happened, and make corrections easy. Ask before sharing private material, granting authority, spending resources or making irreversible changes.
+
+For example, a researcher returning to a long conversation should choose the session once and immediately see where they left off. Use a readable saved summary when available. Label excerpts honestly when a summary is missing. Offer editing and manual selection as optional controls. Preserve the original, existing edits and unsent work. Only an explicit send can take context outside the notebook.
+
+During product review, name each required decision and explain its value. Test the common path, a mistaken default and recovery. Track time to useful work, required decisions, abandoned starts, correction effort and unintended disclosures. A faster flow that silently shares more data fails review.
+
 ## Current system
 
 ```mermaid

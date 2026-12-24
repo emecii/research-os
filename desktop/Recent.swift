@@ -12,7 +12,7 @@ struct LocalHistory {
     let bytes: Int
     var display: [String: Any] {
       ["provider": provider, "title": title, "project": project,
-       "timestamp": date.timeIntervalSince1970 * 1000, "bytes": bytes, "canResume": id != nil]
+       "timestamp": date.timeIntervalSince1970 * 1000, "bytes": bytes, "canResume": id != nil, "sessionId":id ?? ""]
     }
   }
   let home: URL
@@ -111,6 +111,7 @@ struct LocalHistory {
 
 @MainActor
 final class RecentPicker: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+  private let localOnly: Bool
   private let history: LocalHistory
   private var entries = [LocalHistory.Entry]()
   private let panel: NSPanel
@@ -119,7 +120,8 @@ final class RecentPicker: NSObject, WKScriptMessageHandlerWithReply, WKNavigatio
   private var finish: ((Any?) -> Void)?
   private var reading = false
 
-  init?(history: LocalHistory) {
+  init?(history: LocalHistory, localOnly: Bool = false) {
+    self.localOnly = localOnly
     guard let file = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "recent") else {return nil}
     page = file
     self.history = history
@@ -165,6 +167,17 @@ final class RecentPicker: NSObject, WKScriptMessageHandlerWithReply, WKNavigatio
     case "cancel", "browse":
       replyHandler(true,nil)
       close(action == "browse" ? ["browse":true] : nil)
+    case "quick":
+      guard localOnly, let index = body["index"] as? Int, entries.indices.contains(index),
+            let brief = body["brief"] as? [String:Any],
+            let text = brief["text"] as? String, (1...8000).contains(text.utf16.count),
+            let kind = brief["kind"] as? String, ["summary","excerpts"].contains(kind),
+            let count = brief["count"] as? Int, count > 0
+      else { return replyHandler(nil,"Invalid local context") }
+      let entry = entries[index]
+      replyHandler(true,nil)
+      close(["provider":entry.provider, "title":entry.title,"sessionId":entry.id ?? "",
+             "brief":["text":text,"kind":kind,"count":count]] as [String:Any])
     case "continue":
       guard let result = body["selection"] as? [String:Any],
             let items = result["messages"] as? [[String:String]], (1...79).contains(items.count),
@@ -189,7 +202,7 @@ final class RecentPicker: NSObject, WKScriptMessageHandlerWithReply, WKNavigatio
           DispatchQueue.main.async {
             self.reading = false
             self.entries = found
-            replyHandler(found.map(\.display),nil)
+            replyHandler(["local":self.localOnly,"entries":found.map(\.display)] as [String:Any],nil)
           }
         }
       } else {

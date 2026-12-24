@@ -3,7 +3,7 @@ import AppKit
 import WebKit
 
 @MainActor
-func verifyRecentPicker() {
+func verifyRecentPicker(quick:Bool = false) {
   do {
     let fm = FileManager.default
     let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
@@ -34,12 +34,19 @@ func verifyRecentPicker() {
     let history = LocalHistory(home:home)
     let rows = history.sessions()
     guard rows.count == 2, rows[0].title == "RSI research", rows[0].project == "my-research",
-          rows[1].title == "Compare estimates", let picker = RecentPicker(history:history) else { exit(21) }
+          rows[1].title == "Compare estimates", let picker = RecentPicker(history:history,localOnly:quick) else { exit(21) }
     let window = NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:760),styleMask:[.titled],backing:.buffered,defer:false)
     window.orderBack(nil)
     picker.present(window) { result in
       defer { withExtendedLifetime((picker,window)) {} }
       try? fm.removeItem(at:home)
+      if quick {
+        guard let value = result as? [String:Any], let brief = value["brief"] as? [String:Any],
+              brief["count"] as? Int == 2, (brief["text"] as? String)?.contains("Check [local path]") == true,
+              value["sessionId"] as? String == sid, value["messages"] == nil else { exit(27) }
+        print("Single-click local continuation by ID passed")
+        exit(0)
+      }
       guard let value = result as? [String:Any],
             let messages = value["messages"] as? [[String:String]], messages.count == 1,
             messages[0]["text"] == "Check [local path]", value["provider"] as? String == "codex",
@@ -58,6 +65,11 @@ func verifyRecentPicker() {
         const el=id=>document.getElementById(id);
         const rows=()=>document.querySelectorAll('.session');
         await wait(()=>rows().length===2);
+        if(quick){
+          el('search').value=sid; el('search').oninput();
+          if(rows().length!==1 || !document.querySelector('.manual')) throw Error('Missing local actions');
+          rows()[0].click(); return true;
+        }
         el('source').value='claude'; el('source').onchange();
         if(rows().length!==1) throw Error('Filter failed');
         rows()[0].click();
@@ -72,7 +84,7 @@ func verifyRecentPicker() {
         document.querySelectorAll('input[type=checkbox]')[1].click();
         el('mask').click(); el('goal').value='tasks';
         el('continue').click();
-        """,arguments:[:],in:nil,in:.page) { result in
+        """,arguments:["quick":quick,"sid":sid],in:nil,in:.page) { result in
           if case .failure(let error) = result { print(error); exit(24) }
         }
     }
