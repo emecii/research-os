@@ -69,9 +69,21 @@ desktop/build.sh
 open ".runs/Research OS.app"
 ```
 
-The build creates an ad hoc signed binary for Intel and Apple silicon. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
+By default the universal build uses this Mac’s pinned local signing identity if configured. It otherwise uses ad hoc signing. There is no Developer ID signing, notarization or background installation. When macOS blocks a downloaded build, use a locally built copy from a trusted checkout. A public release requires a distribution signing and notarization process.
 
 Run `checks/vault.sh --keychain` for an isolated temporary Keychain and file test. Use `--check-continue` to test local continuation by session ID. Use `--check-offline` on the built executable to verify encrypted save, reload and pending publication retention. The smoke test loads the pilot's login page, verifies local discovery and rejects invalid bridge actions. It launches a bundled Python child with a synthetic invalid worker key and expects a denial. It makes no provider calls.
+
+## Keep Keychain access across local upgrades
+
+For a private Mac, run `desktop/local-sign.sh --setup` once. This creates a ten-year, self-signed, code-signing-only certificate in your login Keychain, with a non-exportable private key. It pins the public certificate fingerprint in `~/.config/research-os/local-signing.sha1`. It does not install a trusted root. Only sign code you trust on this account.
+
+Quit Studio normally, then run `desktop/install-local.sh` from the reviewed checkout. Open `~/Applications/Research OS.app`. The installer builds from source, checks the signature and keeps the previous app for rollback. Keep using this command for updates. Downloaded preview ZIPs have a separate signing identity.
+
+During migration, macOS can request **Always Allow** for **codesign** to use the local signing identity and for **ResearchOSKeychain** to read Studio’s existing notebook key. An existing lab login can need separate approval on its next use. A one-time **Allow** only grants access for that operation.
+
+The login Keychain can track local builds by executable hash even when the certificate stays the same. Local builds reuse the exact signed helper under `~/Library/Application Support/Research OS/LocalSigning` while its sources and certificate are unchanged. Studio and the helper verify each other’s live code signatures. The helper only handles the two fixed Studio items. It has no network listener and exits after one request. Updating that helper, replacing the signing identity, changing Keychain permissions or losing the cached binary may require a new approval. Keep your original vault and Keychain backed up.
+
+Run `checks/local-signing.sh` to verify that an ad hoc client cannot use the helper. This check never requests a notebook key. For distribution use the release packaging flow below, which excludes the private helper.
 
 ## Release packaging
 

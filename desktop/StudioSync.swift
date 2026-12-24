@@ -127,30 +127,46 @@ struct StudioLogin {
   var remembered: Bool { UserDefaults.standard.bool(forKey:flag) }
   func read() throws -> String? {
     guard remembered else { return nil }
+    #if LOCAL_SIGNING
+    guard account == origin + "/main" else { throw StudioFailure("Invalid login context.") }
+    let (result,bytes) = StudioKeychain.perform("readLogin")
+    #else
     var q = query
     q[kSecReturnData as String] = true
     q[kSecMatchLimit as String] = kSecMatchLimitOne
     var out: CFTypeRef?
     let result = SecItemCopyMatching(q as CFDictionary,&out)
+    let bytes = out as? Data
+    #endif
     if result == errSecItemNotFound { UserDefaults.standard.removeObject(forKey:flag); return nil }
-    guard result == errSecSuccess, let bytes = out as? Data, let value = String(data:bytes,encoding:.utf8)
+    guard result == errSecSuccess, let bytes, let value = String(data:bytes,encoding:.utf8)
     else { throw StudioFailure("Unlock your login Keychain and try again.") }
     return value
   }
   func store(_ token:String) throws {
     guard token.range(of:#"\Aros_studio_[A-Za-z0-9_-]{43}\z"#,options:.regularExpression) != nil
     else { throw StudioFailure("Invalid Studio login.") }
+    #if LOCAL_SIGNING
+    guard account == origin + "/main" else { throw StudioFailure("Invalid login context.") }
+    let result = StudioKeychain.perform("saveLogin",Data(token.utf8)).0
+    #else
     let value = [kSecValueData as String:Data(token.utf8)]
     var q = query
     q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     q[kSecValueData as String] = Data(token.utf8)
     var result = SecItemAdd(q as CFDictionary,nil)
     if result == errSecDuplicateItem { result = SecItemUpdate(query as CFDictionary,value as CFDictionary) }
+    #endif
     guard result == errSecSuccess else { throw StudioFailure("Could not save the login in Keychain.") }
     UserDefaults.standard.set(true,forKey:flag)
   }
   func clear() throws {
+    #if LOCAL_SIGNING
+    guard account == origin + "/main" else { throw StudioFailure("Invalid login context.") }
+    let result = StudioKeychain.perform("clearLogin").0
+    #else
     let result = SecItemDelete(query as CFDictionary)
+    #endif
     guard result == errSecSuccess || result == errSecItemNotFound else {
       throw StudioFailure("Could not remove the saved login. Unlock Keychain and retry.")
     }

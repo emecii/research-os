@@ -1,4 +1,4 @@
-// The ad hoc Mac preview uses the user's login Keychain. No key material,
+// The Mac app uses the user's login Keychain. No key material,
 // titles, or plaintext workspaces are written to the vault directory.
 import CryptoKit
 import Darwin
@@ -77,21 +77,33 @@ final class StudioVault {
   }
 
   private static func keychain(_ account: String, existing: Bool) throws -> SymmetricKey {
+    #if LOCAL_SIGNING
+    guard account == "workspace" else { throw Failure.unavailable }
+    let (status,raw) = StudioKeychain.perform("readVault")
+    #else
     var request = query(account)
     request[kSecReturnData as String] = true
     request[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
-    switch SecItemCopyMatching(request as CFDictionary, &result) {
+    let status = SecItemCopyMatching(request as CFDictionary, &result)
+    let raw = result as? Data
+    #endif
+    switch status {
     case errSecSuccess:
-      guard existing, let raw = result as? Data, raw.count == 32 else { throw Failure.integrity }
+      guard existing, let raw, raw.count == 32 else { throw Failure.integrity }
       return SymmetricKey(data: raw)
     case errSecItemNotFound:
       guard !existing else { throw Failure.missingKey }
       let fresh = SymmetricKey(size: .bits256)
+      #if LOCAL_SIGNING
+      let data = fresh.withUnsafeBytes { Data($0) }
+      guard StudioKeychain.perform("createVault",data).0 == errSecSuccess else { throw Failure.unavailable }
+      #else
       var item = query(account)
       item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       item[kSecValueData as String] = fresh.withUnsafeBytes { Data($0) }
       guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw Failure.unavailable }
+      #endif
       return fresh
     default: throw Failure.unavailable
     }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build an ad hoc signed pilot for this Mac, without downloading executable code.
+# Prefer this Mac’s pinned signing identity for private builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .runs
@@ -29,11 +29,24 @@ PY
 mkdir "$stage/ResearchOS.iconset"
 swift desktop/icon.swift "$stage/ResearchOS.iconset"
 iconutil -c icns -o "$app/Contents/Resources/ResearchOS.icns" "$stage/ResearchOS.iconset"
+flags=(-swift-version 5)
+if [[ "${1:-}" != --distribution && ( -f "$HOME/.config/research-os/local-signing.sha1" || "${1:-}" == --local ) ]]; then
+  desktop/local-helper.sh "$app" "$stage/Pin.swift"
+  flags+=(-DLOCAL_SIGNING desktop/KeychainChannel.swift "$stage/Pin.swift")
+fi
 for arch in arm64 x86_64; do
-  swiftc -swift-version 5 -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn}.swift -o "$stage/$arch"
+  swiftc "${flags[@]}" -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn}.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/ResearchOS"
-codesign --force --sign - --options runtime "$app"
+if [[ "${1:-}" == --distribution ]]; then
+  # Never ship the local notebook identity to other Macs.
+  codesign --force --sign - --options runtime "$app"
+elif [[ -f "$HOME/.config/research-os/local-signing.sha1" || "${1:-}" == --local ]]; then
+  desktop/local-sign.sh "$app"
+else
+  echo "No pinned identity. For repeatable local upgrades run desktop/local-sign.sh --setup." >&2
+  codesign --force --sign - --options runtime "$app"
+fi
 codesign --verify --deep --strict "$app"
 if [[ -e "$out" ]]; then mv "$out" "$stage/previous.app"; fi
 mv "$app" "$out"

@@ -12,7 +12,7 @@ case "$kind" in
   preview) ;;
   *) exit 2 ;;
 esac
-desktop/build.sh
+desktop/build.sh --distribution
 app="$PWD/.runs/Research OS.app"
 exe="$app/Contents/MacOS/ResearchOS"
 lipo "$exe" -verify_arch arm64 x86_64
