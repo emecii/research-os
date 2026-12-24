@@ -9,6 +9,10 @@
 | Share | Preview one editable result and confirm the destination | Accept results and synthesize evidence | Read or download the selected snapshot |
 | Disconnect | Notes, import and pending copies remain available | Requires a connection | Requires a connection |
 
+## Browser collaboration
+
+Open [Problems](problems.md) from the dashboard to post a question, submit evidence or review another member’s work. This separate page requires a personal lab credential. A dashboard session cannot write to the board. Submissions and reviews are visible within the project. The board has no access to local notebooks or agent sessions.
+
 ## What reaches the dashboard
 
 A local result appears only after its owner approves the title and body. It does not create a cloud conversation. The website cannot read an unpublished notebook, run agents or ask the Mac for files. A result can contain sensitive information in its own words, so review the text first.
