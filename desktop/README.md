@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.15.2
+# Research OS for Mac · 0.16.0
 
 ## On this Mac
 
@@ -18,7 +18,7 @@ Choose **Delegate** to share an editable brief from the conversation. Use **Task
 
 ## Native conversation boundaries
 
-Studio uses Codex App Server, Claude Code print mode and Copilot ACP. The installed CLIs must support the options in the bundled adapters. Conversation turns disable shell execution and external tools. Studio checks the original directory, while new provider conversations use a separate folder under `~/Library/Application Support/Research OS/Workspaces`. This release supports discussion and research handoffs. Use a separately approved runner for experiment execution. Original provider logs and provider-side data live outside the encrypted Studio vault.
+Studio uses Codex App Server, Claude Code print mode and Copilot ACP. The installed CLIs must support the options in the bundled adapters. Conversation turns disable shell execution and external tools. Studio checks the original directory, while new provider conversations use a separate folder under `~/Library/Application Support/Research OS/Workspaces`. Use **Prepare experiment** to move selected Python into a separately approved local sandbox. Original provider logs and provider-side data live outside the encrypted Studio vault.
 
 If Codex reports an active writer, cancel to keep the draft or approve **Continue in a branch**. The new thread has a distinct ID. For a Studio-created Codex branch, the local history reader validates its original session and fork boundary before combining earlier messages with newer turns. Moving or deleting the original project, removing session logs or revoking discovery can prevent retrieval. **Refresh** reloads available history. A missing provider session never silently becomes a new conversation.
 
@@ -103,7 +103,17 @@ The shared lab is remote code and must be trusted. Its operator can update the w
 
 Choose **Prepare experiment** under a note, agent reply or local task result containing a fenced Python block. Select the block, review it, and optionally add UTF-8 data files. **Experiments** also accepts a new script or an imported JSON package. Nothing runs on import.
 
-Start local Docker and prepare the pinned Python image once.
+### Plan, run and verify
+
+1. Choose **Plan & verify** from the editor or a saved result. Studio inspects Python imports and likely artifact paths, then shows input review, execution, replay, evidence checks and synthesis. This plan starts with executable code. Use **Delegate** for breaking down an open-ended question.
+2. Review the files and runtime. Monty 1.7.0 is bundled for lightweight scripts with a 64 MB heap. The adapter still requires local Python 3.11+. Docker handles other standard-library workloads. Import detection is a hint and can miss dynamic dependencies. Neither runner installs arbitrary packages or silently changes runtimes.
+3. Select **Run & verify**. One approval covers two runs with a total deadline of twice the script limit plus ten seconds. New drafts with a likely missing math, statistics, csv, json or hashlib import may offer up to three attempts. Only the displayed import may be added after a matching NameError. Saved handoffs with a prior receipt run unchanged. Use **Stop workflow** to interrupt.
+4. Inspect **Research synthesis** and expand the workflow to review both receipts. Generic checks cover input and output integrity, logs, exit status and replay. The Bank development scorer also has a second implementation that checks the paired rows and totals from the ledger. Neither check certifies the underlying experiment. **Add to notebook** preserves the summary and links to the evidence.
+5. Choose **Request review** to export a local, unencrypted handoff. Inspect the included data, then share through a channel appropriate for your lab. The recipient uses **Experiments → Import JSON → Plan & verify**. Treat the brief and code as untrusted. Returned receipts are compared against local runs. Identical output from another runtime is labeled separately. The file does not authenticate its author. To return results use **Export run** or **Request review** with a follow-up brief.
+
+### Docker setup for single runs
+
+**Run in sandbox** uses Docker directly. Start local Docker and prepare the pinned Python image once.
 
 ```sh
 docker pull python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df

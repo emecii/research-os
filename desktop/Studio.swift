@@ -23,6 +23,17 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   }
   private let turn = LocalTurn()
   private var approved: ApprovedPlan?
+  // Keep the exact approved inputs on the native side. Subsequent requests
+  // carry only the random capability, never replacement code or permissions.
+  private struct LocalWorkflow {
+    let token: String
+    var request: [String:Any]
+    let repair: String?
+    let deadline: TimeInterval
+    var image: String?
+    var remaining = 2
+  }
+  private var workflow: LocalWorkflow?
   private var vault: StudioVault?
   private var revision = -1
   private var state: Any = NSNull()
@@ -71,7 +82,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   }
 
   func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true) }
-  func stop() { approved = nil; picker?.close(nil); turn.cancel(); sync.unlink() }
+  func stop() { workflow = nil; approved = nil; picker?.close(nil); turn.cancel(); sync.unlink() }
   func forget() { picker?.close(nil) }
   func flush(_ completion: @escaping (Bool) -> Void) {
     guard !flushing else { return completion(false) }
@@ -114,6 +125,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   }
   func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
     approved = nil
+    workflow = nil
     turn.cancel()
     view.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
   }
@@ -289,7 +301,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             "claude":!Tools.paths("claude").isEmpty,"apple":turn.appleAvailable,
             "appleReason":"Requires macOS 26 and Apple Intelligence enabled with its model ready.",
             "linked":sync.linked,"remembered":login.remembered],nil)
-        case "cancel": approved = nil; turn.cancel(); reply(true,nil)
+        case "cancel": workflow = nil; approved = nil; turn.cancel(); reply(true,nil)
         case "exportExperiment":
           guard let notebook = body["notebook"] as? String,
             let id = body["id"] as? String, UUID(uuidString:id) != nil,
@@ -299,30 +311,95 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             let run = runs.first(where:{ $0["id"] as? String == id }),
             var package = run["snapshot"] as? [String:Any]
           else { throw StudioFailure("Save this experiment before exporting.") }
+          let brief = body["brief"] as? String
+          if let brief {
+            guard (1...1600).contains(brief.count) else { throw StudioFailure("Enter a short review request.") }
+            package["handoff"] = ["format":"research-os/review-v1","brief":brief,"source":id]
+          }
           package["name"] = run["name"]
           package["record"] = run.filter { $0.key != "snapshot" }
           let bytes = try JSONSerialization.data(withJSONObject:package, options:[.prettyPrinted,.sortedKeys])
           let save = NSSavePanel()
-          save.nameFieldStringValue = "experiment-"+String(id.prefix(8))+".json"
+          save.nameFieldStringValue = (brief == nil ? "experiment-" : "review-")+String(id.prefix(8))+".json"
           save.message = "Export an unencrypted copy of the script, inputs, logs and outputs."
           guard save.runModal() == .OK, let url = save.url else { reply(false,nil); return }
           try bytes.write(to:url,options:.atomic)
           reply(true,nil)
-        case "experiment":
+        case "experiment", "approveWorkflow":
           guard approved == nil, !turn.running, let seconds = body["timeout"] as? Int,
             (1...60).contains(seconds), let files = body["files"] as? [[String:String]],
             (1...20).contains(files.count), let script = body["entrypoint"] as? String,
             script.hasSuffix(".py"), files.contains(where:{ $0["name"] == script }),
             script.rangeOfCharacter(from:.controlCharacters) == nil
           else { throw StudioFailure("Finish any active run and check the script and time limit.") }
-          let summary = "\(script) and \(files.count-1) input files. Up to \(seconds) seconds, 1 CPU, 256 MiB RAM. No network or mounted folders. The local notebook stores the script, inputs, logs and outputs."
-          guard confirm("Run Python in local Docker?", summary, "Run experiment")
+          let runtime = body["runtime"] as? String ?? "docker"
+          guard ["docker","monty"].contains(runtime) else { throw StudioFailure("Unsupported runtime.") }
+          let multi = action == "approveWorkflow"
+          let engine = runtime == "monty" ? "Monty · 64 MB heap" : "Docker · 1 CPU · 256 MiB"
+          let repair = multi ? body["repair"] as? String : nil
+          if let module = repair {
+            guard ["math","statistics","json","csv","hashlib"].contains(module),
+              !files.contains(where:{ $0["name"] == module+".py" })
+            else { throw StudioFailure("Unsupported import repair.") }
+          }
+          let limit = seconds*(repair == nil ? 2 : 3)+10
+          let scope = repair.map { "Up to three executions. Only if the first fails because \($0) is undefined, add import \($0) and replay the corrected code. Limit \(seconds) s each, \(limit) s total." } ?? (multi ? "Two executions of the same script, up to \(seconds) seconds each. Workflow limit \(limit) seconds." : "One execution, up to \(seconds) seconds.")
+          let summary = "\(engine)\n\(script) · \(files.count-1) input file(s)\n\n\(scope) No network or notebook access. Code, inputs, logs and results stay in this local notebook."
+          guard confirm(multi ? "Approve local verification?" : "Run Python locally?",summary,multi ? (repair == nil ? "Approve two runs" : "Approve up to three runs") : "Run experiment")
             else { throw StudioFailure("Cancelled. No code ran.") }
-          var request:[String:Any] = ["entrypoint":script,"files":files,"timeout":seconds]
-          if let image = body["image_id"] as? String { request["image_id"] = image }
-          let receipt = try await turn.adapter("experiment_turn",request)
-          guard let result = receipt["result"] as? [String:Any] else { throw StudioFailure("Invalid sandbox receipt.") }
-          reply(result,nil)
+          var request:[String:Any] = ["entrypoint":script,"files":files,"timeout":seconds,"runtime":runtime]
+          if multi {
+            let token = UUID().uuidString
+            workflow = LocalWorkflow(token:token,request:request,repair:repair,deadline:ProcessInfo.processInfo.systemUptime+Double(limit),remaining:repair == nil ? 2 : 3)
+            reply(token,nil)
+          } else {
+            if let image = body["image_id"] as? String { request["image_id"] = image }
+            let receipt = try await turn.adapter("experiment_turn",request)
+            guard let result = receipt["result"] as? [String:Any] else { throw StudioFailure("Invalid sandbox receipt.") }
+            reply(result,nil)
+          }
+        case "endWorkflow":
+          if let token = body["token"] as? String, workflow?.token == token { workflow = nil }
+          reply(true,nil)
+        case "workflowRun":
+          guard let token = body["token"] as? String, var grant = workflow, grant.token == token,
+                grant.remaining > 0, !turn.running, approved == nil,
+                grant.deadline > ProcessInfo.processInfo.systemUptime else { throw StudioFailure("Local approval expired. Review the plan again.") }
+          var request = grant.request
+          if let image = grant.image { request["image_id"] = image }
+          grant.remaining -= 1
+          workflow = grant
+          let delay = max(0,grant.deadline - ProcessInfo.processInfo.systemUptime)
+          let watchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds:UInt64(delay*1_000_000_000))
+            if !Task.isCancelled, self?.workflow?.token == token {
+              self?.workflow = nil
+              self?.turn.cancel()
+            }
+          }
+          defer { watchdog.cancel() }
+          do {
+            let receipt = try await turn.adapter("experiment_turn",request)
+            guard workflow?.token == token, grant.deadline > ProcessInfo.processInfo.systemUptime,
+                  let result = receipt["result"] as? [String:Any], let image = result["image_id"] as? String,
+                  grant.image == nil || grant.image == image else { throw StudioFailure("Run stopped or runtime changed.") }
+            if grant.image == nil, let module = grant.repair {
+              if result["exit_code"] as? Int == 1,
+                 let log = result["stderr"] as? String,
+                 log.trimmingCharacters(in:.whitespacesAndNewlines).hasSuffix("NameError: name '\(module)' is not defined"),
+                 let entry = request["entrypoint"] as? String, var files = request["files"] as? [[String:String]],
+                 let i = files.firstIndex(where:{$0["name"] == entry}), let code = files[i]["content"] {
+                files[i]["content"] = "import \(module)\n"+code
+                grant.request["files"] = files
+              } else { grant.remaining = 1 }
+            }
+            grant.image = image
+            workflow = grant.remaining > 0 ? grant : nil
+            reply(result,nil)
+          } catch {
+            if workflow?.token == token { workflow = nil }
+            throw error
+          }
         case "approvePlan":
           guard approved == nil, !turn.running,
                 let notebook = body["notebook"] as? String,

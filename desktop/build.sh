@@ -10,8 +10,8 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Research OS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runner"
 mkdir "$app/Contents/Resources/offline"
-cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,experiments.js,planner.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
-cp desktop/{local_turn,native_turn,experiment_turn,research_memory}.py "$app/Contents/Resources/runner/"
+cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,experiments.js,workflow.js,evidence.js,planner.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
+cp desktop/{local_turn,native_turn,experiment_turn,monty_run,research_memory}.py "$app/Contents/Resources/runner/"
 mkdir "$app/Contents/Resources/recent"
 cp desktop/continuation.js desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"
 cp desktop/recent-bridge.js "$app/Contents/Resources/"
@@ -26,6 +26,7 @@ with zipfile.ZipFile(io.BytesIO(pairing.runner())) as archive:
             archive.extract(name, sys.argv[1])
 shutil.copyfile("desktop_runner.py", pathlib.Path(sys.argv[1])/"desktop_runner.py")
 PY
+python3 -I -B desktop/bundle_monty.py "$app/Contents/Helpers/monty" "$app/Contents/Resources/Monty-LICENSE"
 mkdir "$stage/ResearchOS.iconset"
 swift desktop/icon.swift "$stage/ResearchOS.iconset"
 iconutil -c icns -o "$app/Contents/Resources/ResearchOS.icns" "$stage/ResearchOS.iconset"

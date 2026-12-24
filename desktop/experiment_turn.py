@@ -1,4 +1,4 @@
-"""One approved Studio experiment. Only the pinned Docker runner executes inputs."""
+"""One approved Studio experiment. Execute only in the selected, pinned runtime."""
 
 import hashlib
 import json
@@ -35,22 +35,30 @@ def execute(raw):
     except (ValueError, RecursionError):
         raise ValueError("Invalid experiment request.") from None
     if (not isinstance(data, dict) or "files" not in data or
-            data.keys() - {"files", "entrypoint", "timeout", "image_id"}):
+            data.keys() - {"files", "entrypoint", "timeout", "image_id", "runtime"}):
         raise ValueError("Expected experiment files and optional entrypoint, timeout and image_id.")
+    runtime = data.get("runtime", "docker")
+    if runtime not in ("docker", "monty"):
+        raise ValueError("Choose Monty or Docker")
     image = data.get("image_id")
-    if image is not None and (not isinstance(image, str) or not re.fullmatch("sha256:[0-9a-f]{64}", image)):
+    if runtime == "docker" and image is not None and (not isinstance(image, str) or not re.fullmatch("sha256:[0-9a-f]{64}", image)):
         raise ValueError("Expected the original Docker image ID for replay.")
     files = data["files"]
     entrypoint = data.get("entrypoint", "experiment.py")
     timeout = data.get("timeout", 20)
     # run_experiment validates names, content and limits before resolving Docker.
     # image_id is a replay assertion, never a replacement for the pinned image.
-    result = sandbox_run.run_experiment(files, entrypoint, timeout=timeout, image_id=image)
+    runner = sandbox_run
+    if runtime == "monty":
+        sys.path.insert(0, str(_here))
+        import monty_run
+        runner = monty_run
+    result = runner.run_experiment(files, entrypoint, timeout=timeout, image_id=image)
     manifest = []
     for item in files:
         content = item["content"].encode()
         manifest.append(dict(name=item["name"], bytes=len(content), sha256=hashlib.sha256(content).hexdigest()))
-    return dict(result, entrypoint=entrypoint, timeout=timeout, file_manifest=manifest,
+    return dict(result, runtime=runtime, entrypoint=entrypoint, timeout=timeout, file_manifest=manifest,
                 input_sha256={item["name"]: item["sha256"] for item in manifest})
 
 
@@ -62,7 +70,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         receipt = {"error": "Experiment stopped."}
     except (UnicodeError, OSError, RecursionError):
-        receipt = {"error": "Check the local Docker service and use UTF-8 text files."}
+        receipt = {"error": "Check the selected runtime and use UTF-8 text files."}
     except (ValueError, RuntimeError) as exc:
         receipt = {"error": str(exc)[:420]}
     except Exception:

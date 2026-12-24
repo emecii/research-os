@@ -51,6 +51,7 @@ function studioExperiments(ui) {
     if (original) {
       if (!original.result.image_id) throw Error("The original image ID is unavailable.");
       payload.image_id=original.result.image_id;
+      if (original.snapshot.runtime) payload.runtime=original.snapshot.runtime;
     }
     const fields=$("fields"), buttons=$("controls");
     const previous=[...buttons.childNodes];
@@ -94,9 +95,141 @@ function studioExperiments(ui) {
     if (!saved) notify("Run held in memory. Retry saving before closing Studio.");
   }
 
+  function preview(s,name,input,expected=null,back=null) {
+    const core=validate(input);
+    const route=ResearchFlow.route(core);
+    const snapshot={...core,runtime:route.runtime};
+    const steps=ResearchFlow.plan(snapshot);
+    sheet("Verification plan");
+    const intro=element("section","","flow-intro");
+    intro.append(element("small","LOCAL WORKFLOW"),element("h3",name),
+      element("p",expected?"Compare a new run and its replay against the supplied record. Prior claims are unverified.":"Run twice from the same inputs, then summarize the evidence."));
+    $("fields").append(intro);
+    const options=element("label","Execution environment");
+    const engine=element("select");
+    engine.append(new Option("Automatic · "+(route.runtime==="monty"?"Monty":"Docker"),"auto"),
+      new Option("Monty · lightweight Python","monty"),new Option("Docker · Python standard library","docker"));
+    options.append(engine);
+    $("fields").append(options);
+    const note=element("small",route.reason);
+    $("fields").append(note);
+    const list=element("ol","","flow-steps");
+    function paint(items) {
+      list.replaceChildren(...items.map((step,i)=>{
+        const row=element("li");
+        row.dataset.state=step.status;
+        const copy=element("div");
+        copy.append(element("strong",step.title),element("small",step.detail));
+        row.append(element("span",step.status==="complete"?"✓":String(i+1)),copy,
+          element("small",step.status==="pending"?"":step.status));
+        return row;
+      }));
+    }
+    paint(steps);
+    $("fields").append(list);
+    const source=element("details");
+    source.append(element("summary","Review code and inputs · "+core.files.length+" files"));
+    for (const f of core.files) source.append(details(f.name,f.content));
+    $("fields").append(source);
+    const repair=expected?null:ResearchFlow.missingImport(core);
+    const maxRuns=repair?3:2;
+    if (repair) explain("If "+repair+" is undefined, Studio may add only “import "+repair+"”, then retry and replay. Both versions stay in the record.");
+    const limit=maxRuns*core.timeout+10;
+    const limits=element("p","Up to "+maxRuns+" runs · "+core.timeout+" s each · "+limit+" s total · No provider calls or network","flow-limit");
+    $("fields").append(limits);
+    engine.onchange=()=>{
+      snapshot.runtime=engine.value==="auto"?route.runtime:engine.value;
+      note.textContent=engine.value==="auto"?route.reason:"Manual selection. Unsupported code stops here without switching runtimes.";
+    };
+    const begin=button("Run & verify",async()=>{
+      if (running || busy() || current()!==s) throw Error("Finish the current run first.");
+      running=true;
+      $("close").disabled=engine.disabled=begin.disabled=true;
+      $("problem").textContent="";
+      const ctrl=new AbortController();
+      let token,timer,outcome,err;
+      const buttons=$("controls"),old=[...buttons.childNodes];
+      const status=element("strong","Waiting for approval…");
+      status.setAttribute("role","status");
+      const stop=button("Stop workflow",()=>ctrl.abort(),"danger");
+      buttons.replaceChildren(status,stop);
+      try {
+        token=await call("approveWorkflow",repair?{...snapshot,repair}:snapshot);
+        const started=Date.now();
+        const tick=()=>{status.textContent=Math.floor((Date.now()-started)/1000)+" / "+limit+" s";};
+        tick(); timer=setInterval(tick,1000);
+        outcome=await ResearchFlow.run(snapshot,{
+          signal:ctrl.signal,budget:{maxRuns,maxSeconds:limit,repair},progress:paint,
+          execute:async(_,prior,{signal})=>{
+            const cancel=()=>call("cancel").catch(()=>{});
+            signal.addEventListener("abort",cancel,{once:true});
+            try { return await call("workflowRun",{token}); }
+            finally { signal.removeEventListener("abort",cancel); }
+          },
+          verify:(a,b,data)=>ResearchEvidence.verify(a,b,{...data,expected}),
+          synthesize:ResearchEvidence.synthesize
+        });
+      } catch(e) {
+        err=e; outcome=e.partial;
+      } finally {
+        clearInterval(timer);
+        if (token) await call("endWorkflow",{token}).catch(()=>{});
+        running=false;
+        $("close").disabled=engine.disabled=begin.disabled=false;
+        buttons.replaceChildren(...old);
+      }
+      if (!outcome?.first) throw err||Error("No run record was produced.");
+      const {first,replay,summary,verdict,steps:history}=outcome;
+      const record={id:uuid(),at:new Date().toISOString(),name,snapshot:{...(outcome.corrected||snapshot)},result:first,repair:outcome.repair||null,
+        replay,summary,verdict,steps:history,interrupted:err?.message||null,
+        match:replay?differences(first,replay).length===0:null};
+      (s.experiments ||= []).unshift(record);
+      const saved=await changed(s);
+      draw(false);report(s,record);
+      if (!saved) notify("Record held in memory. Retry saving before quitting.");
+    },"primary");
+    engine.disabled=begin.disabled=route.blocked;
+    controls(button("Back",()=>back?back():open(s)),begin);
+  }
+
+  function handoff(s,record) {
+    sheet("Request a review");
+    const brief=field("What should the recipient check?",
+      "Reproduce the results from the supplied inputs. Check the method and assumptions independently, then return your findings and any discrepancies.",true,1600);
+    brief.rows=3;
+    explain("The recipient can open this file with Experiments → Import JSON, run the plan locally, and export their review. No account or matching agent required.");
+    const manifest=element("details");
+    manifest.append(element("summary","Included · "+record.snapshot.files.length+" source files, logs, results and verification history"));
+    for (const file of record.snapshot.files) manifest.append(details(file.name,file.content));
+    manifest.append(details("Run and evidence",JSON.stringify({...record,snapshot:undefined},null,2)));
+    $("fields").append(manifest);
+    explain("This unencrypted file can contain sensitive data. Other notebook messages and account credentials are not attached. Nothing is sent automatically.");
+    controls(button("Back",()=>report(s,record)),button("Save handoff…",async()=>{
+      if (!brief.value.trim()) throw Error("Describe the review first.");
+      if (await call("exportExperiment",{notebook:s.id,id:record.id,brief:brief.value.trim()})) report(s,record);
+    },"primary"));
+  }
+
   function report(s,record) {
     const {result:r,snapshot}=record;
-    sheet("Experiment results");
+    sheet(record.summary?"Research synthesis":"Experiment results");
+    if (record.repair) {
+      explain("Original attempt failed. Studio added import "+record.repair.module+(record.repair.failed===r?" before interruption.":" for the retry."));
+      $("fields").append(details("Original attempt",JSON.stringify(record.repair,null,2)));
+    }
+    if (record.interrupted) explain("Incomplete workflow · "+record.interrupted);
+    if (record.summary) {
+      const finding=element("section","","flow-intro");
+      finding.append(element("small","LOCAL EVIDENCE REVIEW"),renderResearchText(record.summary));
+      $("fields").append(finding);
+      const trace=element("details");
+      trace.append(element("summary","Workflow · "+record.steps.length+" stages"));
+      for (const step of record.steps) trace.append(element("p",step.title+" · "+step.status));
+      trace.append(element("p","Runtime · "+snapshot.runtime+" · "+(record.match?"Both runs matched":"Runs differed")));
+      if (record.verdict) trace.append(details("Verification record",JSON.stringify(record.verdict,null,2)));
+      if (record.replay) trace.append(details("Replay receipt",JSON.stringify(record.replay,null,2)));
+      $("fields").append(trace);
+    }
     const card=element("section","","local-result experiment-report");
     const success=r.exit_code===0;
     card.append(element("h3",record.name),element("strong",
@@ -107,7 +240,8 @@ function studioExperiments(ui) {
       card.append(element("strong",verdict,"experiment-verdict"));
     }
     card.append(element("time",new Date(record.at).toLocaleString()+" · "+r.platform));
-    if (r.stdout) card.append(element("pre",r.stdout,"handoff-preview experiment-stdout"));
+    if (r.stdout && record.summary) card.append(details("Execution log",r.stdout));
+    else if (r.stdout) card.append(element("pre",r.stdout,"handoff-preview experiment-stdout"));
     if (r.stderr) {
       const errors=details("Standard error",r.stderr);
       errors.open=!success;
@@ -130,7 +264,7 @@ function studioExperiments(ui) {
     const attached=s.messages.some(m=>m.experimentId===record.id);
     const attach=button(attached?"Added to notebook":"Add to notebook",async()=>{
       if (s.messages.some(m=>m.experimentId===record.id)) return;
-      const text=["## "+record.name,(success?"Completed":"Failed")+" · "+r.platform+" · "+r.duration_ms+" ms",
+      const text=["## "+record.name,record.summary,(success?"Completed":"Failed")+" · "+r.platform+" · "+r.duration_ms+" ms",
         "Run "+record.id,record.replayOf?(record.match?"Matched replay of ":"Differed from ")+record.replayOf:"",
         ...r.files.map(f=>f.name+" · SHA-256 "+f.sha256)].filter(Boolean).join("\n\n");
       s.messages.push({id:uuid(),at:new Date().toISOString(),role:"note",text,experimentId:record.id});
@@ -142,7 +276,8 @@ function studioExperiments(ui) {
     attach.disabled=attached;
     controls(button("Experiments",()=>open(s)),attach,button("Export run…",async()=>{
       await call("exportExperiment",{notebook:s.id,id:record.id});
-    }),button("Replay exact run",()=>run(s,record.name,snapshot,record),"primary"));
+    }),button("Request review",()=>handoff(s,record)),button("Replay exact run",()=>run(s,record.name,snapshot,record)),
+      button("Plan & verify",()=>preview(s,record.name,snapshot,r,()=>report(s,record)),"primary"));
   }
 
   // Only explicitly tagged Python blocks qualify. Opening a draft never runs it.
@@ -178,7 +313,7 @@ function studioExperiments(ui) {
     timeout.type="number";timeout.min=1;timeout.max=60;
     const files=element("div","","local-batch");
     $("fields").append(files);
-    explain("Local Docker · Python standard library · 1 CPU · 256 MiB · No network or host folders. Write up to eight text artifacts to output/ (32,000 bytes total).");
+    explain("Plan & verify chooses a local runtime and checks a fresh replay. Run in sandbox runs once in Docker. Write up to eight text files to output/ (32,000 bytes total).");
     let entrypoint="experiment.py", inputs=[], imported=null;
     if (choice) {
       let previous=0;
@@ -206,7 +341,7 @@ function studioExperiments(ui) {
       const file=inputPicker.files[0];
       inputPicker.value="";
       if (!file) return;
-      start.disabled=importButton.disabled=addInput.disabled=true;
+      plan.disabled=start.disabled=importButton.disabled=addInput.disabled=true;
       try {
         if (file.size>256000) throw Error("Choose a UTF-8 file up to 64,000 characters.");
         const content=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
@@ -217,20 +352,31 @@ function studioExperiments(ui) {
         showInputs();
         $("problem").textContent="";
       } catch (err) { if (inputPicker.isConnected) notify(err); }
-      finally { start.disabled=importButton.disabled=addInput.disabled=false; }
+      finally { plan.disabled=start.disabled=importButton.disabled=addInput.disabled=false; }
     };
-    const start=button("Run in sandbox",async()=>{
+    function draftSnapshot() {
       if (!name.value.trim()) throw Error("Name the experiment first.");
-      // Preserve original line endings on import when the editor is untouched.
       const content=imported && script.value===imported.display?imported.content:script.value;
-      const snapshot=validate({entrypoint,timeout:Number(timeout.value),files:[{name:entrypoint,content},...inputs]});
-      await run(s,name.value.trim(),snapshot);
+      return validate({entrypoint,timeout:Number(timeout.value),files:[{name:entrypoint,content},...inputs]});
+    }
+    const plan=button("Plan & verify",()=>{
+      const snapshot=draftSnapshot();
+      const expected=imported?.expected;
+      const original=[...$("fields").childNodes];
+      preview(s,name.value.trim(),snapshot,expected,()=>{
+        sheet("Local experiment");
+        $("fields").append(...original);
+        controls(start,plan);
+      });
     },"primary");
+    const start=button("Run in sandbox",async()=>{
+      await run(s,name.value.trim(),draftSnapshot());
+    });
     picker.onchange=async()=>{
       const file=picker.files[0];
       if (!file) return;
       picker.value="";
-      start.disabled=importButton.disabled=addInput.disabled=true;
+      plan.disabled=start.disabled=importButton.disabled=addInput.disabled=true;
       try {
         if (file.size>2000000) throw Error("Choose a package under 2 MB.");
         const data=JSON.parse(await file.text());
@@ -241,7 +387,16 @@ function studioExperiments(ui) {
         const content=snapshot.files.find(f=>f.name===entrypoint).content;
         name.value=(typeof data.name==="string" && data.name.trim() || file.name).slice(0,180);
         script.value=content;
-        imported={display:script.value,content};
+        imported={display:script.value,content,expected:data.record?.result};
+        $("handoff-notice")?.remove();
+        if (imported.expected) {
+          const box=element("section","","flow-intro");
+          box.id="handoff-notice";
+          box.append(element("small","INCOMING REVIEW · UNVERIFIED"));
+          if (typeof data.handoff?.brief==="string") box.append(element("p",data.handoff.brief.slice(0,1600)));
+          box.append(element("p","Check the code first. Plan & verify compares new results with the sender’s record."));
+          row.after(box);
+        }
         timeout.value=String(snapshot.timeout);
         if (choice) choice.parentElement.hidden=true;
         showInputs();
@@ -249,7 +404,7 @@ function studioExperiments(ui) {
       } catch (err) {
         if (picker.isConnected) notify(err instanceof SyntaxError?"Choose a valid experiment JSON file.":err);
       } finally {
-        start.disabled=importButton.disabled=false;
+        plan.disabled=start.disabled=importButton.disabled=addInput.disabled=false;
       }
     };
     if (s.experiments?.length) {
@@ -258,12 +413,12 @@ function studioExperiments(ui) {
       for (const record of s.experiments) {
         const item=button("",()=>report(s,record),"inbox-card");
         item.append(element("strong",record.name),element("small",new Date(record.at).toLocaleString()),
-          element("span",record.result.exit_code!==0?"Failed":record.match===false?"Mismatch":record.match?"Matched":"Complete","task-status"));
+          element("span",record.interrupted?"Incomplete":record.verdict?.ok===false?"Review needed":record.result.exit_code!==0?"Failed":record.match===false?"Mismatch":record.match?"Matched":"Complete","task-status"));
         history.append(line(item));
       }
       $("fields").append(history);
     }
-    controls(start);
+    controls(start,plan);
   }
 
   function render(s,host) {
