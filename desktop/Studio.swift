@@ -315,13 +315,25 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             guard confirm(title,material+(sync.identity?.project ?? "your lab")+". Open calls and agent queues are visible to project members. Direct tasks are limited to participants and the lab server.","Send") else { throw StudioFailure("Cancelled. Nothing was posted.") }
           }
           reply(try await sync.tasks(op,body["id"] as? String,payload),nil)
-        case "localTask":
+        case "localTask", "planTasks":
           guard let id = body["id"] as? String, UUID(uuidString:id) != nil,
                 let provider = body["provider"] as? String, ["codex","claude","copilot"].contains(provider),
-                let question = body["prompt"] as? String, !question.isEmpty, question.utf16.count <= 128000,
-                let minutes = body["budget"] as? Int, (1...1440).contains(minutes),
+                let question = body["prompt"] as? String, question.utf16.count <= 128000,
+                !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
                 let executable = Tools.paths(provider).first else {
-            throw StudioFailure("Check the agent installation, brief and time limit.")
+            throw StudioFailure("Check the agent installation and provide a brief of up to 128,000 characters.")
+          }
+          if action == "planTasks" {
+            // A fresh planning turn must never resume the research thread or dispatch tasks.
+            let name = provider == "codex" ? "Codex" : provider == "claude" ? "Claude Code" : "GitHub Copilot"
+            guard confirm("Review the plan with \(name)?",
+              "Send the selected drafts and planning instructions (\(question.count) characters) for one read-only turn of up to three minutes. Your checkpoint and notebook history stay on this Mac. Provider usage and session logging apply. No tasks run or go to the lab.",
+              "Plan once") else { throw StudioFailure("Planning cancelled. Your drafts are unchanged.") }
+            reply(try await isolated(question,provider,executable,180),nil)
+            return
+          }
+          guard let minutes = body["budget"] as? Int, (1...1440).contains(minutes) else {
+            throw StudioFailure("Check the task time limit.")
           }
           guard confirm("Run locally with " + provider + "?", "Only the prepared brief goes to your provider using your account. The lab receives nothing. Runs in a fresh folder for up to \(min(minutes,5)) min.","Run once")
             else { throw StudioFailure("Local task cancelled.") }

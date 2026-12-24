@@ -74,6 +74,17 @@ function studioPrerequisites(meta,i) {
     return {edges:earlier.map((_,k)=>k)};
   const matches=earlier.flatMap((t,k)=>t.title.toLowerCase().includes(ref) && ref.length>=5?[k]:[]);
   if (matches.length===1) return {edges:matches};
+  // Match a named output to a unique earlier producer. "Results" alone is ambiguous.
+  const output=ref.match(/^(.+?)\s+(?:results?|findings|scores?|measurements?|metrics|outputs?)$/);
+  if (output && !/^(?:previous|prior|all|the|other|initial|final|their|its)$/.test(output[1])) {
+    const words=output[1].match(/[a-z0-9]+/g)||[];
+    const producers=earlier.flatMap((d,k)=>{
+      const terms=d.title.toLowerCase().match(/[a-z0-9]+/g)||[];
+      return words.length && words.every(w=>terms.includes(w)) &&
+        terms.some(w=>/^(?:run|test|tests|measure|benchmark|evaluate|analyze|calculate|compute|experiment|experiments)$/.test(w))?[k]:[];
+    });
+    if (producers.length===1) return {edges:producers,reason:"Inferred from “"+meta[i].dependency.replace(/\.$/,"")+"”"};
+  }
   return {unresolved:meta[i].dependency};
 }
 
@@ -116,7 +127,7 @@ function studioRoundtrip(ui) {
       const title=parsed.structured ? lines.shift().replace(/^Task\s*#?\d+\s*[-—.:]?\s*/i,"") : raw?s.title:"";
       const match=lines.map(l=>l.replace(/\*\*/g,"")).find(l=>/^\s*(success criteria|deliverable)\s*:/i.test(l));
       const inferred=studioPrerequisites(parsed.meta||[],i);
-      return {id:ids[i],priority:parsed.meta?.[i]?.priority,unresolved:inferred.unresolved,title:text(title,300),description:text(lines.join("\n")||title,16000),
+      return {id:ids[i],priority:parsed.meta?.[i]?.priority,unresolved:inferred.unresolved,suggested:inferred.reason?parsed.meta[i].dependency:null,reason:inferred.reason,title:text(title,300),description:text(lines.join("\n")||title,16000),
         criteria:text(match?.replace(/^[^:]+:/,"") || "Provide a result, supporting evidence, limitations and unresolved questions.",2048),
         dependsOn:(inferred.edges||deps?.edges?.[i]||[]).map(j=>ids[j])};
     });
@@ -149,20 +160,16 @@ function studioRoundtrip(ui) {
     let data;
 
     if (!drafts.length) { explain("This checklist has no unfinished tasks."); return; }
-    let scope;
-    if (plans.length>1) {
-      scope=select($("fields"),"Use tasks from",plans.map((p,i)=>[String(i),p.origin+" ("+p.drafts.length+")"]),"0");
-    } else if (origin) explain("From "+origin);
-    else explain("No clear task list found. Edit a single brief below or choose a plan from a specific reply.");
-    const caution=element("p");
+    const planBar=element("div","","plan-bar");
+    $("fields").append(planBar);
+    const defaultAgent=[s.destination,s.provider].find(a=>agents.includes(a)) || "codex";
+    const scope=select(planBar,"Use tasks from",plans.map((p,i)=>[String(i),(p.origin||"Current reply")+" ("+p.drafts.length+")"]),"0");
+    const caution=element("p","","plan-note");
+    caution.setAttribute("role","status");
+    const planButton=button("Plan with "+label[defaultAgent],assist);
+    planBar.append(planButton);
     $("fields").append(caution);
-    if (s.provider && !origin) {
-      $("fields").append(button("Plan with "+label[s.provider],async()=>{
-        const objective="Use the research already in this conversation. Identify the next experiments, checks and synthesis for "+s.title;
-        const answer=await nativeSend(s,researchPlanPrompt(objective,3),s.provider,false,"Plan the next three research tasks");
-        if (answer && current()===s) await delegate(s,s.messages.at(-1));
-      }));
-    }
+    if (!origin) primary.warning="No task list found. Ask "+label[defaultAgent]+" to split the brief or edit and select it yourself.";
     $("fields").append(header,list);
     const background=element("details","","route-context");
     const preview=element("summary");
@@ -205,11 +212,10 @@ function studioRoundtrip(ui) {
       }
       background.append(choices);
     }
-    const defaultAgent=[s.destination,s.provider].find(a=>agents.includes(a)) || "codex";
     const providers=agents.map(a=>[a,label[a]]);
     function makeForm(draft,i,drafts) {
       const item=element("div","","task-card");
-      const keep=element("input");keep.type="checkbox";keep.checked=!!origin;
+      const keep=element("input");keep.type="checkbox";keep.checked=!!origin || !!draft.assisted;
       const card=element("details");
       card.open=drafts.length===1;
       const summary=element("summary");
@@ -232,16 +238,24 @@ function studioRoundtrip(ui) {
       who.parentElement.append(assign);
       const provider=select(row,"Agent",providers,defaultAgent);
       const budget=input(row,"Minutes","5",4);budget.type="number";budget.min=1;budget.max=5;
+      const dependency=element("details","","dependency");
+      const relation=element("summary");
+      dependency.append(relation);
+      if (drafts.length>1 || draft.unresolved) card.append(dependency);
+      let locked=!!draft.locked;
+      const reason=element("small",draft.reason||"","inference-note");
+      if (draft.reason) card.insertBefore(reason,dependency.parentElement?dependency:null);
       let override;
       if (draft.unresolved) {
-        card.append(element("strong","Which task provides “"+draft.unresolved+"”?"));
+        dependency.open=true;
+        dependency.append(element("strong","Which task provides “"+draft.unresolved+"”?"));
         override=element("input");override.type="checkbox";
         const skip=element("label","","check");
-        skip.append(override,element("span","No prerequisite needed in this plan"));card.append(skip);
+        skip.append(override,element("span","No prerequisite needed in this plan"));dependency.append(skip);
       }
       const prior=drafts.filter(d=>d!==draft).map(d=>{
         const box=element("input");box.type="checkbox";box.checked=draft.dependsOn.includes(d.id);
-        const l=element("label","","check");l.append(box,element("span","Wait for "+d.title));card.append(l);
+        const l=element("label","","check");l.append(box,element("span","Wait for "+d.title));dependency.append(l);
         return [box,d.id];
       });
       const unresolved=()=>draft.unresolved && !override.checked && !prior.some(([b])=>b.checked);
@@ -249,6 +263,7 @@ function studioRoundtrip(ui) {
         override.onchange=()=>{if (override.checked) for (const [box] of prior) box.checked=false;describe();totals();};
         for (const [box] of prior) box.onchange=()=>{if (box.checked) override.checked=false;describe();totals();};
       }
+      dependency.addEventListener("input",()=>{locked=true;reason.hidden=true;});
       const settings={local:[defaultAgent,"5"],member:["any","15"],agent:["any","15"]};
 
       function describe() {
@@ -259,8 +274,9 @@ function studioRoundtrip(ui) {
         item.classList.toggle("skipped",!keep.checked);
         const where=route==="member"?who.selectedOptions[0]?.text:route==="local"?"This Mac":"Lab runner";
         const waiting=prior.filter(([box])=>box.checked).map(([,id])=>drafts.findIndex(d=>d.id===id)+1);
+        relation.textContent=unresolved()?"Choose a prerequisite":waiting.length?"Depends on · "+waiting.map(n=>drafts[n-1].title).join(", "):"No prerequisites";
         destination.textContent=keep.checked ? [draft.priority,where,
-          provider.value==="any"?"Any agent":provider.selectedOptions[0]?.text,budget.value+" min",unresolved()?"Check dependency":waiting.length && "After "+waiting.join(", ")].filter(Boolean).join(" · ") : "Skipped";
+          provider.value==="any"?"Any agent":provider.selectedOptions[0]?.text,budget.value+" min",unresolved()?"Check dependency":waiting.length && "After "+waiting.join(", ")+(!locked && draft.reason?" · Suggested":"")].filter(Boolean).join(" · ") : "Skipped";
       }
       card.addEventListener("input",()=>{describe();totals();});
       keep.onchange=()=>{describe();totals();};
@@ -286,9 +302,18 @@ function studioRoundtrip(ui) {
         [provider.value,budget.value]=settings[route];
         describe();
       }
-      update("local");
+      update(draft.routing?.target||"local");
+      if (draft.routing) {
+        provider.value=draft.routing.provider;
+        budget.value=draft.routing.budget;
+        who.value=draft.routing.assignee||"";
+        describe();
+      }
       return {
         keep,budget,picker,update,members,unresolved,card,item,
+        planning:()=>({id:draft.id,title:title.value.trim(),description:description.value.trim(),criteria:criteria.value.trim(),
+          dependsOn:draft.suggested && !locked?[]:prior.filter(([b])=>b.checked).map(([,id])=>id),locked,priority:draft.priority,
+          unresolved:unresolved()?draft.unresolved:!locked && draft.suggested || undefined}),
         read:()=>keep.checked ? {id:draft.id,title:title.value.trim(),description:description.value.trim(),context:context(),
           criteria:criteria.value.split("\n").map(x=>x.trim()).filter(Boolean),provider:provider.value,
           budget:Number(budget.value),assignee:route==="member"?Number(who.value)||null:null,target:route,
@@ -298,17 +323,60 @@ function studioRoundtrip(ui) {
     // Detach inactive rows so edits survive a scope change without entering the payload.
     const groups=new Map();
     let forms;
+    async function assist() {
+      const original=plans[Number(scope.value)];
+      const active=forms.filter(f=>f.keep.checked);
+      // Have the model resolve tentative output references independently.
+      // Never include a skipped producer, nor reinterpret a manual correction.
+      const included=new Set(active.map(f=>f.read().id));
+      if (original.origin && active.some(f=>f.read().dependsOn.some(id=>!included.has(id))))
+        throw Error("Include each prerequisite before planning.");
+      const inputs=original.origin?active.map(f=>f.planning()):[];
+      if (original.origin && !inputs.length) throw Error("Select tasks to plan.");
+      const prompt=studioPlanningPrompt(original.origin?"":forms[0].planning().description,inputs);
+      const previous=planButton.textContent;
+      planButton.textContent="Planning…";
+      caution.hidden=false;
+      caution.textContent=label[defaultAgent]+" is preparing briefs, success criteria and dependencies. Nothing is being dispatched.";
+      let result;
+      try {
+        result=await exclusive(()=>call("planTasks",{id:uuid(),provider:defaultAgent,prompt}));
+      } finally {
+        planButton.textContent=previous;
+        caution.textContent=original.warning||"";
+        caution.hidden=!original.warning;
+      }
+      if (!result || !$("sheet").open || current()!==s) return;
+      if (result.provider!==defaultAgent) throw Error("Unexpected planning provider.");
+      const proposed=studioParsePlan(result.text,inputs);
+      const ids=proposed.map((_,i)=>inputs[i]?.id||uuid());
+      const revised=proposed.map((t,i)=>{
+        const input=inputs[i],route=input?active[i].read():null;
+        return {...t,id:ids[i],assisted:true,locked:input?.locked,priority:input?.priority,
+          routing:route && {target:route.target,provider:route.provider,budget:route.budget,assignee:route.assignee},
+          unresolved:t.dependsOn.length?undefined:input?.unresolved,dependsOn:t.dependsOn.map(n=>ids[n])};
+      });
+      const name=label[defaultAgent]+" proposal";
+      const key=plans.push({origin:name,drafts:revised,assisted:true,
+        warning:"Review the suggested briefs and dependencies. Choose the original above to undo."})-1;
+      scope.add(new Option(name+" ("+revised.length+")",String(key)));
+      scope.value=String(key);
+      showPlan();
+      $("sheet").scrollTop=0;
+    }
     function showPlan() {
       const key=Number(scope?.value || 0);
       if (!groups.has(key)) groups.set(key,plans[key].drafts.map(makeForm));
       forms=groups.get(key);
+      scope.disabled=plans.length===1;
+      planButton.hidden=!!plans[key].assisted;
       caution.hidden=!plans[key].warning;
       caution.textContent=plans[key].warning||"";
       list.replaceChildren(...forms.map(f=>f.item));
       bulk.parentElement.hidden=forms.length<2;
       totals();
     }
-    if (scope) scope.onchange=showPlan;
+    scope.onchange=showPlan;
     const summary=element("small","","route-total");
     function totals() {
       const selected=forms.filter(f=>f.keep.checked);
@@ -338,6 +406,7 @@ function studioRoundtrip(ui) {
       const uncertain=forms.find(f=>f.keep.checked && f.unresolved());
       if (uncertain) {
         uncertain.card.open=true;
+        uncertain.card.querySelector(".dependency").open=true;
         uncertain.card.querySelector("strong").scrollIntoView({block:"center"});
         throw Error("Select the prerequisite or confirm that none is needed.");
       }

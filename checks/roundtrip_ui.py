@@ -83,6 +83,13 @@ class Client:
         if op == "unlink":
             self.remembered = False
             return dict(linked=False, remembered=False)
+        if op == "planTasks":
+            payload = json.loads(req["prompt"].split("\n\n")[-1])
+            proposed = []
+            for row in payload.get("tasks", [dict(number=1, title="Review observations", dependsOn=[])]):
+                proposed.append(dict(number=row["number"], title=row["title"], description="Prepared brief",
+                                     criteria="Report uncertainty", dependsOn=[4] if row.get("unresolved") else row["dependsOn"], reason="Evidence needed"))
+            return dict(provider=req["provider"], text=json.dumps(dict(tasks=proposed)))
         if op == "localTask":
             if len(self.calls_for("localTask")) == 2:
                 raise RuntimeError("Provider unavailable")
@@ -136,13 +143,15 @@ def local_routes(browser, url, db):
     cards = p.locator(".task-card")
     expect(cards).to_have_count(2)
     first = cards.first
-    first.locator("summary").click()
+    first.locator("details > summary").first.click()
     first.get_by_label("Agent").select_option("claude")
     first.get_by_label("Minutes").fill("2")
     first.get_by_label("Brief").fill("Check the error counts against the evidence.")
     expect(first.get_by_label("Contributor")).not_to_be_visible()
     second = cards.last
-    second.locator("summary").click()
+    second.locator("details > summary").first.click()
+    second.locator(".dependency summary").click()
+    first.locator(".dependency summary").click()
     second.get_by_label("Wait for Audit counts").check()
     first.get_by_label("Wait for Synthesize results").check()
     prof.control("Run locally")
@@ -178,7 +187,7 @@ def local_routes(browser, url, db):
     p.click("#close")
     p.set_viewport_size({"width": 520, "height": 680})
     p.click("#delegate")
-    first.locator("summary").click()
+    first.locator("details > summary").first.click()
     first.get_by_label("Brief").fill("Keep edits when changing destination")
     prof.cancel_login = True
     p.select_option("#route-all", "member")
@@ -268,13 +277,30 @@ Human annotation can proceed in parallel.
     cards.first.locator(".destination select").select_option("local")
     expect(cards.nth(2)).to_contain_text("After 2")
     expect(cards.nth(3)).to_contain_text("After 1, 2, 3")
-    expect(cards.last).to_contain_text("Check dependency")
+    expect(cards.last).to_contain_text("After 4")
+    cards.last.locator("summary").first.click()
+    expect(cards.last.locator(".dependency summary")).to_have_text("Depends on · Run development tests")
+    expect(cards.last.get_by_label("Wait for Run development tests")).not_to_be_visible()
+    expect(cards.last.locator(".inference-note")).to_contain_text("Development results")
+    cards.last.locator(".dependency summary").click()
+    expect(cards.last.get_by_label("Wait for Run development tests")).to_be_checked()
     assert all("Private strategy" not in b for b in cards.locator("textarea").evaluate_all("xs=>xs.map(x=>x.value)"))
-    prof.control("Run locally")
-    expect(p.locator("#problem")).to_contain_text("Select the prerequisite")
-    cards.last.get_by_label("Wait for Run development tests").check()
-    expect(cards.last.locator("summary")).to_contain_text("After 4")
+    assert not prof.calls_for("planTasks")
+    cards.first.locator(".destination select").select_option("member")
+    p.get_by_role("button", name="Plan with Codex").click()
+    expect(p.get_by_label("Use tasks from")).to_have_value("2")
+    expect(cards.first.locator(".destination select")).to_have_value("member")
+    expect(cards.first.get_by_label("Brief")).to_have_value("Prepared brief")
+    expect(cards.last).to_contain_text("After 4")
+    req = prof.calls_for("planTasks")[0]
+    fifth = json.loads(req["prompt"].split("\n\n")[-1])["tasks"][-1]
+    assert fifth["unresolved"] == "Development results." and not fifth["dependsOn"]
+    assert all(x not in req["prompt"] for x in [SENT, PRIVATE, "Private strategy", prof.thread, prof.notebook])
     assert not prof.calls_for("localTask") and not prof.calls_for("delegations") and not prof.calls_for("native")
+    p.get_by_label("Use tasks from").select_option("0")
+    expect(cards.first.get_by_label("Brief")).not_to_have_value("Prepared brief")
+    assert p.evaluate("""() => studioPrerequisites([{title:"Run development tests"},
+        {title:"Measure development scores"}, {dependency:"Development results"}],2).unresolved""")
     plan = lambda raw: p.evaluate("raw=>studioPlan(raw)", raw)
     milestones = plan(roadmap)["parts"]
     assert len(milestones) == 4 and "Finished annotation" not in milestones[0]
@@ -292,6 +318,14 @@ Human annotation can proceed in parallel.
     posted = prof.api()["tasks"]
     assert len(posted) == 5 and "Validate existing findings" not in json.dumps(posted)
     assert not prof.calls_for("localTask") and not prof.errors, prof.errors
+    prof.vault["state"]["sessions"][0]["messages"][-1]["text"] = "Review the observations against the baseline."
+    p.reload()
+    p.click("#delegate")
+    expect(p.get_by_role("button", name="Run locally")).to_be_disabled()
+    p.get_by_role("button", name="Plan with Codex").click()
+    expect(cards.first.get_by_label("Title")).to_have_value("Review observations")
+    expect(cards.first.locator(".destination select")).to_have_value("local")
+    assert not prof.calls_for("localTask") and not prof.errors
     prof.ctx.close()
 
 
@@ -324,9 +358,10 @@ Use the published dataset and report the mean score."""
     expect(p.locator("#problem")).to_contain_text("Keep both on this Mac")
     assert not prof.calls_for("delegations") and not prof.calls_for("localTask")
     second = cards.nth(1)
-    second.locator("summary").click()
+    second.locator("details > summary").first.click()
+    second.locator(".dependency summary").click()
     second.get_by_label("Wait for Analyze pilot results").uncheck()
-    second.locator("summary").click()
+    second.locator("details > summary").first.click()
     p.get_by_label("Include shared context").uncheck()
     expect(p.locator(".route-context summary")).to_contain_text("excluded")
     for width in (390, 1160):
@@ -376,14 +411,14 @@ def exercise(browser, folder):
     p.select_option("#route-all", "member")
     for i in range(2):
         card = cards.nth(i)
-        card.locator("summary").click()
+        card.locator("details > summary").first.click()
         if not i:
             card.get_by_text("Choose a lab member…").click()
         card.get_by_label("Contributor").select_option(str(student.me))
         card.get_by_label("Agent").select_option("claude")
         if i:
             expect(card.get_by_label("Wait for Audit counts")).to_be_checked()
-        card.locator("summary").click()
+        card.locator("details > summary").first.click()
     assert not student.api()["tasks"]
     prof.control("Post tasks")
     expect(p.locator(".inbox-card")).to_have_count(2)

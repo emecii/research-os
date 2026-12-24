@@ -195,3 +195,12 @@ details pre { white-space:pre-wrap; margin:6px 0; font:13px/1.55 -apple-system,s
 }
 .context-row {display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:9px}
 .context-row > input {margin:2px 0 0;cursor:pointer}
+.plan-bar {display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.plan-bar label {flex:1 1 240px;min-width:0}
+#fields .plan-bar select:disabled {opacity:1;color:var(--muted);background:#f7faf8}
+.plan-bar button {color:var(--green);min-height:39px;background:#eef8f3;border-color:#cde6da}
+#fields .plan-note {font-size:13px}
+.task-card .dependency {border-top:1px solid var(--edge);padding-top:10px}
+.task-card .dependency summary {margin:0;min-height:0;font-size:13px;color:var(--green)}
+.task-card .dependency > label {margin-top:7px}
+.task-card .inference-note {display:block;color:var(--muted);white-space:normal}
