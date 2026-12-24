@@ -1,0 +1,4 @@
+# Can a CPU-only forecast beat a daily seasonal baseline?
+Forecast the next 48 hourly values for each of 414 series in Train.csv. The first column is an identifier. Remove only trailing padding. Use only supplied histories, with no network, external forecasts or lookup of test data. The baseline repeats the last 24 hours twice.
+Use rolling validation entirely within training. Compare at least two hypotheses on the same cutoffs. Pick one final method before scoring. Explain when it fails, quantify per-series gains and losses in validation, and disclose all trials including failed ones. A well-tested negative result is useful.
+Return predictions.csv with a header, one row per ID and 48 finite numeric forecasts after the ID. Include runnable source, a single reproduction command, validation results and a short recommendation. Primary metric is mean per-series sMAPE, secondary metric is MASE scaled by mean absolute training differences at lag 24. Lower is better.

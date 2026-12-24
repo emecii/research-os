@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Research Bench · M4 extended horizons</title><link rel="stylesheet" href="/bench.css"></head>
+<body><header><div class="wrap nav"><div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36" width="30" height="30">
+<g fill="none" stroke="currentColor" stroke-width="2.3">
+<ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(-45 18 18)"/>
+<ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(45 18 18)"/></g>
+<circle cx="18" cy="18" r="3" fill="currentColor"/></svg> Research OS</div><a href="/dashboard.html">← Dashboard</a></div></header>
+<main class="wrap"><div class="intro"><div><p class="eyebrow">BENCHMARKS &nbsp; / &nbsp; FORECASTING</p>
+<h1>Research Bench</h1><p>Can three research workflows beat a seasonal forecast when the prediction window doubles?</p></div>
+<dl><div><dt>Scored</dt><dd>6 <small>/ 6</small></dd></div>
+<div><dt>Beat baseline</dt><dd>5</dd></div>
+<div><dt>Replayed</dt><dd>6</dd></div></dl></div>
+<div class="guide"><strong>Lower errors are better.</strong> The vertical mark shows the seasonal baseline. Compare bars within each problem.</div>
+<section class="panel" aria-labelledby="Hourly">
+    <div class="head"><div><p class="eyebrow">M4 &nbsp; / &nbsp; HOURLY</p>
+    <h2 id="Hourly">Forecast the next 96 hours</h2></div>
+    <div class="reference"><span><i></i> Repeat the last 24 hours</span>
+    <b>16.085% sMAPE · 1.6477 MASE</b></div></div>
+    <div class="arm a0">
+    <div class="who"><h3>Codex</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>10.059%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="115.81" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.0559</b></div>
+    <div><span>Elapsed</span><b>87.6 s</b></div>
+    <div><span>Tokens</span><b>89,109</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a1">
+    <div class="who"><h3>Claude Code</h3><span class="dim">No gain</span></div>
+    <div class="primary"><span>sMAPE</span><b>11.320%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="130.32" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>2.1690</b></div>
+    <div><span>Elapsed</span><b>115.3 s</b></div>
+    <div><span>Tokens</span><b>39,591</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a2">
+    <div class="who"><h3>Research OS</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>9.330%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="107.41" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>0.9614</b></div>
+    <div><span>Elapsed</span><b>179.3 s</b></div>
+    <div><span>Tokens</span><b>44,440</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div>
+    <details><summary>Validation and attempts</summary>
+    <p>The last 48 hours of training data joined the original test window. Two earlier windows guided selection. The following audit window was reserved until the forecast method was locked.</p>
+    <table><thead><tr><th scope="col">Runner</th><th scope="col">Attempts</th><th scope="col">Validation sMAPE</th><th scope="col">Audit sMAPE</th></tr></thead>
+    <tbody><tr><th scope="row">Codex</th><td>3</td><td>9.710%</td><td>9.342%</td></tr><tr><th scope="row">Claude Code</th><td>3</td><td>10.649%</td><td>10.248%</td></tr><tr><th scope="row">Research OS</th><td>3</td><td>8.555%</td><td>8.194%</td></tr></tbody></table></details></section><section class="panel" aria-labelledby="Daily">
+    <div class="head"><div><p class="eyebrow">M4 &nbsp; / &nbsp; DAILY</p>
+    <h2 id="Daily">Forecast the next 28 days</h2></div>
+    <div class="reference"><span><i></i> Repeat the last 7 days</span>
+    <b>4.317% sMAPE · 1.9796 MASE</b></div></div>
+    <div class="arm a0">
+    <div class="who"><h3>Codex</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>3.857%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="165.46" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.7479</b></div>
+    <div><span>Elapsed</span><b>54.2 s</b></div>
+    <div><span>Tokens</span><b>58,037</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a1">
+    <div class="who"><h3>Claude Code</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>3.698%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="158.63" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.6865</b></div>
+    <div><span>Elapsed</span><b>68.0 s</b></div>
+    <div><span>Tokens</span><b>28,533</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a2">
+    <div class="who"><h3>Research OS</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>3.692%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="158.41" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.6809</b></div>
+    <div><span>Elapsed</span><b>184.2 s</b></div>
+    <div><span>Tokens</span><b>43,669</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div>
+    <details><summary>Validation and attempts</summary>
+    <p>The last 14 days of training data joined the original test window. Two earlier windows guided selection. The following audit window was reserved until the forecast method was locked.</p>
+    <table><thead><tr><th scope="col">Runner</th><th scope="col">Attempts</th><th scope="col">Validation sMAPE</th><th scope="col">Audit sMAPE</th></tr></thead>
+    <tbody><tr><th scope="row">Codex</th><td>3</td><td>3.373%</td><td>3.216%</td></tr><tr><th scope="row">Claude Code</th><td>3</td><td>3.328%</td><td>3.226%</td></tr><tr><th scope="row">Research OS</th><td>3</td><td>3.324%</td><td>3.211%</td></tr></tbody></table></details></section>
+<footer><h2>Reading the results</h2>
+<p>Hourly covers 414 series. Daily uses a seeded sample of 256 histories. Native Codex and Claude Code call the same isolated experiment tool. Research OS runs two Codex proposals in parallel and a third refinement. Each workflow can test three methods. The lowest development sMAPE determines which method advances.</p>
+<p>One run per workflow and problem. Each has 30 minutes and a shared allowance of 100,000 tokens across model calls, checked after each CLI turn. Each sandbox gets two CPUs and 4 GiB of memory. Token counts vary by provider and do not measure price.</p>
+<p>sMAPE measures percentage error. MASE scales absolute error by typical seasonal changes in the training data. A win requires a lower sMAPE and a MASE no higher than the baseline, comparing unrounded values. Dashes mean unavailable measurements. Failed runs stay visible.</p>
+<p>Replay checks repeatability. It cannot establish scientific validity. A flag calls for review. These public <a href="https://github.com/Mcompetitions/M4-methods" rel="noreferrer">M4 data</a> may appear in model training. These extended tasks use a different test window than the original competition. A single run cannot establish a general advantage.</p>
+</footer></main></body></html>

@@ -1,6 +1,6 @@
 # Research OS
 
-[Problems](https://107.170.16.15/problems.html) · [Professor and reviewer guide](docs/problems.md) · [Results dashboard](https://107.170.16.15/dashboard.html) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md)
+[Problems](https://107.170.16.15/problems.html) · [Professor and reviewer guide](docs/problems.md) · [Results dashboard](https://107.170.16.15/dashboard.html) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md) · [Research Bench](bench/README.md)
 
 **Research Studio opens on your Mac without a login.** Write notes, search research and import selected Codex or Claude Code messages offline. The local library is encrypted. **Shared lab** opens an independent online workspace for delegation, experiments and review. Existing lab sessions stay there.
 
