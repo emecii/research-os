@@ -87,7 +87,9 @@ window.ResearchEvidence = (() => {
 
   const runtime = r => r.runtime ?? (r.image_id?.startsWith("monty:")?"monty":"docker");
   const sameRuntime = (a,b) => runtime(a)===runtime(b) &&
-    ["image_id","image_digest","platform"].every(k=>a[k]===b[k]);
+    ["image_id","image_digest","platform"].every(k=>a[k]===b[k]) &&
+    (runtime(a)!=="metal" || ["device","precision","operation"].every(k=>a[k]===b[k])) &&
+    (runtime(a)!=="science" || equal(a.packages,b.packages));
   const sameOutput = (a,b) => ["exit_code","stdout","stderr"].every(k=>a[k]===b[k]) &&
     equal(Object.fromEntries(a.files.map(f=>[f.name,f.content])),Object.fromEntries(b.files.map(f=>[f.name,f.content])));
 
@@ -105,6 +107,10 @@ window.ResearchEvidence = (() => {
         const valid = Object.hasOwn(inputs,entrypoint) && equal(inputs,r.input_sha256) &&
           (r.entrypoint===undefined || r.entrypoint===entrypoint) && (r.timeout===undefined || r.timeout===timeout) &&
           (prior || !snapshot.runtime || snapshot.runtime===runtime(r)) &&
+          (runtime(r)!=="metal" || (entrypoint==="operation.json" && typeof r.device==="string" && r.device &&
+            typeof r.precision==="string" && r.precision && ["add","subtract","multiply","matmul"].includes(r.operation))) &&
+          (runtime(r)!=="science" || (r.packages && !Array.isArray(r.packages) && typeof r.packages==="object" &&
+            Object.keys(r.packages).length>0 && Object.values(r.packages).every(version=>typeof version==="string"))) &&
           (r.file_manifest===undefined || (Array.isArray(r.file_manifest) && r.file_manifest.length===files.length &&
            equal(declared,Object.fromEntries(r.file_manifest.map(({name,bytes,sha256})=>[name,{bytes,sha256}]))))) &&
           r.files.every(f=>out[f.name]===f.sha256) && typeof r.image_id==="string" && !!r.image_id &&
@@ -165,7 +171,9 @@ window.ResearchEvidence = (() => {
   const pick = (obj,keys) => Object.fromEntries(keys.filter(k=>["string","number","boolean"].includes(typeof obj[k])).map(k=>[k,obj[k]]));
   const digestMap = obj => Object.fromEntries(Object.entries(obj || {}).filter(([,v])=>isHash(v)));
   function receipt(r) {
-    return {...pick(r,["image_id","image_digest","platform","runtime","entrypoint","timeout","duration_ms","exit_code","stdout","stderr"]),
+    return {...pick(r,["image_id","image_digest","platform","runtime","entrypoint","timeout","duration_ms","exit_code","stdout","stderr",
+        "device","precision","operation","gpu_ms"]),
+      ...(r.runtime==="science" && r.packages?{packages:pick(r.packages,Object.keys(r.packages))}:{}),
       files:r.files.map(f=>pick(f,["name","content","sha256"])),input_sha256:digestMap(r.input_sha256),
       ...(r.file_manifest?{file_manifest:r.file_manifest.map(f=>pick(f,["name","bytes","sha256"]))}:{})};
   }
@@ -184,5 +192,5 @@ window.ResearchEvidence = (() => {
     return {name:record.name,...pick(snapshot,["entrypoint","timeout","runtime"]),
       files:snapshot.files.map(f=>pick(f,["name","content"])),record:output};
   }
-  return {verify,synthesize,handoff};
+  return {verify,synthesize,handoff,sameRuntime};
 })();

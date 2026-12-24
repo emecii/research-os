@@ -37,6 +37,21 @@ function paired(positive=false) {
 async function main() {
   const first=receipt(snapshot,[file("µ.txt","✓")]);
   const replay={...first,duration_ms:200};
+  const science={...first,runtime:"science",image_id:"sha256:123",packages:{numpy:"1.0"}};
+  const scientificSnapshot={...snapshot,runtime:"science"};
+  assert.equal((await verify(science,science,scientificSnapshot)).ok,true);
+  assert.equal((await verify(science,{...science,packages:{numpy:"2.0"}},scientificSnapshot)).ok,false);
+  assert.deepEqual(handoff({snapshot:scientificSnapshot,result:science}).record.result.packages,science.packages);
+  const metalSnapshot={runtime:"metal",entrypoint:"operation.json",files:[{name:"operation.json",content:'{"operation":"add","a":[1],"b":[1]}'}]};
+  const metal={...receipt(metalSnapshot,[file("result.json",'{"output":[2]}')]),runtime:"metal",image_id:"metal:1:123",
+      precision:"float32",device:"Test GPU",gpu_ms:0.3,operation:"add"};
+  assert.equal((await verify(metal,{...metal,gpu_ms:10},metalSnapshot)).ok,true);
+  for(const diff of [{device:"Other GPU"},{precision:"float16"},{operation:"matmul"}]) {
+    assert.equal((await verify(metal,{...metal,...diff},metalSnapshot)).ok,false);
+  }
+  const shared=handoff({snapshot:metalSnapshot,result:metal}).record.result;
+  assert.equal(shared.device,metal.device);
+  assert.equal(shared.gpu_ms,metal.gpu_ms);
   const generic=await verify(first,replay,{...snapshot,expected:structuredClone(first)});
   assert.equal(generic.ok,true);
   assert.equal(generic.verdict,"inconclusive");

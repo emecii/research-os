@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 import secrets
 import subprocess
 import tempfile
@@ -17,6 +18,30 @@ IMAGE = "python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec
 MAX_LOG = 16_000
 MAX_OUTPUT = 32_000
 MAX_ARTIFACTS = 8
+
+SCIENCE_FILE = Path.home() / "Library/Application Support/Research OS/science.json"
+
+
+def science_profile():
+    """Read only the operator-selected local lock. No task can supply its path."""
+    try:
+        info = SCIENCE_FILE.lstat()
+        if not (SCIENCE_FILE.is_file() and not SCIENCE_FILE.is_symlink()
+                and info.st_uid == os.getuid() and not info.st_mode & 0o022 and info.st_size <= 32768):
+            raise ValueError
+        profile = json.loads(SCIENCE_FILE.read_text(encoding="utf-8"))
+        packages, wheels = profile["packages"], profile["wheels"]
+        if not (profile["base"] == IMAGE and re.fullmatch(r"sha256:[0-9a-f]{64}", profile["image_id"])
+                and isinstance(packages, dict) and 1 <= len(packages) <= 64
+                and isinstance(wheels, dict) and packages.keys() == wheels.keys()
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", name)
+                        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+!-]{0,79}", version)
+                        and re.fullmatch(r"[0-9a-f]{64}", wheels[name]) for name,version in packages.items())):
+            raise ValueError
+        return {"base": IMAGE, "image_id": profile["image_id"], "packages": packages, "wheels": wheels}
+    except (OSError, KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise RuntimeError("Prepare scientific Python with python3 scripts/setup_science.py") from exc
+
 
 # This program runs inside the container. The only input transport is stdin.
 # Treat the entire response as untrusted, even though this shim frames it.
@@ -35,7 +60,7 @@ def isolated():
             and int(state['CapEff'], 16) == 0 and int(state['NoNewPrivs']) == 1
             and int(state['Seccomp']) == 2
             and 0 < quota <= period
-            and 0 < int((cg/'memory.max').read_text()) <= 268435456
+            and 0 < int((cg/'memory.max').read_text()) <= int(sys.argv[1])
             and int((cg/'memory.swap.max').read_text()) == 0
             and 0 < int((cg/'pids.max').read_text()) <= 32
             and not pathlib.Path('/proc/net/route').read_text().splitlines()[1:]
@@ -54,7 +79,8 @@ def collect():
         p = subprocess.run([sys.executable, '-B', '-s', '-u', './' + job['entrypoint']],
               stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=job['timeout'],
               env={'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin',
-                   'PYTHONHASHSEED':'0', 'TZ':'UTC', 'HOME':'/work','TMPDIR':'/work'})
+                   'OPENBLAS_NUM_THREADS':'1', 'OMP_NUM_THREADS':'1', 'MKL_NUM_THREADS':'1',
+                   'NUMEXPR_NUM_THREADS':'1', 'PYTHONHASHSEED':'0', 'TZ':'UTC', 'HOME':'/work','TMPDIR':'/work'})
         result = {'exit_code':p.returncode, 'files':[]}
         for key, stream in [('stdout', out), ('stderr', err)]:
             stream.seek(0)
@@ -116,7 +142,7 @@ def _validate(files, outputs=False):
         raise ValueError("Files exceed experiment limits")
 
 
-def _resolve(docker, image_id):
+def _resolve(docker, image_id, source=IMAGE):
     try:
         metadata = subprocess.check_output(
             [
@@ -125,7 +151,7 @@ def _resolve(docker, image_id):
                 "inspect",
                 "--format",
                 "{{.Id}} {{.Os}}/{{.Architecture}}",
-                IMAGE,
+                source,
             ],
             timeout=8,
             stderr=subprocess.DEVNULL,
@@ -137,15 +163,18 @@ def _resolve(docker, image_id):
         ):
             raise ValueError("Invalid image")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        if source != IMAGE:
+            raise RuntimeError("Start Docker and run python3 scripts/setup_science.py to prepare the local science image") from exc
         raise RuntimeError(
             f"Start Docker and prepare the sandbox with docker pull {IMAGE}"
         ) from exc
-    if image_id is not None and image_id != local:
+    if (source != IMAGE and local != source) or (image_id is not None and image_id != local):
         raise RuntimeError("Requested image does not match the pinned sandbox")
     return local, platform
 
 
-def _command(docker, name, platform):
+def _command(docker, name, platform, source=IMAGE):
+    memory = 256 if source == IMAGE else 1024
     return [
         *docker,
         "run",
@@ -163,8 +192,8 @@ def _command(docker, name, platform):
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges:true",
         "--log-driver=none",
-        "--memory=256m",
-        "--memory-swap=256m",
+        f"--memory={memory}m",
+        f"--memory-swap={memory}m",
         "--cpus=1",
         "--pids-limit=32",
         "--ulimit=nofile=64:64",
@@ -172,12 +201,13 @@ def _command(docker, name, platform):
         "--tmpfs=/work:rw,noexec,nosuid,nodev,size=16m,uid=65534,gid=65534,mode=0700",
         "--workdir=/work",
         "--entrypoint=/usr/local/bin/python",
-        IMAGE,
+        source,
         "-I",
         "-B",
         "-S",
         "-c",
         _SHIM,
+        str(memory * 1024**2),
     ]
 
 
@@ -212,7 +242,7 @@ def _decode(raw):
 
 
 def run_experiment(
-    files, entrypoint="experiment.py", *, timeout=20, image_id=None, heartbeat=None
+    files, entrypoint="experiment.py", *, timeout=20, image_id=None, heartbeat=None, science=False
 ):
     """Run one reviewed Python file and return text artifacts plus provenance.
 
@@ -220,6 +250,10 @@ def run_experiment(
     A normal nonzero experiment exit preserves logs and partial files.
     """
     _validate(files)
+    if type(science) is not bool:
+        raise ValueError("Expected a boolean scientific profile selector")
+    profile = science_profile() if science else None
+    source = profile["image_id"] if science else IMAGE
     if (
         not isinstance(entrypoint, str)
         or not entrypoint.endswith(".py")
@@ -251,7 +285,7 @@ def run_experiment(
     # A fresh config prevents proxy credentials from entering the container.
     with tempfile.TemporaryDirectory() as config:
         docker = ["docker", "--host", endpoint, "--config", config]
-        local, platform = _resolve(docker, image_id)
+        local, platform = _resolve(docker, image_id, source)
         name = "research-os-" + secrets.token_hex(16)
         payload = json.dumps(
             {
@@ -266,7 +300,7 @@ def run_experiment(
         start = time.monotonic()
         try:
             raw = worker.invoke(
-                _command(docker, name, platform),
+                _command(docker, name, platform, source),
                 payload,
                 timeout + 5,
                 heartbeat=heartbeat,
@@ -299,7 +333,8 @@ def run_experiment(
         return dict(
             result,
             image_id=local,
-            image_digest=IMAGE,
+            image_digest=source,
+            **({"science_profile": profile, "packages": profile["packages"]} if science else {}),
             platform=platform,
             duration_ms=round((time.monotonic() - start) * 1000),
         )

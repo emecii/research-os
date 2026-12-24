@@ -38,10 +38,10 @@ def execute(raw):
             data.keys() - {"files", "entrypoint", "timeout", "image_id", "runtime"}):
         raise ValueError("Expected experiment files and optional entrypoint, timeout and image_id.")
     runtime = data.get("runtime", "docker")
-    if runtime not in ("docker", "monty"):
-        raise ValueError("Choose Monty or Docker")
+    if runtime not in ("docker", "monty", "science", "metal"):
+        raise ValueError("Choose a supported local runtime.")
     image = data.get("image_id")
-    if runtime == "docker" and image is not None and (not isinstance(image, str) or not re.fullmatch("sha256:[0-9a-f]{64}", image)):
+    if runtime in ("docker","science") and image is not None and (not isinstance(image, str) or not re.fullmatch("sha256:[0-9a-f]{64}", image)):
         raise ValueError("Expected the original Docker image ID for replay.")
     files = data["files"]
     entrypoint = data.get("entrypoint", "experiment.py")
@@ -53,7 +53,14 @@ def execute(raw):
         sys.path.insert(0, str(_here))
         import monty_run
         runner = monty_run
-    result = runner.run_experiment(files, entrypoint, timeout=timeout, image_id=image)
+    if runtime == "metal":
+        sys.path.insert(0, str(_here))
+        import compute_profiles
+        result = compute_profiles.metal_experiment(files,entrypoint,timeout,image)
+    elif runtime == "science":
+        result = sandbox_run.run_experiment(files, entrypoint, timeout=timeout, image_id=image, science=True)
+    else:
+        result = runner.run_experiment(files, entrypoint, timeout=timeout, image_id=image)
     manifest = []
     for item in files:
         content = item["content"].encode()

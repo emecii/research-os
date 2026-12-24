@@ -22,12 +22,34 @@ function studioAutoLab(ui,host) {
     objective.rows=3;
     objective.placeholder="Describe the comparison, what to measure and how to interpret the result.";
     const options=line(select("Agent",[["codex","Codex"],["claude","Claude Code"]]),
-      select("Local runtime",[["monty","Monty"],["docker","Docker · standard library"]]),
+      select("Local runtime",[["monty","Monty"],["docker","Docker · standard library"],["science","Scientific Python"],["metal","Apple GPU · Metal"]]),
       select("Attempts",[["2","Up to 2"],["1","1 only"],["3","Up to 3"]]),
       select("Total limit",[["180","3 minutes"],["60","1 minute"],["300","5 minutes"],["600","10 minutes"]]));
     options.classList.add("auto-options");
     const [agent,runtime,attempts,limit]=options.querySelectorAll("select");
-    $("fields").append(options);
+    const hint=element("small");
+    hint.setAttribute("role","status");
+    $("fields").append(options,hint);
+    let ready=true,checking=0;
+    runtime.onchange=async()=>{
+      const ticket=++checking;
+      const type=runtime.value;
+      ready=type!=="science"&&type!=="metal";
+      intro.textContent=(type==="metal"?"The agent designs an operation using your numeric inputs. Studio runs it on the GPU. ":"The agent writes Python and inspects execution errors. ")+
+        "Each attempt has a 20-second execution limit. A fresh agent session receives the objective, selected files and feedback. Nothing goes to your lab until you share it.";
+      metric.placeholder=type==="metal"?"count or first":"Numeric JSON field";
+      objective.placeholder=type==="metal"?"Describe a vector sum, difference, elementwise product or matrix product using numeric arrays or a JSON input.":"Describe the comparison, what to measure and how to interpret the result.";
+      hint.hidden=ready;
+      go.disabled=!ready||add.disabled;
+      if (ready) return;
+      hint.textContent="Checking local resources…";
+      const profiles=await call("computeProfiles").catch(()=>null);
+      if (!runtime.isConnected||ticket!==checking) return;
+      const state=ResearchFlow.environment(type,profiles);
+      hint.textContent=state.reason;
+      ready=!state.blocked;
+      go.disabled=!ready||add.disabled;
+    };
     const candidates=(record?.result.files||files).map(({name,content})=>({name,content}));
     const selected=new Set(record?[]:candidates);
     const items=element("div","","auto-files"),picker=element("input");
@@ -40,7 +62,23 @@ function studioAutoLab(ui,host) {
         box.onchange=()=>{if(box.checked)selected.add(f);else selected.delete(f);};
         const label=element("label","","auto-file");
         label.append(box,element("span",f.name));
-        items.append(line(label,details("Preview · "+f.content.length+" characters",f.content)));
+        const preview=details("Preview · "+f.content.length+" characters",f.content);
+        const row=line(label,preview);
+        const rename=button("Rename",()=>{
+          const edit=element("input");
+          edit.value=f.name;edit.maxLength=180;
+          edit.setAttribute("aria-label","Input filename");
+          row.replaceChildren(edit,button("Cancel",render),button("Apply",()=>{
+            const name=edit.value.trim();
+            if (!name||/[\\/:\u0000-\u001f]/.test(name)||[".","..","experiment.py","operation.json","output"].includes(name.toLowerCase())||
+                candidates.some(other=>other!==f && other.name.toLowerCase()===name.toLowerCase()))
+              throw Error("Choose a unique, flat filename.");
+            f.name=name;render();$("problem").textContent="";
+          }));
+          edit.select();
+        },"quiet");
+        row.append(rename);
+        items.append(row);
       }
     };
     $("fields").append(line(element("strong",record?"Select prior results to share":"Inputs"),add,picker),items);
@@ -53,7 +91,8 @@ function studioAutoLab(ui,host) {
     const comparison=select("Condition",[["eq","="],["gte","≥"],["lte","≤"]]);
     criteria.append(element("p","Optional data check. Use a known invariant such as row count. Do not condition retries on a desired scientific finding."),line(metric,comparison,value));
     $("fields").append(criteria);
-    explain("The agent writes Python, inspects failures and retries within your limit. Each sandbox run has 20 seconds. A fresh agent session receives the objective, selected files and feedback. Nothing goes to your lab until you share it.");
+    const intro=element("p");
+    $("fields").append(intro);
     picker.onchange=async()=>{
       add.disabled=go.disabled=true;
       try {
@@ -64,10 +103,11 @@ function studioAutoLab(ui,host) {
           candidates.push(f);selected.add(f);render();
         }
       }catch(e){notify(e);}
-      finally{picker.value="";add.disabled=go.disabled=false;}
+      finally{picker.value="";add.disabled=false;go.disabled=!ready;}
     };
     const go=button("Start experiment",async()=>{
       if(host.locked()||busy()||current()!==s) throw Error("Finish the current run first.");
+      if(!ready||add.disabled) throw Error("Wait for local resources and file selection.");
       const request={id:uuid(),objective:objective.value.trim(),provider:agent.value,runtime:runtime.value,
         maxAttempts:Number(attempts.value),maxSeconds:Number(limit.value),timeout:20,
         requiredOutput:"result.json",files:[...selected]};
@@ -113,6 +153,8 @@ function studioAutoLab(ui,host) {
       if(!saved)notify("Record in memory. Retry saving before quitting.");
     },"primary");
     controls(button("Back",()=>record?host.report(s,record):host.open(s)),go);
+    if (["science","metal"].includes(record?.snapshot?.runtime)) runtime.value=record.snapshot.runtime;
+    runtime.onchange();
     objective.focus();
   }
   function trace(r) {

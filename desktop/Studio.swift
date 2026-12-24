@@ -325,12 +325,14 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard save.runModal() == .OK, let url = save.url else { reply(false,nil); return }
           try bytes.write(to:url,options:.atomic)
           reply(true,nil)
+        case "computeProfiles":
+          reply(try await turn.adapter("compute_profiles",[:]),nil)
         case "autonomous":
           guard approved == nil, workflow == nil, !turn.running,
             let id = body["id"] as? String, UUID(uuidString:id) != nil,
             let provider = body["provider"] as? String, ["codex","claude"].contains(provider),
             let executable = Tools.paths(provider).first,
-            let runtime = body["runtime"] as? String, ["monty","docker"].contains(runtime),
+            let runtime = body["runtime"] as? String, ["monty","docker","metal","science"].contains(runtime),
             let objective = body["objective"] as? String, (1...4000).contains(objective.count),
             let files = body["files"] as? [[String:String]], files.count <= 19,
             files.allSatisfy({Set($0.keys)==["name","content"]}),
@@ -341,7 +343,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           else { throw StudioFailure("Check your local CLI installation, active runs and experiment limits.") }
           let agent = provider == "codex" ? "Codex" : "Claude Code"
           let count = files.reduce(0) { $0 + ($1["content"]?.utf8.count ?? 0) }
-          let scope = "Each \(agent) attempt starts a fresh session with the objective, selected inputs (\(count) bytes) and feedback from prior attempts. Provider usage and logging apply. No other notebook history is attached.\n\nModel call limit · \(attempts)\nUp to \(attempts+1) local \(runtime) runs including replay, \(timeout) seconds each and \(seconds) seconds total. Generated scripts run without network access. Nothing is posted to the lab."
+          let scope = "Each \(agent) attempt starts a fresh session with the objective, selected inputs (\(count) bytes) and feedback from prior attempts. Provider usage and logging apply. Scientific Python shares package names and versions. No other notebook history is attached.\n\nModel call limit · \(attempts)\nUp to \(attempts+1) local \(runtime) runs including replay, \(timeout) seconds each and \(seconds) seconds total. Execution is offline. Metal supports fixed numeric operations only. Nothing is posted to the lab."
           guard confirm("Run an autonomous experiment?",scope,"Approve experiment") else { throw StudioFailure("Cancelled. No calls made.") }
           var request:[String:Any] = ["provider":provider,"executable":executable,"runtime":runtime,
             "objective":objective,"files":files,"maxAttempts":attempts,"maxSeconds":seconds,"timeout":timeout,"requiredOutput":output]
@@ -357,14 +359,15 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard approved == nil, !turn.running, let seconds = body["timeout"] as? Int,
             (1...60).contains(seconds), let files = body["files"] as? [[String:String]],
             (1...20).contains(files.count), let script = body["entrypoint"] as? String,
-            script.hasSuffix(".py"), files.contains(where:{ $0["name"] == script }),
+            (body["runtime"] as? String == "metal" ? script == "operation.json" : script.hasSuffix(".py")), files.contains(where:{ $0["name"] == script }),
             script.rangeOfCharacter(from:.controlCharacters) == nil
           else { throw StudioFailure("Finish any active run and check the script and time limit.") }
           let runtime = body["runtime"] as? String ?? "docker"
-          guard ["docker","monty"].contains(runtime) else { throw StudioFailure("Unsupported runtime.") }
+          guard ["docker","monty","metal","science"].contains(runtime) else { throw StudioFailure("Unsupported runtime.") }
           let multi = action == "approveWorkflow"
-          let engine = runtime == "monty" ? "Monty · 64 MB heap" : "Docker · 1 CPU · 256 MiB"
-          let repair = multi ? body["repair"] as? String : nil
+          let engine = ["monty":"Monty · 64 MB heap","science":"Scientific Python · local Docker profile · 1 GiB",
+                        "metal":"Apple GPU · fixed Float32 operations","docker":"Docker · 1 CPU · 256 MiB"][runtime]!
+          let repair = multi && runtime != "metal" ? body["repair"] as? String : nil
           if let module = repair {
             guard ["math","statistics","json","csv","hashlib"].contains(module),
               !files.contains(where:{ $0["name"] == module+".py" })
@@ -373,7 +376,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           let limit = seconds*(repair == nil ? 2 : 3)+10
           let scope = repair.map { "Up to three executions. Only if the first fails because \($0) is undefined, add import \($0) and replay the corrected code. Limit \(seconds) s each, \(limit) s total." } ?? (multi ? "Two executions of the same script, up to \(seconds) seconds each. Workflow limit \(limit) seconds." : "One execution, up to \(seconds) seconds.")
           let summary = "\(engine)\n\(script) · \(files.count-1) input file(s)\n\n\(scope) No network or notebook access. Code, inputs, logs and results stay in this local notebook."
-          guard confirm(multi ? "Approve local verification?" : "Run Python locally?",summary,multi ? (repair == nil ? "Approve two runs" : "Approve up to three runs") : "Run experiment")
+          guard confirm(multi ? "Approve local verification?" : "Run experiment locally?",summary,multi ? (repair == nil ? "Approve two runs" : "Approve up to three runs") : "Run experiment")
             else { throw StudioFailure("Cancelled. No code ran.") }
           var request:[String:Any] = ["entrypoint":script,"files":files,"timeout":seconds,"runtime":runtime]
           if multi {

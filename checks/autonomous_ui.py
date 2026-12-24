@@ -13,6 +13,8 @@ from lab_access import issue
 
 class LocalClient(Client):
     def bridge(self, req):
+        if req["action"] == "computeProfiles":
+            return dict(science=dict(image_id="sha256:123",packages=dict(numpy="2.1")),metal=None)
         if req["action"] != "autonomous":
             return super().bridge(req)
         self.calls.append(req)
@@ -58,7 +60,22 @@ Path('output/other.txt').write_text('Private notebook marker')
     expect(p.get_by_role("checkbox",checked=True)).to_have_count(0)
     p.get_by_label("What should the agent test?").fill("Count the records")
     p.get_by_role("combobox",name="Agent",exact=True).select_option("claude")
+    runtime=p.get_by_role("combobox",name="Local runtime",exact=True)
+    runtime.select_option("metal")
+    expect(p.locator("#fields")).to_contain_text("No compatible Metal device")
+    expect(p.get_by_role("button",name="Start experiment")).to_be_disabled()
+    runtime.select_option("science")
+    expect(p.locator("#fields")).to_contain_text("numpy 2.1")
+    expect(p.get_by_role("button",name="Start experiment")).to_be_enabled()
+    runtime.select_option("monty")
     p.get_by_label("selected.json").check()
+    p.locator(".auto-files .actions").filter(has_text="selected.json").get_by_text("Rename").first.click()
+    p.get_by_label("Input filename").fill("data.json")
+    p.get_by_role("button",name="Apply",exact=True).click()
+    expect(p.get_by_label("data.json")).to_be_checked()
+    p.locator(".auto-files .actions").filter(has_text="data.json").get_by_text("Rename").first.click()
+    p.get_by_label("Input filename").fill("selected.json")
+    p.get_by_role("button",name="Apply",exact=True).click()
     p.get_by_text("Success check",exact=False).first.click()
     p.get_by_label("Numeric JSON field").fill("count")
     p.get_by_label("Expected value").fill("2")

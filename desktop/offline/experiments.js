@@ -8,13 +8,14 @@ function studioExperiments(ui) {
   const bytes = text => new TextEncoder().encode(text).length;
   const count = (n,unit) => n+" "+unit+(n===1?"":"s");
   const example = 'from pathlib import Path\n\nvalues = [2, 4, 6]\nmean = sum(values) / len(values)\nprint(f"Mean = {mean}")\nPath("output/mean.txt").write_text(str(mean))\n';
+  const gpuExample=JSON.stringify({operation:"subtract",a:[7,6,5],b:[3,2,1]},null,2);
   let running = false;
   const auto=studioAutoLab(ui,{report,open,locked:()=>running,setRunning:value=>{running=value;}});
 
   function validate(data) {
     const {files,entrypoint="experiment.py",timeout=20} = data || {};
     if (!Array.isArray(files) || !files.length || files.length>20)
-      throw Error("Choose a JSON package with a Python script and up to 19 input files.");
+      throw Error("Choose a package with Python or a Metal operation and up to 19 input files.");
     if (!Number.isInteger(timeout) || timeout<1 || timeout>60)
       throw Error("Use a time limit between 1 and 60 seconds.");
     const names=new Set([".","..","output"]);
@@ -30,17 +31,21 @@ function studioExperiments(ui) {
       total+=[...content].length;
     }
     if (total>128000) throw Error("The combined experiment exceeds 128,000 characters.");
-    if (typeof entrypoint!=="string" || !entrypoint.endsWith(".py") ||
+    if (typeof entrypoint!=="string" || (!entrypoint.endsWith(".py") && entrypoint!=="operation.json") ||
         !files.some(f=>f.name===entrypoint && f.content.trim()))
-      throw Error("Include a nonempty Python entrypoint in the package.");
-    // Do not forward arbitrary package fields, image selectors or host paths.
-    return {entrypoint,timeout,files:files.map(({name,content})=>({name,content}))};
+      throw Error("Include a Python entrypoint or operation.json.");
+    const runtime=data.runtime??data.record?.result?.runtime??data.expected?.runtime;
+    if (runtime!==undefined && (!Object.hasOwn(ResearchFlow.titles,runtime) ||
+        (runtime==="metal")!==(entrypoint==="operation.json"))) throw Error("Runtime and entrypoint must match.");
+    // Never accept image selectors or host paths from imported packages.
+    return {entrypoint,timeout,...(runtime?{runtime}:entrypoint==="operation.json"?{runtime:"metal"}:{}),files:files.map(({name,content})=>({name,content}))};
   }
 
   function differences(a,b) {
     const changed=[];
     for (const key of ["image_digest","image_id","platform","exit_code","stdout","stderr"])
       if (a[key]!==b[key]) changed.push(key.replaceAll("_"," "));
+    if (!ResearchEvidence.sameRuntime(a,b) && !changed.length) changed.push("execution environment");
     const artifacts=result=>JSON.stringify(result.files.map(f=>[f.name,f.sha256,f.content]).sort());
     if (artifacts(a)!==artifacts(b)) changed.push("artifacts");
     return changed;
@@ -98,8 +103,10 @@ function studioExperiments(ui) {
 
   function preview(s,name,input,expected=null,back=null,onComplete=null) {
     const core=validate(input);
-    const route=ResearchFlow.route(core);
-    const snapshot={...core,runtime:route.runtime};
+    const metal=core.entrypoint==="operation.json";
+    let profiles={},route=ResearchFlow.route(core);
+    const recorded=core.runtime||expected?.runtime;
+    const snapshot={...core,runtime:recorded||route.runtime};
     const steps=ResearchFlow.plan(snapshot);
     sheet("Verification plan");
     const intro=element("section","","flow-intro");
@@ -108,8 +115,11 @@ function studioExperiments(ui) {
     $("fields").append(intro);
     const options=element("label","Execution environment");
     const engine=element("select");
-    engine.append(new Option("Automatic · "+(route.runtime==="monty"?"Monty":"Docker"),"auto"),
-      new Option("Monty · lightweight Python","monty"),new Option("Docker · Python standard library","docker"));
+    const autoOption=new Option("Automatic · "+ResearchFlow.titles[route.runtime],"auto");
+    engine.append(autoOption);
+    if(!metal) engine.append(new Option("Monty · lightweight Python","monty"),new Option("Docker · Python standard library","docker"),
+      new Option("Scientific Python","science"));
+    engine.value=recorded&&!metal?recorded:"auto";
     options.append(engine);
     $("fields").append(options);
     const note=element("small",route.reason);
@@ -138,10 +148,32 @@ function studioExperiments(ui) {
     const limit=maxRuns*core.timeout+10;
     const limits=element("p","Up to "+maxRuns+" runs · "+core.timeout+" s each · "+limit+" s total · No provider calls or network","flow-limit");
     $("fields").append(limits);
-    engine.onchange=()=>{
+    let checked=false;
+    function configure() {
+      route=ResearchFlow.route(core,profiles);
+      autoOption.textContent="Automatic · "+ResearchFlow.titles[route.runtime];
       snapshot.runtime=engine.value==="auto"?route.runtime:engine.value;
-      note.textContent=engine.value==="auto"?route.reason:"Manual selection. Unsupported code stops here without switching runtimes.";
-    };
+      const state=ResearchFlow.environment(snapshot.runtime,profiles);
+      const mismatch=route.runtime==="science" && snapshot.runtime!=="science";
+      const waiting=!checked && (["science","metal"].includes(snapshot.runtime) || route.runtime==="science");
+      note.textContent=waiting?"Checking local resources…":mismatch?"Choose Scientific Python for this script.":
+        state.reason && !route.blocked?state.reason:engine.value==="auto"||route.blocked?route.reason:
+        "This selection stays fixed throughout the run and replay.";
+      if(!waiting && !state.blocked && expected?.image_id && snapshot.runtime==="science" && expected.image_id!==profiles.science.image_id)
+        note.textContent+=" The sender used a different image. This will be a cross-environment check.";
+      begin.disabled=waiting||route.blocked||state.blocked||mismatch;
+      engine.disabled=metal;
+    }
+    async function refreshProfile() {
+      configure();
+      if (checked || (![route.runtime,snapshot.runtime].some(type=>["science","metal"].includes(type)) &&
+          !(engine.value==="auto" && route.runtime==="docker"))) return;
+      begin.disabled=true;
+      profiles=await call("computeProfiles").catch(()=>null)||{};
+      checked=true;
+      if (engine.isConnected&&!running) configure();
+    }
+    engine.onchange=refreshProfile;
     const begin=button("Run & verify",async()=>{
       if (running || busy() || current()!==s) throw Error("Finish the current run first.");
       running=true;
@@ -160,7 +192,7 @@ function studioExperiments(ui) {
         const tick=()=>{status.textContent=Math.floor((Date.now()-started)/1000)+" / "+limit+" s";};
         tick(); timer=setInterval(tick,1000);
         outcome=await ResearchFlow.run(snapshot,{
-          signal:ctrl.signal,budget:{maxRuns,maxSeconds:limit,repair},progress:paint,
+          profiles,signal:ctrl.signal,budget:{maxRuns,maxSeconds:limit,repair},progress:paint,
           execute:async(_,prior,{signal})=>{
             const cancel=()=>call("cancel").catch(()=>{});
             signal.addEventListener("abort",cancel,{once:true});
@@ -176,7 +208,7 @@ function studioExperiments(ui) {
         clearInterval(timer);
         if (token) await call("endWorkflow",{token}).catch(()=>{});
         running=false;
-        $("close").disabled=engine.disabled=begin.disabled=false;
+        $("close").disabled=false;configure();
         buttons.replaceChildren(...old);
       }
       if (!outcome?.first) throw err||Error("No run record was produced.");
@@ -191,7 +223,7 @@ function studioExperiments(ui) {
       report(s,record);
       if (!saved) notify("Record held in memory. Retry saving before quitting.");
     },"primary");
-    engine.disabled=begin.disabled=route.blocked;
+    refreshProfile();
     controls(button("Back",()=>back?back():open(s)),begin);
   }
 
@@ -244,6 +276,16 @@ function studioExperiments(ui) {
       card.append(element("strong",verdict,"experiment-verdict"));
     }
     card.append(element("time",new Date(record.at).toLocaleString()+" · "+r.platform));
+    if (r.runtime==="metal") {
+      const timing=Number.isFinite(r.gpu_ms)?" · "+Number(r.gpu_ms.toFixed(4))+" ms GPU":"";
+      card.append(element("strong","Metal · "+r.device),
+        element("small",r.operation+" · "+r.precision+timing));
+    }
+    if (r.runtime==="science" && r.packages) {
+      const deps=Object.entries(r.packages);
+      card.append(element("strong","Scientific Python · "+count(deps.length,"package")),
+        details("Locked versions",deps.map(([k,v])=>k+" "+v).join("\n")));
+    }
     if (r.stdout && record.summary) card.append(details("Execution log",r.stdout));
     else if (r.stdout) card.append(element("pre",r.stdout,"handoff-preview experiment-stdout"));
     if (r.stderr) {
@@ -310,6 +352,11 @@ function studioExperiments(ui) {
       group.append(choice);
       $("fields").append(group);
     }
+    const modeLabel=element("label","Program type");
+    const mode=element("select");
+    mode.append(new Option("Python","python"),new Option("Apple GPU · Metal operation","metal"));
+    modeLabel.append(mode);
+    $("fields").append(modeLabel);
     const script=field("Python script",draft?.blocks[0]||example,true,128000);
     script.className="experiment-editor";
     script.rows=8;
@@ -317,8 +364,27 @@ function studioExperiments(ui) {
     timeout.type="number";timeout.min=1;timeout.max=60;
     const files=element("div","","local-batch");
     $("fields").append(files);
-    explain("Plan & verify chooses a local runtime and checks a fresh replay. Run in sandbox runs once in Docker. Write up to eight text files to output/ (32,000 bytes total).");
+    const guide=element("p");
+    $("fields").append(guide);
     let entrypoint="experiment.py", inputs=[], imported=null;
+    const programs={metal:gpuExample,python:script.value};
+    function showMode() {
+      const metal=mode.value==="metal";
+      script.parentElement.firstChild.textContent=metal?"Metal operation JSON":"Python script";
+      guide.textContent=metal?"Use add, subtract, multiply or matmul. For matrices supply shape [m,k,n]. Each vector can reference selected JSON inputs. The operation runs on your local GPU.":
+        "Plan & verify chooses a runtime and checks a fresh replay. Scientific imports use your locked Docker profile. Write up to eight text artifacts to output/ (32,000 bytes total).";
+      if (choice) choice.parentElement.hidden=metal||!!imported;
+    }
+    showMode();
+    mode.onchange=()=>{
+      const metal=mode.value==="metal";
+      programs[metal?"python":"metal"]=script.value;
+      script.value=programs[mode.value];
+      entrypoint=metal?"operation.json":"experiment.py";
+      imported=null;
+      $("handoff-notice")?.remove();
+      showMode();showInputs();
+    };
     if (choice) {
       let previous=0;
       const edits=draft.blocks.slice();
@@ -361,7 +427,7 @@ function studioExperiments(ui) {
     function draftSnapshot() {
       if (!name.value.trim()) throw Error("Name the experiment first.");
       const content=imported && script.value===imported.display?imported.content:script.value;
-      return validate({entrypoint,timeout:Number(timeout.value),files:[{name:entrypoint,content},...inputs]});
+      return validate({entrypoint,runtime:imported?.runtime,timeout:Number(timeout.value),files:[{name:entrypoint,content},...inputs]});
     }
     const plan=button("Plan & verify",()=>{
       const snapshot=draftSnapshot();
@@ -374,7 +440,12 @@ function studioExperiments(ui) {
       });
     },"primary");
     const start=button("Run in sandbox",async()=>{
-      await run(s,name.value.trim(),draftSnapshot());
+      const job=draftSnapshot();
+      if (!job.runtime) {
+        const route=ResearchFlow.route(job);
+        if (route.runtime==="science") job.runtime="science";
+      }
+      await run(s,name.value.trim(),job);
     });
     picker.onchange=async()=>{
       const file=picker.files[0];
@@ -384,14 +455,17 @@ function studioExperiments(ui) {
       try {
         if (file.size>2000000) throw Error("Choose a package under 2 MB.");
         const data=JSON.parse(await file.text());
-        const snapshot=validate(data);
+        const snapshot=validate(data?.operation&&!data.files?{runtime:"metal",entrypoint:"operation.json",
+          files:[{name:"operation.json",content:JSON.stringify(data,null,2)},...inputs]}:data);
         if (!picker.isConnected || current()!==s) return;
         entrypoint=snapshot.entrypoint;
         inputs=snapshot.files.filter(f=>f.name!==entrypoint);
         const content=snapshot.files.find(f=>f.name===entrypoint).content;
         name.value=(typeof data.name==="string" && data.name.trim() || file.name).slice(0,180);
         script.value=content;
-        imported={display:script.value,content,expected:data.record?.result};
+        imported={display:script.value,content,expected:data.record?.result,runtime:snapshot.runtime};
+        mode.value=entrypoint==="operation.json"?"metal":"python";
+        showMode();
         $("handoff-notice")?.remove();
         if (imported.expected) {
           const box=element("section","","flow-intro");

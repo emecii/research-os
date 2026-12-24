@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.17.0
+# Research OS for Mac · 0.18.0
 
 ## On this Mac
 
@@ -103,11 +103,39 @@ The shared lab is remote code and must be trusted. Its operator can update the w
 
 Choose **Experiments → Autonomous experiment**, or open a saved result and choose **Follow-up experiment**. Prior output files start unchecked. Select only what the provider should see. Give a concrete question and a measurement. For example, ask for the difference between two treatment means, the number of observations, and any missing values.
 
-1. Choose Codex or Claude Code and the local runtime. Monty handles lightweight calculations. Docker offers the Python standard library. Neither installs packages. Each attempt starts a fresh, tool-restricted provider session.
+1. Choose Codex or Claude Code and the local runtime. Monty handles lightweight calculations. Docker offers the Python standard library. Scientific Python uses your local locked Docker image. Apple GPU runs fixed Metal operations on numeric inputs. No experiment can install packages. Each attempt starts a fresh, tool-restricted provider session.
 2. Set one to three attempts and a total time limit. The optional numeric check should be a known input invariant, such as an expected sample count. The required artifact is a nonempty JSON object in `output/result.json`.
 3. Approve once. The objective, selected input contents and bounded feedback from unsuccessful attempts may go to the chosen provider. Account usage and provider logging apply. Unselected notebook messages stay out of the request. The generated code runs offline in the selected sandbox for at most 20 seconds per run.
 4. Studio retries malformed outputs and execution errors within the approved limits. It retains valid measurements that miss a threshold. A fresh replay checks the selected script. Inspect the attempt history, script, output and hashes before accepting a claim. Keep Studio open during execution. Stopping or timing out may leave no completed record.
 5. Use **Add to notebook** to link a completed experiment. The local encrypted record includes the attempt history. File exports are unencrypted.
+
+## Scientific Python and Apple GPU
+
+In **Experiments → Autonomous experiment**, choose **Scientific Python** or **Apple GPU · Metal** under **Local runtime**. For a saved result, choose **Follow-up experiment**, change the agent or runtime and select the artifacts to share. Selecting the same filename as a previous output is fine. Inputs and outputs live in different directories.
+
+### Scientific Python
+
+Start local Docker and pull the base image listed below. From the repository root run this command to prepare NumPy, pandas, SciPy and the optional mpmath example.
+
+```sh
+python3 scripts/setup_science.py --extra scripts/science-extra.example.json
+```
+
+Without `--extra`, setup installs only the base scientific package set. To add your own packages, provide a JSON object mapping normalized distribution names to exact versions and SHA-256 hashes of reviewed Linux CPython 3.12 wheels for the local Docker architecture. Include transitive dependencies. The example file shows the format. No source builds or arbitrary package URLs are accepted. Setup downloads the wheels from PyPI, verifies hashes and installs them in a network-disabled container. Inspect package provenance before approving a lock. Hashes identify bytes and cannot establish that a package is trustworthy.
+
+Setup replaces the active profile on this Mac. Jobs run with one CPU, 1 GiB RAM and no network or host mounts. The profile records the Docker image ID, wheels and versions. Exact replay rejects an image change. A new verification plan can compare a different environment. During autonomous planning the selected provider receives package names and versions along with the selected inputs.
+
+### Apple GPU · Metal
+
+Choose the Metal program type for a local operation or let an agent propose it. This example multiplies two flat, row-major matrices with dimensions 2×2 and 2×1.
+
+```json
+{"operation":"matmul","shape":[2,2,1],"a":[1,1,1,-1],"b":[10,7]}
+```
+
+The result array is `[17,3]`. Use `add`, `subtract` or `multiply` for equally sized vectors without a shape. Each number can also be a reference such as `{"file":"measurements.json","path":["rows",0,1]}` into an attached JSON input. The GPU helper accepts only these operations. It cannot load user shaders or Python. A compatible Apple Metal device is required. There is no CPU fallback.
+
+Studio uses Float32, caps each matrix dimension at 512, and accepts up to 1,500 output numbers within the 32,000-byte artifact budget. The JSON receipt records the device, operation, precision and GPU timing. Timing varies across replays. Compare the numeric outputs and verify precision is suitable for the research. Frameworks such as CUDA or PyTorch and general GPU training jobs are outside this runtime.
 
 ## Request a live review on another machine
 
@@ -131,7 +159,7 @@ Choose **Prepare experiment** under a note, agent reply or local task result con
 
 ### Docker setup for single runs
 
-**Run in sandbox** uses Docker directly. Start local Docker and prepare the pinned Python image once.
+Python scripts requiring the Docker runtime need the pinned base image. Start local Docker and prepare the pinned Python image once.
 
 ```sh
 docker pull python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
@@ -155,4 +183,4 @@ Example import package with one input file
 
 Use flat filenames and at most 20 files including the script, 64,000 characters per file and 128,000 combined. A run saves code, inputs, logs, runtime identity and captured results in the encrypted local notebook. **Add to notebook** inserts a reference and artifact hashes. **Replay exact run** checks the saved image, exit status, logs and artifacts. A failed script can fail identically. Review the operation and data independently before accepting a finding.
 
-**Export run** saves an unencrypted JSON file including input contents. Reimporting loads the code and inputs for review. For data-heavy experiments using custom dependencies or local models, a separate runner is still required. A scoring package can check that runner's evidence in Studio without regenerating it.
+**Export run** saves an unencrypted JSON file including input contents. Reimporting loads the code and inputs for review. Large data pipelines, arbitrary GPU programs and model training still require a separate runner. A scoring package can check that runner's evidence in Studio without regenerating it.

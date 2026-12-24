@@ -39,8 +39,23 @@ async function test() {
   for (const code of ["import pandas as pd", "import math, numpy as np", "from sklearn.metrics import f1_score",
                       "import csv; from torch import nn", "try: import pandas"]) {
     assert(route(job(code)).blocked);
-    await assert.rejects(run(job(code),handlers),/separate environment/);
+    await assert.rejects(run(job(code),handlers),/Scientific Python/);
   }
+  const profiles={science:{image_id:"sha256:demo",packages:{numpy:"2.0",pandas:"2.1","scikit-learn":"1.5",custom_arrays:"1.3"}},
+      metal:{device:"Test device"}};
+  for (const content of ["import numpy as np", "from pandas import DataFrame", "import sklearn", "import custom_arrays"]) {
+    assert.equal(route(job(content),profiles).runtime,"science");
+    const out=await run(job(content),{...handlers,profiles,execute:s=>{assert.equal(s.runtime,"science");return receipt;}});
+    assert.equal(out.runs,2);
+  }
+  assert(route(job("import scipy"),profiles).blocked);
+  const operation={entrypoint:"operation.json",files:[{name:"operation.json",content:JSON.stringify({operation:"add",a:[1],b:[2]})}]};
+  assert(route(operation).blocked);
+  assert.equal(route(operation,profiles).runtime,"metal");
+  assert.deepEqual(plan(operation)[1].outputs,["result.json"]);
+  await run(operation,{...handlers,profiles,execute:s=>{assert.equal(s.runtime,"metal");return receipt;}});
+  await assert.rejects(run({...operation,runtime:"docker"},{...handlers,profiles}),/Metal requires/);
+  await assert.rejects(run({...job("print(1)"),runtime:"metal"},{...handlers,profiles}),/Metal requires/);
   const helper=job("import helper");
   helper.files.push({name:"helper.py",content:"import helper, pandas"});
   assert(route(helper).blocked);
