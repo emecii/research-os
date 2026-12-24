@@ -1,3 +1,4 @@
+struct ActivationNeeded: Error {}
 struct LoginExpired: LocalizedError { var errorDescription: String? { "Your lab login expired. Connect again." } }
 import Foundation
 import CryptoKit
@@ -170,6 +171,7 @@ extension StudioSync {
     }
     let (data,response) = try await session.data(for:r)
     guard let status = (response as? HTTPURLResponse)?.statusCode else { throw StudioFailure("No login response.") }
+    if status == 428 && key == nil { throw ActivationNeeded() }
     if status == 429 { throw StudioFailure("Too many login attempts. Wait a few minutes and retry.") }
     guard (200...204).contains(status) else {
       if key != nil { throw StudioFailure("Check your invitation and use the latest sign-in email.") }
@@ -201,7 +203,7 @@ extension StudioSync {
     let result = try await json(service.0 + "/auth/v1/token?grant_type=pkce",["auth_code":code,
       "code_verifier":verifier],key:service.1)
     guard let access = result["access_token"] as? String else { throw StudioFailure("Invalid sign-in link.") }
-    return try await issue(access:access)
+    return access
   }
   func sendCode(_ service:(String,String),_ email:String) async throws {
     _ = try await json(service.0 + "/auth/v1/otp",["email":email,"create_user":false],key:service.1)
@@ -209,7 +211,7 @@ extension StudioSync {
   func exchange(_ service:(String,String),_ email:String,_ code:String) async throws -> String {
     let result = try await json(service.0 + "/auth/v1/verify",["email":email,"token":code,"type":"email"],key:service.1)
     guard let access = result["access_token"] as? String else { throw StudioFailure("Invalid email code.") }
-    return try await issue(access:access)
+    return access
   }
   func issue(access:String? = nil, personal:String? = nil) async throws -> String {
     let data = try await json(origin + "/api/managed/" + (access == nil ? "session" : "exchange"),

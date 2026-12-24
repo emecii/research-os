@@ -45,7 +45,7 @@ class ManagedAuth(unittest.TestCase):
 
     def exchange(self, **changes):
         with patch.object(auth, "_user", return_value=dict(self.identity, **changes)):
-            return self.call("managed/exchange", {"access_token": "fixture"})["token"]
+            return self.call("managed/exchange", {"access_token": "fixture"}, self.lead)["token"]
 
     def test_config_only_exposes_valid_public_settings(self):
         self.assertEqual(self.call("managed"), dict(url=URL, publishableKey=KEY, enabled=True))
@@ -76,7 +76,7 @@ class ManagedAuth(unittest.TestCase):
             for bad in ({}, {"access_token":"a\nb"}, {"access_token":"fixture", "member":1}):
                 self.denied(400, self.call, "managed/exchange", bad)
             request.assert_not_called()
-            token = self.call("managed/exchange", {"access_token":"access.fixture"})["token"]
+            token = self.call("managed/exchange", {"access_token":"access.fixture"}, self.lead)["token"]
             self.assertRegex(token, "^" + auth.TOKEN + "$")
             self.assertEqual(self.call("publications/identity", token=token)["member"], 1)
             req = request.call_args.args[0]
@@ -135,6 +135,27 @@ class ManagedAuth(unittest.TestCase):
         access.revoke(self.db, 1)
         self.denied(401, self.call, "problems", None, session)
         self.denied(403, self.exchange)
+
+    def test_email_activation_requires_matching_personal_token_and_resets_on_rotation(self):
+        auth.enroll(self.db, 1, EMAIL)
+        args = ("managed/exchange", {"access_token": "fixture"})
+        with patch.object(auth, "_user", return_value=self.identity):
+            self.denied(428, self.call, *args)
+            scoped = self.call("managed/session", {}, self.lead)["token"]
+            other = access.issue(self.db, "pilot", "Peer", "researcher")
+            for invalid in (self.worker, other, scoped):
+                self.denied(403, self.call, *args, invalid)
+            with access.transaction(self.db) as db:
+                self.assertIsNone(db.execute("SELECT subject FROM managed_invites").fetchone()[0])
+            self.call(*args, self.lead)
+            self.call(*args)
+            new = access.rotate_member(self.db, 1)
+            self.denied(428, self.call, *args)
+            self.denied(403, self.call, *args, self.lead)
+            self.call(*args, new)
+            auth.enroll(self.db, 1, None)
+            auth.enroll(self.db, 1, EMAIL)
+            self.denied(428, self.call, *args)
 
     def test_session_lifetime_and_storage(self):
         with patch.dict(os.environ, RESEARCH_OS_STUDIO_SESSION_DAYS="2"):

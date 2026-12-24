@@ -25,7 +25,29 @@ REFRESH = secrets.token_urlsafe(32)
 OTP = "01234567"
 
 
-def check(browser, lab, board):
+def activate(page, personal, wrong=None):
+    field = page.locator("#activation-token")
+    expect(field).to_be_visible()
+    expect(field).to_have_attribute("type", "password")
+    expect(field).to_have_attribute("required", "")
+    if wrong:
+        field.fill(wrong)
+        with page.expect_response("**/api/managed/exchange") as attempt:
+            page.click("#activation-submit")
+        assert attempt.value.status == 403
+        expect(field).to_have_value("")
+        expect(page.locator("#email-hint")).to_contain_text("does not match")
+    field.fill(personal)
+    with page.expect_request("**/api/managed/exchange") as retry:
+        field.press("Enter")
+    assert retry.value.headers["authorization"] == "Bearer " + personal
+    assert retry.value.post_data_json == {"access_token":RAW}
+    expect(field).to_have_count(0)
+    stored = page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href,document.cookie])")
+    assert personal not in stored and RAW not in stored
+
+
+def check(browser, lab, board, personal, wrong):
     page = browser.new_page(viewport={"width":375,"height":810})
     page.set_default_timeout(5000)
     errors, requests, revoked = [], [], []
@@ -54,7 +76,8 @@ def check(browser, lab, board):
             return r.fulfill(json=dict(access_token=RAW, refresh_token=REFRESH), headers=headers)
         assert req.url.startswith(lab + "/")
         if path == "/api/managed/exchange":
-            assert not authorization and req.post_data_json == {"access_token":RAW}
+            assert req.post_data_json == {"access_token":RAW}
+            assert authorization in (None,"Bearer "+personal,"Bearer "+wrong)
         if path in ("/api/managed/logout","/api/dashboard/login","/api/problems"):
             assert authorization.startswith("Bearer ros_studio_")
         if path in ("/api/dashboard","/api/dashboard/logout"):
@@ -85,6 +108,19 @@ def check(browser, lab, board):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.fill("#lab-otp",OTP)
     page.click("#email-submit")
+    if not board:
+        # Cancel the first binding and prove neither credential remains in the UI.
+        page.fill("#activation-token",personal)
+        page.click("#activation-cancel")
+        expect(page.locator("#activation-token")).to_have_count(0)
+        expect(page.locator("#lab-email")).to_have_value("")
+        expect(page.locator("#token")).to_be_visible()
+        assert not revoked and "/api/dashboard/login" not in requests
+        page.fill("#lab-email",ADDRESS)
+        page.click("#email-submit")
+        page.fill("#lab-otp",OTP)
+        page.click("#email-submit")
+        activate(page, personal, wrong)
     expect(page.locator("#identity")).to_have_text("Invited member")
     expect(page.locator("#welcome")).not_to_be_visible()
     expect(page.locator("#lab-email")).to_have_value("")
@@ -111,7 +147,7 @@ def check(browser, lab, board):
     page.close()
 
 
-def check_magic(browser, lab, board):
+def check_magic(browser, lab, board, personal):
     context = browser.new_context()
     errors, verifiers, challenges = [], [], []
     destination = lab + ("/problems.html" if board else "/dashboard.html")
@@ -163,6 +199,9 @@ def check_magic(browser, lab, board):
         receiver = context.new_page()
         receiver.goto(destination + "?code=" + auth_code)
         expect(receiver.locator("#email-hint")).to_contain_text("Return to your original")
+        expect(receiver.locator("#activation-token")).to_have_count(0)
+        activate(page, personal)
+        expect(receiver.locator("#email-hint")).to_contain_text("Signed in.")
         assert receiver.url == destination
         assert receiver.evaluate("JSON.stringify([sessionStorage,localStorage])") == "[{},{}]"
     else:
@@ -194,20 +233,25 @@ if __name__ == "__main__":
             patch.dict(os.environ,RESEARCH_OS_SUPABASE_URL=AUTH,RESEARCH_OS_SUPABASE_KEY=PUBLISHABLE,RESEARCH_OS_MAGIC_LINK="0"), \
             patch.object(managed_auth,"_user",user):
         db = folder + "/lab.db"
-        issue(db,"lab","Invited member","researcher")
+        personal = issue(db,"lab","Invited member","researcher")
         with sqlite3.connect(db) as conn:
             member = conn.execute("SELECT id FROM credentials").fetchone()[0]
         conn.close()
+        wrong = issue(db,"lab","Other member","researcher")
         managed_auth.enroll(db,member,ADDRESS)
         with make_server(0,db,True) as srv:
             threading.Thread(target=srv.serve_forever,daemon=True).start()
             browser = pw.chromium.launch(channel="chrome")
             try:
                 for board in (False,True):
-                    check(browser, f"http://127.0.0.1:{srv.server_port}", board)
+                    check(browser, f"http://127.0.0.1:{srv.server_port}", board, personal, wrong)
                 with patch.dict(os.environ,RESEARCH_OS_MAGIC_LINK="1"):
                     for board in (False,True):
-                        check_magic(browser, f"http://127.0.0.1:{srv.server_port}", board)
+                        if board:
+                            with sqlite3.connect(db) as conn:
+                                conn.execute("DELETE FROM managed_activation WHERE member=?", (member,))
+                            conn.close()
+                        check_magic(browser, f"http://127.0.0.1:{srv.server_port}", board, personal)
             finally:
                 browser.close()
                 srv.shutdown()

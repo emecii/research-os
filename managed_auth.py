@@ -37,6 +37,8 @@ def _schema(db):
     check_mode(db, True)
     db.execute("""CREATE TABLE IF NOT EXISTS managed_invites(
         member INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, subject TEXT UNIQUE)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS managed_activation(
+        member INTEGER PRIMARY KEY, credential BLOB NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS studio_sessions(
         digest BLOB PRIMARY KEY, member INTEGER NOT NULL, credential BLOB NOT NULL,
         subject TEXT, expires REAL NOT NULL)""")
@@ -63,6 +65,7 @@ def enroll(path, member, email):
     with transaction(path) as db:
         _schema(db)
         if email is None:
+            db.execute("DELETE FROM managed_activation WHERE member=?", (member,))
             db.execute("DELETE FROM managed_invites WHERE member=?", (member,))
             db.execute("DELETE FROM studio_sessions WHERE member=? AND subject IS NOT NULL", (member,))
             return
@@ -141,7 +144,8 @@ def member(db, token, now):
         WHERE s.digest=? AND s.expires>? AND c.expires>? AND c.revoked IS NULL
         AND c.role IN ('lead','researcher')
         AND NOT EXISTS(SELECT 1 FROM agent_keys WHERE id=c.id)
-        AND (s.subject IS NULL OR (s.subject=m.subject AND instr(s.subject,?)=1))""",
+        AND (s.subject IS NULL OR (s.subject=m.subject AND instr(s.subject,?)=1
+            AND EXISTS(SELECT 1 FROM managed_activation WHERE member=c.id AND credential=c.digest)))""",
         (digest(token), now, now, settings[0]+"#" if settings else None)).fetchone()
 
 
@@ -168,6 +172,19 @@ def dispatch(path, route, data, authorization, shared):
                 row = None
             if not row:
                 raise Problem(403, "Ask your lab administrator to invite this account")
+            # A valid provider identity alone cannot activate an invitation.
+            # Raising rolls back the pending subject pin in this transaction.
+            current, _ = _credential(db, row[0], time.time())
+            active = db.execute("SELECT 1 FROM managed_activation WHERE member=? AND credential=?",
+                                (row[0], current)).fetchone()
+            if not active or authorization:
+                if not authorization:
+                    raise Problem(428, "Enter your personal lab token to activate this invitation")
+                scheme, _, key = authorization.partition(" ")
+                if (scheme.lower() != "bearer" or not re.fullmatch(r"ros_[A-Za-z0-9_-]{43}", key)
+                        or not secrets.compare_digest(digest(key), current)):
+                    raise Problem(403, "Use the personal lab token for this membership")
+                db.execute("INSERT OR REPLACE INTO managed_activation VALUES (?,?)", (row[0], current))
             return _issue(db, row[0], subject)
     if shared and route == BASE + "/logout" and data == {}:
         scheme, _, token = (authorization or "").partition(" ")

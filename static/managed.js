@@ -102,7 +102,80 @@ window.labEmail = (() => {
         if (!checking) { clear(); fail(expired); }
       }, state.until-Date.now());
     }
-    async function attempt(authCode, state) {
+    // A new invitation (or rotated membership) requires a one-time proof of
+    // possession. Never include a personal credential in provider requests.
+    let cancelActivation;
+    function activate(access) {
+      return new Promise((resolve,reject) => {
+        const input = document.createElement("input");
+        Object.assign(input,{id:"activation-token",type:"password",required:true,maxLength:128});
+        input.autocomplete = "off";
+        const label = document.createElement("label");
+        label.append("Personal lab token",input);
+        const activate = document.createElement("button"), cancel = document.createElement("button");
+        Object.assign(activate,{id:"activation-submit",type:"submit",className:"primary",textContent:"Activate email sign-in"});
+        Object.assign(cancel,{id:"activation-cancel",type:"button",textContent:"Cancel"});
+        const previous = form.onsubmit;
+        const hidden = [...$("welcome").querySelectorAll("form:not(#email-login),#google,.email-divider,#email-change,#email-submit,#code-field")].filter(el=>!el.hidden);
+        for (const el of hidden) el.hidden = true;
+        hint.textContent = "Confirm your lab membership once. Your token is sent only to Research OS.";
+        submit.before(label,activate,cancel);
+        input.focus();
+        let finished = false;
+        const timeout = setTimeout(() => finish(null,Error("expired")),300000);
+        function finish(result,error) {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timeout);
+          cancelActivation = null;
+          input.value = "";
+          label.remove();
+          activate.remove();
+          cancel.remove();
+          for (const el of hidden) el.hidden = false;
+          form.onsubmit = previous;
+          if (error) reject(error);
+          else resolve(result);
+        }
+        cancelActivation = () => finish(null);
+        cancel.onclick = cancelActivation;
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (finished || activate.disabled) return;
+          const credential = input.value.trim();
+          input.value = "";
+          if (!/^ros_[A-Za-z0-9_-]{43}$/.test(credential)) {
+            fail("Enter the personal token from your lab invitation.");
+            input.focus();
+            return;
+          }
+          input.disabled = activate.disabled = cancel.disabled = true;
+          hint.classList.remove("failed");
+          hint.textContent = "Confirming membership…";
+          try {
+            const result = await exchange(access,credential);
+            if (finished) { await revoke(result.token).catch(()=>{}); return; }
+            finish(result);
+          } catch (err) {
+            if (finished) return;
+            if (err.status !== 403 && err.status !== 428) return finish(null,err);
+            input.disabled = activate.disabled = cancel.disabled = false;
+            fail("This token does not match the invitation. Check your current personal lab token.");
+            input.focus();
+          }
+        };
+      });
+    }
+    async function exchange(access, credential) {
+      const res = await fetch("/api/managed/exchange",{
+        method:"POST", cache:"no-store", credentials:"omit", redirect:"error", referrerPolicy:"no-referrer",
+        headers:{"Content-Type":"application/json",...(credential?{Authorization:"Bearer "+credential}:{})},
+        body:JSON.stringify({access_token:access})
+      });
+      if (!res.ok) throw Object.assign(Error(),{status:res.status});
+      return res.json();
+    }
+    async function attempt(authCode, state, onActivation) {
       if (checking || submit.disabled) return false;
       checking = true;
       const version = generation;
@@ -142,7 +215,14 @@ window.labEmail = (() => {
         if (version !== generation) return false;
         if (!provider.access_token) throw Error();
         exchanging = true;
-        const result = await send("/api/managed/exchange",{access_token:provider.access_token});
+        let result;
+        try { result = await exchange(provider.access_token); }
+        catch (err) {
+          if (err.status !== 428 || version !== generation) throw err;
+          onActivation?.();
+          result = await activate(provider.access_token);
+          if (!result) { clear(); return false; }
+        }
         if (!/^ros_studio_[A-Za-z0-9_-]{43}$/.test(result.token)) throw Error();
         if (version !== generation) { await revoke(result.token); return false; }
         await consume(result.token);
@@ -171,6 +251,7 @@ window.labEmail = (() => {
     };
     window.addEventListener("pagehide", () => {
       generation++;
+      cancelActivation?.();
       cancelRelay();
       code.value = email.value = "";
       clearTimeout(timer);
@@ -192,7 +273,7 @@ window.labEmail = (() => {
       const reply = {destination,request:data.request,id:waiting.id};
       if (data.kind === "offer") channel.postMessage({...reply,kind:"ready"});
       if (data.kind === "deliver" && data.id === waiting.id && validCode(data.code)) {
-        const ok = await attempt(data.code,waiting);
+        const ok = await attempt(data.code,waiting,() => channel.postMessage({...reply,kind:"activate"}));
         try { channel.postMessage({...reply,kind:ok?"success":"failed"}); } catch { /* Tab closed. */ }
       }
     };
@@ -216,6 +297,9 @@ window.labEmail = (() => {
             target = data.id;
             channel.postMessage({kind:"deliver",destination,request,id:target,code:callback});
             callback = null;
+          } else if (target === data.id && data.kind==="activate") {
+            clearTimeout(timeout);
+            hint.textContent = "Return to your original Research OS tab to confirm your membership. You can close this tab.";
           } else if (target === data.id && ["success","failed"].includes(data.kind)) {
             cancelRelay();
             if (data.kind === "success") hint.textContent = "Signed in. Return to your original Research OS tab. You can close this tab.";

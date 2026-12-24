@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.15.1
+# Research OS for Mac · 0.15.2
 
 ## On this Mac
 

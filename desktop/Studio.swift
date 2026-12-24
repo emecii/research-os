@@ -213,16 +213,24 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     let token:String
     if let service = try await sync.service(),
        let email = try prompt("Sign in to your lab","We’ll send a sign-in email through Supabase. Your research stays on this Mac until you choose to share it.","Invited email","Send email",secret:false,alternate:true) {
+      let access:String
       if sync.magicLink {
         let verifier = try await sync.sendLink(service,email)
         guard let code = try prompt("Check your email","Open the link sent to \(email) and choose Open Research Studio. You can also paste the sign-in code from that page here.","Sign-in code","Sign in",receive:true)
           else { throw StudioFailure("Sign-in cancelled.") }
-        token = try await sync.redeem(service,code,verifier)
+        access = try await sync.redeem(service,code,verifier)
       } else {
         try await sync.sendCode(service,email)
         guard let code = try prompt("Check your email","Enter the code sent to \(email).","Email code","Sign in")
           else { throw StudioFailure("Sign-in cancelled.") }
-        token = try await sync.exchange(service,email,code)
+        access = try await sync.exchange(service,email,code)
+      }
+      do { token = try await sync.issue(access:access) }
+      catch is ActivationNeeded {
+        guard let key = try prompt("Activate your lab invitation","Enter the personal lab token for this email. Only the lab server receives the token. Repeat this step if your token changes.","Personal lab token","Activate"),
+          key.range(of:#"\Aros_[A-Za-z0-9_-]{43}\z"#,options:.regularExpression) != nil
+        else { throw StudioFailure("Enter your personal lab token.") }
+        token = try await sync.issue(access:access,personal:key)
       }
     } else {
       guard let key = try prompt("Connect to your lab","Use your personal access code for \(origin). Studio only saves an expiring session in Keychain.","Personal lab code","Sign in"),
