@@ -16,7 +16,11 @@ Only posting, looking up a member or opening the inbox requires a lab connection
 
 In Studio, choose **Import session → Continue** for Codex or Claude Code. You can also start a new conversation with either agent or [GitHub Copilot](acp.md). Choose **Delegate** on a specific reply or from the header.
 
-The header prefers the most recent structured plan. Numbered Markdown headings such as `## Task 1 — Audit measurements` keep nested lists, tables and code with the right task. Add a **Depends on** line with earlier task numbers or “none” and a **Success criteria** line. For an unstructured reply, use **Plan with** to spend one provider turn proposing three tasks, or edit a single brief directly.
+The header uses the latest assistant reply. Choose **Delegate** on an earlier reply to use that version. Studio looks locally for numbered tasks, a task table, action lists under next steps, or numbered milestones. When a reply includes both an execution checklist and a roadmap, **Use tasks from** switches between them. Only the visible set is submitted. Your edits survive switching sets while the dialog stays open.
+
+Studio recognizes direct references to earlier task titles and phrases such as “above three”. Expand a row marked **Check dependency** to select a prerequisite or explicitly clear it. Without a recognizable plan, a single draft starts unchecked.
+
+Numbered Markdown headings such as `## Task 1 — Audit measurements` keep nested lists, tables and code with the right task. Add a **Depends on** line with earlier task numbers or “none” and a **Success criteria** line. For an unstructured reply, use **Plan with** to spend one provider turn proposing three tasks, or edit a single brief directly.
 
 Uncheck **Shared context** to omit the checkpoint without losing your edits. If included, review the shared checkpoint. Remove private or unnecessary material. Add another agent’s checkpoint only when appropriate. Expand each task to set a contributor, agent, minutes, prerequisites and measurable criteria. Check that each recipient has the data they need. The same shared text goes to every included task. Use separate posts for different disclosure scopes.
 

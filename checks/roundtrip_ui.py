@@ -213,6 +213,88 @@ def local_routes(browser, url, db):
     prof.ctx.close()
 
 
+def extract_plan(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "extract", "Professor", "lead"), professor=True)
+    p = prof.page
+    roadmap = """## 1. Where we are
+Status only.
+
+## 2. Actionable research roadmap
+### Milestone 1 — Validate existing findings
+- [x] Finished annotation
+- [ ] Review agreement
+
+### Milestone 2 — Build and test our intervention
+| Variant | Description |
+|---|---|
+| A | Baseline |
+| B | Alternative |
+
+### Milestone 3 — Run held-out experiments
+- [ ] Freeze protocol
+
+### Milestone 4 — Explore extensions
+- [ ] Evaluate options
+
+## 3. Potential paper strategy
+Private strategy.
+"""
+    checklist = """## 4. Immediate execution checklist
+I would prioritize five engineering tasks.
+
+| Priority | Task | Dependency |
+| --- | --- | --- |
+| P0 | Build scoring tool | None |
+| P0 | Build identical-state replay infrastructure | None |
+| P0 | Implement variants | Replay infrastructure |
+| P1 | Run development tests | Above three |
+| P1 | Freeze held-out evaluation protocol | Development results. |
+
+Human annotation can proceed in parallel.
+"""
+    messages = prof.vault["state"]["sessions"][0]["messages"]
+    messages.append(dict(messages[-1], id=str(uuid4()), text=roadmap + checklist))
+    p.reload()
+    p.click("#delegate")
+    cards = p.locator(".task-card")
+    expect(cards).to_have_count(5)
+    expect(cards.first).to_contain_text("Build scoring tool")
+    cards.first.locator(".destination select").select_option("member")
+    p.get_by_label("Use tasks from").select_option("1")
+    expect(cards).to_have_count(4)
+    expect(cards.first).to_contain_text("Validate existing findings")
+    p.get_by_label("Use tasks from").select_option("0")
+    expect(cards.first.locator(".destination select")).to_have_value("member")
+    cards.first.locator(".destination select").select_option("local")
+    expect(cards.nth(2)).to_contain_text("After 2")
+    expect(cards.nth(3)).to_contain_text("After 1, 2, 3")
+    expect(cards.last).to_contain_text("Check dependency")
+    assert all("Private strategy" not in b for b in cards.locator("textarea").evaluate_all("xs=>xs.map(x=>x.value)"))
+    prof.control("Run locally")
+    expect(p.locator("#problem")).to_contain_text("Select the prerequisite")
+    cards.last.get_by_label("Wait for Run development tests").check()
+    expect(cards.last.locator("summary")).to_contain_text("After 4")
+    assert not prof.calls_for("localTask") and not prof.calls_for("delegations") and not prof.calls_for("native")
+    plan = lambda raw: p.evaluate("raw=>studioPlan(raw)", raw)
+    milestones = plan(roadmap)["parts"]
+    assert len(milestones) == 4 and "Finished annotation" not in milestones[0]
+    assert "Alternative" in milestones[1] and "Private strategy" not in milestones[-1]
+    assert len(plan("## Next steps\n- [x] Build prototype\n- Run pilot\n- Verify results")["parts"]) == 2
+    assert not plan("## Papers\n- A study\n- B study")["structured"]
+    assert not plan("## Next steps\n- Neural networks\n- Decision trees")["structured"]
+    assert not plan("A single conclusion.")["structured"]
+    assert len(plan("\n".join(f"## Task {i} — Review {i}\n- A\n- B" for i in range(1,6)))["parts"]) == 5
+    p.select_option("#route-all", "member")
+    p.get_by_label("Use tasks from").select_option("1")
+    p.get_by_label("Use tasks from").select_option("0")
+    prof.control("Post tasks")
+    expect(p.locator(".inbox-card")).to_have_count(5)
+    posted = prof.api()["tasks"]
+    assert len(posted) == 5 and "Validate existing findings" not in json.dumps(posted)
+    assert not prof.calls_for("localTask") and not prof.errors, prof.errors
+    prof.ctx.close()
+
+
 def mixed_routes(browser, url, db):
     prof = Client(browser, url, db, issue(db, "mixed", "Professor", "lead"), professor=True)
     student = Client(browser, url, db, issue(db, "mixed", "Reviewer", "researcher"))
@@ -278,6 +360,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    extract_plan(browser, url, folder / "extract.db")
     mixed_routes(browser, url, folder / "mixed.db")
     local_routes(browser, url, folder / "routes.db")
     db = folder / "board.db"

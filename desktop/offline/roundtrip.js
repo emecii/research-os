@@ -1,6 +1,82 @@
 "use strict";
 // This module runs only in Studio's bundled, network-disabled web view.
 // Local IDs and the mapping back to a notebook never go to the lab.
+// Studio only. Choose one level of a plan, never a union of a roadmap and its checklist.
+function studioPlan(raw,roadmapOnly=false) {
+  const explicit=taskExcerpts(raw);
+  if (!roadmapOnly && explicit.structured) return {...explicit,origin:"Numbered tasks"};
+  const lines=raw.replace(/\r\n?/g,"\n").split("\n");
+  const tokens=window.markdownit({maxNesting:24}).parse(raw,{});
+  const clean=s=>s.replace(/\*\*|__/g,"").trim();
+  const headings=tokens.flatMap((t,i)=>t.type==="heading_open" && !t.level ?
+    [{title:clean(tokens[i+1].content),start:t.map[0],body:t.map[1],level:Number(t.tag.slice(1))}]:[]);
+  const sectionEnd=h=>headings.find(n=>n.start>h.start && n.level<=h.level)?.start ?? lines.length;
+  const action=/\b(?:action items|next (?:actions|steps)|execution (?:plan|checklist)|to-do|tasks to delegate)\b|下一步|待办|执行清单/i;
+  const completed=/^\s*(?:[-+*]|\d+[.)])?\s*\[[xX]\]/;
+  const pack=(parts,origin,meta=[])=>({parts:parts.map((p,i)=>"Task "+(i+1)+" — "+p),structured:true,origin,meta});
+  // Parse table cells through Markdown so escaped pipes and code spans stay intact.
+  for (let i=roadmapOnly?-1:tokens.length-1;i>=0;i--) {
+    if (tokens[i].type!=="table_open" || tokens[i].level) continue;
+    const rows=[];
+    for (let j=i+1;j<tokens.length && tokens[j].type!=="table_close";j++) {
+      if (tokens[j].type==="tr_open") rows.push([]);
+      if (tokens[j].type==="inline") rows.at(-1).push(clean(tokens[j].content));
+    }
+    const headers=rows.shift();
+    const column=re=>headers.findIndex(h=>re.test(h));
+    const task=column(/^(?:task|action(?: item)?|work item|engineering task|任务|行动项)$/i);
+    if (task<0) continue;
+    const dep=column(/^(?:depends on|dependenc(?:y|ies)|prerequisites?|blocked by|依赖)$/i);
+    const priority=column(/^(?:priority|优先级)$/i);
+    const status=column(/^(?:status|状态)$/i);
+    const scope=headings.findLast(h=>h.start<tokens[i].map[0]);
+    if (priority<0 && dep<0 && !action.test(scope?.title)) continue;
+    const meta=[],parts=[];
+    for (const row of rows) {
+      if (!row[task] || completed.test(row[task]) || /^(done|completed?|cancelled|已完成)$/i.test(row[status])) continue;
+      const title=row[task].replace(/^\[ \]\s*/,"");
+      const body=row.map((v,k)=>v && ![task,dep,priority,status].includes(k)?headers[k]+": "+v:"").filter(Boolean);
+      parts.push([title,...body].join("\n"));
+      meta.push({title,priority:row[priority],dependency:row[dep]});
+    }
+    return pack(parts,scope && action.test(scope.title)?scope.title:"Task table",meta);
+  }
+  const next=headings.findLast(h=>action.test(h.title));
+  if (next && !roadmapOnly) {
+    const items=tokens.filter(t=>t.type==="list_item_open" && t.level===1 && t.map[0]>=next.body && t.map[0]<sectionEnd(next));
+    const parts=items.map(t=>lines.slice(...t.map).join("\n").trim().replace(/^(?:[-+*]|\d+[.)])\s+/,""))
+      .filter(x=>!completed.test(x)).map(x=>x.replace(/^\[ \]\s*/,""));
+    if (items.length && parts.every(x=>/^(?:build|test|run|collect|measure|check|implement|review|compare|audit|verify|draft|analyze|analyse|prepare|reproduce|evaluate|write|freeze|calculate|validate)\b|^(?:整理|验证|运行|编写|检查|分析|收集)/i.test(clean(x))))
+      return pack(parts,next.title);
+  }
+  const groups=headings.filter(h=>/^(?:milestone|phase|workstream|里程碑)\s*#?\d+\s*[-—.:：]/i.test(h.title));
+  if (groups.length>=2 && groups.every(h=>h.level===groups[0].level)) {
+    const parts=[];
+    for (const h of groups) {
+      const body=lines.slice(h.body,sectionEnd(h));
+      const checks=body.filter(l=>/^\s*[-*+]\s+\[[ xX]\]/.test(l));
+      if (checks.length && checks.every(l=>completed.test(l))) continue;
+      const title=h.title.replace(/^\D+\d+\s*[-—.:：]\s*/,"");
+      parts.push([title,...body.filter(l=>!completed.test(l))].join("\n"));
+    }
+    return pack(parts,"Roadmap milestones");
+  }
+  return {parts:[raw],structured:false};
+}
+
+// Do not turn relative prose or row order into silent execution dependencies.
+function studioPrerequisites(meta,i) {
+  const ref=meta[i]?.dependency?.toLowerCase().replace(/\.$/,"").trim();
+  if (!ref || /^(none|n\/a|—|-|无)$/.test(ref)) return {};
+  const earlier=meta.slice(0,i);
+  const count=ref.match(/^(?:above|previous|preceding) (two|three|four|five|\d+)$/)?.[1];
+  if (count && (Number(count)||["","","two","three","four","five"].indexOf(count))===i)
+    return {edges:earlier.map((_,k)=>k)};
+  const matches=earlier.flatMap((t,k)=>t.title.toLowerCase().includes(ref) && ref.length>=5?[k]:[]);
+  if (matches.length===1) return {edges:matches};
+  return {unresolved:meta[i].dependency};
+}
+
 function studioRoundtrip(ui) {
   const {$,button,element,line,sheet,close,field,controls,explain,details,exclusive,call,changed,
     draw,current,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,library,busy} = ui;
@@ -24,13 +100,14 @@ function studioRoundtrip(ui) {
     group.append(box); parent.append(group); return box;
   }
   function sourceOf(s) {
-    return [...s.messages].reverse().find(m=>m.role==="assistant" && /^#{1,6}\s+(?:\*\*)?Task\s*#?\d+/im.test(m.text))
-      || [...s.messages].reverse().find(m=>m.role==="assistant") || s.messages.findLast(m=>m.recap);
+    return s.messages.findLast(m=>m.role==="assistant") || s.messages.findLast(m=>m.recap);
   }
-  function buildDrafts(s,source) {
+  function buildDrafts(s,source,roadmapOnly=false) {
     const raw=source?.text || (s.title==="Untitled research"?"":s.title);
-    const parsed=taskExcerpts(raw);
-    const parts=parsed.structured ? parsed.parts : [raw];
+    const parsed=studioPlan(raw,roadmapOnly);
+    const parts=parsed.parts;
+    if (!parts.length) return {drafts:[]};
+    if (roadmapOnly && parts.length>20) return {drafts:[]};
     if (parts.length>20) throw Error("Select a plan with at most 20 tasks.");
     const deps=readPlanDependencies(parts);
     const ids=parts.map(()=>uuid());
@@ -38,11 +115,12 @@ function studioRoundtrip(ui) {
       const lines=(deps?.clean?.[i]||part).split("\n");
       const title=parsed.structured ? lines.shift().replace(/^Task\s*#?\d+\s*[-—.:]?\s*/i,"") : raw?s.title:"";
       const match=lines.map(l=>l.replace(/\*\*/g,"")).find(l=>/^\s*(success criteria|deliverable)\s*:/i.test(l));
-      return {id:ids[i],title:text(title,300),description:text(lines.join("\n")||title,16000),
+      const inferred=studioPrerequisites(parsed.meta||[],i);
+      return {id:ids[i],priority:parsed.meta?.[i]?.priority,unresolved:inferred.unresolved,title:text(title,300),description:text(lines.join("\n")||title,16000),
         criteria:text(match?.replace(/^[^:]+:/,"") || "Provide a result, supporting evidence, limitations and unresolved questions.",2048),
-        dependsOn:(deps?.edges?.[i]||[]).map(j=>ids[j])};
+        dependsOn:(inferred.edges||deps?.edges?.[i]||[]).map(j=>ids[j])};
     });
-    return {drafts,warning:deps?.warning};
+    return {drafts,warning:deps?.warning,origin:parsed.origin};
   }
   // Drafts are entirely local. Only the two cloud routes ask the bridge for lab data.
   async function delegate(s,source=sourceOf(s)) {
@@ -51,7 +129,13 @@ function studioRoundtrip(ui) {
     explain("Preparing task briefs on this Mac…");
     await indexing.get(s.id);
     if (!$("sheet").open || current()!==s) return;
-    const {drafts,warning}=buildDrafts(s,source);
+    const primary=buildDrafts(s,source);
+    const {drafts,origin}=primary;
+    const plans=[primary];
+    if (origin && origin!=="Roadmap milestones" && /(?:milestone|phase|workstream|里程碑)\s*#?\d+/i.test(source?.text)) {
+      const roadmap=buildDrafts(s,source,true);
+      if (roadmap.origin && roadmap.drafts.length) plans.push(roadmap);
+    }
     $("fields").replaceChildren();
     const destinations=[["local","Local agent"],["member","Post to lab"],["agent","Remote agent"]];
     const header=element("div","","route-header");
@@ -59,13 +143,20 @@ function studioRoundtrip(ui) {
     header.append(count);
     const bulk=select(header,"Apply to selected",[["","Set destination…"],...destinations],"");
     bulk.id="route-all";
-    bulk.parentElement.hidden=drafts.length<2;
     const list=element("div","","route-list");
     const hint=element("p","","route-hint");
     hint.setAttribute("role","status");
     let data;
-    if (warning) explain(warning);
-    if (s.provider && !/^#{1,6}\s+(?:\*\*)?Task\s*#?\d+/im.test(source?.text||"")) {
+
+    if (!drafts.length) { explain("This checklist has no unfinished tasks."); return; }
+    let scope;
+    if (plans.length>1) {
+      scope=select($("fields"),"Use tasks from",plans.map((p,i)=>[String(i),p.origin+" ("+p.drafts.length+")"]),"0");
+    } else if (origin) explain("From "+origin);
+    else explain("No clear task list found. Edit a single brief below or choose a plan from a specific reply.");
+    const caution=element("p");
+    $("fields").append(caution);
+    if (s.provider && !origin) {
       $("fields").append(button("Plan with "+label[s.provider],async()=>{
         const objective="Use the research already in this conversation. Identify the next experiments, checks and synthesis for "+s.title;
         const answer=await nativeSend(s,researchPlanPrompt(objective,3),s.provider,false,"Plan the next three research tasks");
@@ -116,9 +207,9 @@ function studioRoundtrip(ui) {
     }
     const defaultAgent=[s.destination,s.provider].find(a=>agents.includes(a)) || "codex";
     const providers=agents.map(a=>[a,label[a]]);
-    const forms=drafts.map((draft,i)=>{
+    function makeForm(draft,i,drafts) {
       const item=element("div","","task-card");
-      const keep=element("input");keep.type="checkbox";keep.checked=true;
+      const keep=element("input");keep.type="checkbox";keep.checked=!!origin;
       const card=element("details");
       card.open=drafts.length===1;
       const summary=element("summary");
@@ -135,17 +226,29 @@ function studioRoundtrip(ui) {
       const assign=button("Choose a lab member…",async()=>{
         data=await exclusive(board);
         if (!data) return;
-        for (const f of forms) f.members();
+        for (const group of groups.values()) for (const f of group) f.members();
         who.focus();
       });
       who.parentElement.append(assign);
       const provider=select(row,"Agent",providers,defaultAgent);
       const budget=input(row,"Minutes","5",4);budget.type="number";budget.min=1;budget.max=5;
+      let override;
+      if (draft.unresolved) {
+        card.append(element("strong","Which task provides “"+draft.unresolved+"”?"));
+        override=element("input");override.type="checkbox";
+        const skip=element("label","","check");
+        skip.append(override,element("span","No prerequisite needed in this plan"));card.append(skip);
+      }
       const prior=drafts.filter(d=>d!==draft).map(d=>{
         const box=element("input");box.type="checkbox";box.checked=draft.dependsOn.includes(d.id);
         const l=element("label","","check");l.append(box,element("span","Wait for "+d.title));card.append(l);
         return [box,d.id];
       });
+      const unresolved=()=>draft.unresolved && !override.checked && !prior.some(([b])=>b.checked);
+      if (override) {
+        override.onchange=()=>{if (override.checked) for (const [box] of prior) box.checked=false;describe();totals();};
+        for (const [box] of prior) box.onchange=()=>{if (box.checked) override.checked=false;describe();totals();};
+      }
       const settings={local:[defaultAgent,"5"],member:["any","15"],agent:["any","15"]};
 
       function describe() {
@@ -156,13 +259,12 @@ function studioRoundtrip(ui) {
         item.classList.toggle("skipped",!keep.checked);
         const where=route==="member"?who.selectedOptions[0]?.text:route==="local"?"This Mac":"Lab runner";
         const waiting=prior.filter(([box])=>box.checked).map(([,id])=>drafts.findIndex(d=>d.id===id)+1);
-        destination.textContent=keep.checked ? [where,
-          provider.value==="any"?"Any agent":provider.selectedOptions[0]?.text,budget.value+" min",waiting.length && "After "+waiting.join(", ")].filter(Boolean).join(" · ") : "Skipped";
+        destination.textContent=keep.checked ? [draft.priority,where,
+          provider.value==="any"?"Any agent":provider.selectedOptions[0]?.text,budget.value+" min",unresolved()?"Check dependency":waiting.length && "After "+waiting.join(", ")].filter(Boolean).join(" · ") : "Skipped";
       }
       card.addEventListener("input",()=>{describe();totals();});
       keep.onchange=()=>{describe();totals();};
       picker.onchange=()=>{update(picker.value);totals();};
-      list.append(item);
       function members() {
         if (!data) return;
         for (const m of data.members) if (m.id!==data.me.id) who.add(new Option(m.name,m.id));
@@ -170,6 +272,7 @@ function studioRoundtrip(ui) {
         who.hidden=false;
       }
       who.hidden=true;
+      members();
       function update(next) {
         if (route) settings[route]=[provider.value,budget.value];
         route=picker.value=next;
@@ -185,13 +288,27 @@ function studioRoundtrip(ui) {
       }
       update("local");
       return {
-        keep,budget,picker,update,members,
+        keep,budget,picker,update,members,unresolved,card,item,
         read:()=>keep.checked ? {id:draft.id,title:title.value.trim(),description:description.value.trim(),context:context(),
           criteria:criteria.value.split("\n").map(x=>x.trim()).filter(Boolean),provider:provider.value,
           budget:Number(budget.value),assignee:route==="member"?Number(who.value)||null:null,target:route,
           dependsOn:prior.filter(([b])=>b.checked).map(([,id])=>id)} : null
       };
-    });
+    }
+    // Detach inactive rows so edits survive a scope change without entering the payload.
+    const groups=new Map();
+    let forms;
+    function showPlan() {
+      const key=Number(scope?.value || 0);
+      if (!groups.has(key)) groups.set(key,plans[key].drafts.map(makeForm));
+      forms=groups.get(key);
+      caution.hidden=!plans[key].warning;
+      caution.textContent=plans[key].warning||"";
+      list.replaceChildren(...forms.map(f=>f.item));
+      bulk.parentElement.hidden=forms.length<2;
+      totals();
+    }
+    if (scope) scope.onchange=showPlan;
     const summary=element("small","","route-total");
     function totals() {
       const selected=forms.filter(f=>f.keep.checked);
@@ -218,6 +335,12 @@ function studioRoundtrip(ui) {
       totals();
     };
     const submit=button("",async()=>{
+      const uncertain=forms.find(f=>f.keep.checked && f.unresolved());
+      if (uncertain) {
+        uncertain.card.open=true;
+        uncertain.card.querySelector("strong").scrollIntoView({block:"center"});
+        throw Error("Select the prerequisite or confirm that none is needed.");
+      }
       const tasks=forms.map(f=>f.read()).filter(Boolean);
       if (!tasks.length) throw Error("Select a task first.");
       for (const t of tasks) {
@@ -262,7 +385,7 @@ function studioRoundtrip(ui) {
       return runLocal(s,batch,posts.length);
     },"primary");
     controls(summary,submit);
-    totals();
+    showPlan();
   }
 
   function localPrompt(batch,task) {
