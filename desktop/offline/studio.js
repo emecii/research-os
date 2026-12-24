@@ -236,7 +236,7 @@
       block.append(top,renderResearchText(m.text));
       host.append(block);
     }
-    if (active?.id === s.id) {
+    if (active?.id === s.id && !active.local) {
       const progress = line(element("strong", label[active.harness]+" is working…"),
         button("Stop", async () => { await call("cancel"); }));
       host.append(progress);
@@ -805,7 +805,8 @@
   }
   const collaboration = studioRoundtrip({$,button,element,line,sheet,close,field,controls,explain,details,
     exclusive,call,changed,draw,current,entry,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,
-    library:()=>state, busy:()=>!!active});
+    library:()=>state, busy:()=>!!active,
+    localBusy:id=>{active=id?{id,local:true}:null;draw(false);}});
   $("retry").onclick = load;
   load();
 })();

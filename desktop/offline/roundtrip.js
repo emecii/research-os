@@ -463,45 +463,126 @@ function studioRoundtrip(ui) {
       task.title,task.description,batch.context,...inputs.map(t=>"Prerequisite · "+t.title+"\n"+t.answer),
       "Success criteria",...task.criteria].filter(Boolean).join("\n\n");
   }
+  let running;
+  const clock=ms=>{
+    const seconds=Math.max(0,Math.floor(ms/1000));
+    return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+  };
   async function runLocal(s,batch,posted=0) {
-    let stopping=false;
-    sheet("Local tasks");
-    const headline=element("strong");
-    headline.setAttribute("role","status");
-    const stop=button("Stop",async()=>{
-      stopping=true;stop.disabled=true;
-      headline.textContent="Stopping this run…";
-      await call("cancel");
+    if (running || busy()) throw Error("Finish the active run first.");
+    let stopping=false, task, started, last, phase="Saving your plan", failure;
+    const tasks=batch.tasks;
+    const done=()=>tasks.filter(t=>t.answer).length;
+    const panel=element("div","","run-panel");
+    const title=element("h3"), elapsed=element("strong","","run-clock");
+    const meter=element("progress");
+    meter.max=tasks.length;
+    meter.setAttribute("aria-label","Tasks completed");
+    const status=element("strong"), activity=element("small");
+    status.setAttribute("role","status");
+    const queue=element("div","","run-queue");
+    const rows=tasks.map((t,i)=>{
+      const row=element("details"), summary=element("summary");
+      const number=element("span",String(i+1)), state=element("small");
+      summary.append(number,element("span",t.title),state);
+      row.append(summary,element("p",t.description));
+      queue.append(row);
+      return {row,state};
     });
-    $("fields").append(headline);
-    explain("Answers are saved to this notebook. No results are posted to your lab.");
-    controls(stop);
-    $("close").disabled=true;
-    let failure;
+    const stop=button("Stop run",async()=>{
+      stopping=true;stop.disabled=true;
+      phase="Stopping…";tick();
+      if (task && !task.answer) await call("cancel");
+    },"danger");
+    const show=()=>{
+      sheet("Local tasks");
+      $("fields").append(panel);
+      controls(stop,button("Hide progress",close));
+    };
+    const bar=button("",show,"run-bar");
+    $("writing").prepend(bar);
+    panel.append(line(title,elapsed),meter,line(status,activity),queue,
+      element("small","One task at a time. Each needs approval. Agents can write answers here, but can’t edit files or run experiments. Nothing is posted to the lab."));
+    running={s,show};
+    ui.localBusy(s.id);
+    show();
+    function tick() {
+      const now=Date.now();
+      const time=started?clock(now-started)+" elapsed · "+clock(task.budget*60000)+" limit":"";
+      elapsed.textContent=time;
+      status.textContent=(task?label[task.provider]+" · ":"")+phase;
+      const quiet=last?Math.max(0,now-last):0;
+      activity.textContent=!last?"":quiet<2000?"Updated just now":quiet<30000?"Updated "+clock(quiet)+" ago":"No runner update for "+clock(quiet);
+      activity.classList.toggle("quiet-run",quiet>=30000);
+      bar.textContent=done()+"/"+tasks.length+" complete · "+phase+(time?" · "+clock(now-started):"")+" · View progress";
+    }
+    function update() {
+      meter.value=done();
+      title.textContent=done()+" of "+tasks.length+" complete";
+      tasks.forEach((t,i)=>{
+        const {row,state}=rows[i];
+        const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer);
+        const mode=t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
+        row.dataset.mode=mode;
+        state.textContent=({done:"Complete",current:started?"Running":"Needs approval",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
+        if (t.answer && !row.querySelector(".run-answer")) {
+          const answer=element("div","","run-answer");
+          answer.append(renderResearchText(t.answer));
+          row.append(answer);
+        }
+      });
+      tick();
+    }
+    const phases={approved:"Starting runner",started:"Waiting for provider",accepted:"Request accepted",activity:"Agent active",receiving:"Receiving answer"};
+    window.studioTaskActivity=(id,code)=>{
+      if (!task || task.answer || task.id!==id || stopping || !Object.hasOwn(phases,code)) return;
+      started ||= Date.now();
+      last=Date.now();
+      phase=phases[code];
+      if (code==="approved") update(); else tick();
+    };
+    const timer=setInterval(tick,1000);
     try {
+      update();
       if (!await changed(s)) throw Error("Save your notebook before running.");
       while (!stopping) {
-        const task=batch.tasks.find(t=>!t.answer && t.dependsOn.every(id=>batch.tasks.some(v=>v.id===id && v.answer)));
-        if (!task) break;
-        headline.textContent=label[task.provider]+" · "+(batch.tasks.filter(t=>t.answer).length+1)+" of "+batch.tasks.length+" · "+task.title;
+        task=tasks.find(t=>!t.answer && t.dependsOn.every(id=>tasks.some(v=>v.id===id && v.answer)));
+        if (!task) {
+          if (done()!==tasks.length) throw Error("No remaining task has all its prerequisites.");
+          break;
+        }
+        started=last=null;
+        phase="Waiting for approval";
+        update();
         const prompt=localPrompt(batch,task);
         if (prompt.length>128000) throw Error("The combined evidence exceeds 128,000 characters. Delegate a smaller selection.");
-        const result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget});
+        const result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget,
+          title:task.title,position:done()+1,total:tasks.length});
         if (!result?.text?.trim() || result.provider!==task.provider) throw Error("No matching agent answer was returned.");
         task.answer=result.text;
         task.digest=result.digest;
+        phase="Saving answer";last=null;
+        update();
         if (!await changed(s)) throw Error("The answer is in memory. Retry saving before you quit.");
       }
     } catch (e) { failure=e; }
     finally {
-      $("close").disabled=false;
-      draw(false);
-      localResults(s);
-      if (posted) controls(button("View lab posts ("+posted+")",()=>inbox(s)));
-      if (failure || stopping) notify(stopping?"Stopped. Completed answers are saved.":failure);
+      clearInterval(timer);
+      delete window.studioTaskActivity;
+      const visible=panel.isConnected && $("sheet").open;
+      bar.remove();running=null;
+      ui.localBusy(null);
+      if (visible) {
+        localResults(s);
+        if (posted) controls(button("View lab posts ("+posted+")",()=>inbox(s)));
+      }
+      const message=stopping?"Stopped. Completed answers are kept.":failure?.message||String(failure||"");
+      if (visible && message) notify(message);
+      if (!visible) info(message||"Local tasks complete · "+s.title);
     }
   }
   function localResults(s) {
+    if (running?.s===s) return running.show();
     sheet("Local tasks");
     explain("Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
     for (const batch of s.localRuns) {
@@ -668,7 +749,7 @@ function studioRoundtrip(ui) {
   }
   function render(s,host) {
     host.replaceChildren();
-    if (s.localRuns?.length) {
+    if (s.localRuns?.length && running?.s!==s) {
       const tasks=s.localRuns.flatMap(r=>r.tasks);
       host.append(button("Local tasks · "+tasks.filter(t=>t.answer).length+" of "+tasks.length+" complete",()=>localResults(s),"local-strip"));
     }

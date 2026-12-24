@@ -11,9 +11,25 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import tomllib
 import uuid
 from contextlib import contextmanager
+
+
+# The optional progress pipe carries fixed stage codes only. No message bodies,
+# thought content, provider diagnostics or partial answers cross this boundary.
+_last_event = ("", 0.0)
+
+
+def activity(stage):
+    global _last_event
+    if os.environ.get("STUDIO_PROGRESS") != "1":
+        return
+    now = time.monotonic()
+    if stage != _last_event[0] or now - _last_event[1] >= 1:
+        print(stage, file=sys.stderr, flush=True)
+        _last_event = stage, now
 
 
 class TurnError(Exception):
@@ -38,6 +54,7 @@ def child(command, cwd):
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True) as process:
         try:
+            activity("started")
             yield process
         finally:
             process.stdin.close()
@@ -124,6 +141,12 @@ class Codex:
             params = msg.get("params", {})
             if params.get("threadId") != sid:
                 continue
+            if params.get("turnId") == turn_id:
+                method = msg.get("method", "")
+                if method == "item/agentMessage/delta":
+                    activity("receiving")
+                elif method.startswith("item/"):
+                    activity("activity")
             if msg.get("method") == "item/completed" and params.get("turnId") == turn_id:
                 item = params["item"]
                 if item.get("type") == "agentMessage" and item.get("phase") in (None, "final_answer"):
@@ -173,6 +196,7 @@ def codex(binary, cwd, sid, prompt, allow_reads, fork_if_busy):
             "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
             "input": [{"type": "text", "text": prompt, "text_elements": []}],
         })
+        activity("accepted")
         return actual, rpc.complete(actual, active["turn"]["id"]), forked_from
 
 
@@ -235,6 +259,7 @@ class ACP:
                             size += len(block["text"])
                             if size > 64000 or len(answer) >= 64000:
                                 raise TurnError("The ACP answer exceeded the Studio limit.")
+                            activity("receiving")
                             answer.append(block["text"])
                 continue
             if msg.get("id") != self.seq:

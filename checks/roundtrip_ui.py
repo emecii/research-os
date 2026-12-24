@@ -134,6 +134,58 @@ class Client:
         expect(self.page.locator("#sheet-title")).to_have_text(title)
 
 
+def live_progress(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "live", "Professor", "lead"), professor=True)
+    p = prof.page
+    p.evaluate("""() => {
+        const bridge=window.webkit.messageHandlers.studio, original=bridge.postMessage;
+        window.job=null;
+        bridge.postMessage=req=>{
+            if (req.action==="localTask") return new Promise((resolve,reject)=>window.job={req,resolve,reject});
+            if (req.action==="cancel") { window.job.reject(Error("Stopped")); return true; }
+            return original(req);
+        };
+    }""")
+    p.click("#delegate")
+    prof.control("Run locally")
+    p.wait_for_function("!!window.job")
+    expect(p.locator(".run-queue summary").first).to_contain_text("Needs approval")
+    expect(p.locator(".run-queue summary").last).to_contain_text("Waiting for 1")
+    p.evaluate("""() => {
+        window.studioTaskActivity("unrelated","receiving");
+        window.studioTaskActivity(job.req.id,"approved");
+        window.studioTaskActivity(job.req.id,"accepted");
+    }""")
+    expect(p.locator(".run-panel")).to_contain_text("Request accepted")
+    expect(p.locator(".run-clock")).to_contain_text("5:00")
+    prof.control("Hide progress")
+    expect(p.locator("#sheet")).not_to_be_visible()
+    expect(p.locator(".run-bar")).to_contain_text("0/2 complete")
+    p.fill("#draft", "Draft continues in parallel")
+    expect(p.locator("#agent")).to_be_disabled()
+    p.evaluate("() => window.studioTaskActivity(job.req.id,'receiving')")
+    p.click(".run-bar")
+    expect(p.locator(".run-panel")).to_contain_text("Receiving answer")
+    p.evaluate("""() => {
+        window.firstId=job.req.id;
+        job.resolve({text:'First result',provider:job.req.provider});
+    }""")
+    p.wait_for_function("job.req.id!==firstId")
+    p.evaluate("() => window.studioTaskActivity(firstId,'receiving')")
+    expect(p.locator(".run-panel")).to_contain_text("1 of 2 complete")
+    expect(p.locator(".run-panel")).not_to_contain_text("Receiving answer")
+    p.locator(".run-queue summary").first.click()
+    expect(p.locator(".run-answer")).to_have_text("First result")
+    prof.control("Stop run")
+    expect(p.locator(".local-result")).to_have_count(2)
+    expect(p.locator(".run-bar")).to_have_count(0)
+    expect(p.locator("#draft")).to_have_value("Draft continues in parallel")
+    assert not prof.calls_for("delegations") and not prof.errors, prof.errors
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("1 of 2 complete")
+    prof.ctx.close()
+
+
 def local_routes(browser, url, db):
     prof = Client(browser, url, db, issue(db, "routes", "Professor", "lead"), professor=True)
     student = Client(browser, url, db, issue(db, "routes", "Researcher", "researcher"))
@@ -395,6 +447,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    live_progress(browser, url, folder / "live.db")
     extract_plan(browser, url, folder / "extract.db")
     mixed_routes(browser, url, folder / "mixed.db")
     local_routes(browser, url, folder / "routes.db")

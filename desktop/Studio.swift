@@ -335,9 +335,18 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard let minutes = body["budget"] as? Int, (1...1440).contains(minutes) else {
             throw StudioFailure("Check the task time limit.")
           }
-          guard confirm("Run locally with " + provider + "?", "Only the prepared brief goes to your provider using your account. The lab receives nothing. Runs in a fresh folder for up to \(min(minutes,5)) min.","Run once")
+          let title = (body["title"] as? String ?? "Local task").components(separatedBy:.newlines).joined(separator:" ")
+          let position = body["position"] as? Int ?? 1
+          let total = body["total"] as? Int ?? 1
+          guard confirm("Run task \(position) of \(total) with \(provider)?", "\(title.prefix(180))\n\nThis sends the brief, included context and prerequisite answers to your provider. Read-only, up to \(min(minutes,5)) min. Cancel pauses the queue and keeps completed answers.", "Run once")
             else { throw StudioFailure("Local task cancelled.") }
-          reply(try await isolated(question,provider,executable,min(5,minutes)*60),nil)
+          let progress: LocalTurn.Progress = { [weak self] stage in
+            guard let self, self.view.url == self.page else { return }
+            self.view.callAsyncJavaScript("window.studioTaskActivity?.(id,stage)",
+              arguments:["id":id,"stage":stage],in:nil,in:.page,completionHandler:nil)
+          }
+          progress("approved")
+          reply(try await isolated(question,provider,executable,min(5,minutes)*60,progress:progress),nil)
         case "contribute":
           reply(try await contribution(body),nil)
         case "checkpoint", "native":
@@ -472,7 +481,7 @@ extension Studio {
     return try await isolated(question,provider,executable,min(300,seconds.intValue-1))
   }
 
-  private func isolated(_ question:String,_ provider:String,_ executable:String,_ limit:Int) async throws -> [String:Any] {
+  private func isolated(_ question:String,_ provider:String,_ executable:String,_ limit:Int,progress:LocalTurn.Progress? = nil) async throws -> [String:Any] {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -482,7 +491,7 @@ extension Studio {
       if !Task.isCancelled { turn.cancel() }
     }
     defer { stop.cancel() }
-    let answer = try await turn.adapter("native_turn",["prompt":question,"provider":provider,"executable":executable,"cwd":dir.path])
+    let answer = try await turn.adapter("native_turn",["prompt":question,"provider":provider,"executable":executable,"cwd":dir.path],progress:progress)
     guard let text = answer["text"] as? String else { throw StudioFailure("No provider response.") }
     let digest = SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
     return ["text":text,"digest":digest,"provider":provider]

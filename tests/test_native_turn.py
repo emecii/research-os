@@ -121,10 +121,19 @@ class TestNativeTurns(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", "-B", ADAPTER], input=json.dumps(request),
                                 capture_output=True, text=True, env=env, timeout=10)
         self.assertNotIn("SECRET", result.stdout + result.stderr)
+        self.events = result.stderr.splitlines()
         self.assertFalse((self.folder / "forbidden").exists())
         response = json.loads(result.stdout)
         self.assertEqual(result.returncode == 0, "error" not in response)
         return response
+
+    def test_stage_pipe_is_opt_in_and_has_no_provider_content(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, STUDIO_PROGRESS="1"):
+            self.turn("codex", "new")
+            self.assertEqual(self.events, ["started", "accepted", "activity"])
+        self.turn("codex", "new")
+        self.assertFalse(self.events)
 
     def test_native_start_resume_and_permissions(self):
         for provider in ("codex", "claude"):

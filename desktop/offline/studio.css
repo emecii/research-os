@@ -204,3 +204,24 @@ details pre { white-space:pre-wrap; margin:6px 0; font:13px/1.55 -apple-system,s
 .task-card .dependency summary {margin:0;min-height:0;font-size:13px;color:var(--green)}
 .task-card .dependency > label {margin-top:7px}
 .task-card .inference-note {display:block;color:var(--muted);white-space:normal}
+#sheet:has(.run-panel) {width:min(690px,94vw)}
+.run-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.run-panel .actions {justify-content:space-between;align-items:center}
+.run-panel small {color:var(--muted);font-size:13px}
+.run-panel progress {width:100%;height:7px;border:0;appearance:none;border-radius:6px;background:#e6eeeb;overflow:hidden}
+.run-panel progress::-webkit-progress-bar {background:#e6eeeb}
+.run-panel progress::-webkit-progress-value {background:var(--green)}
+.run-clock,.run-panel small,.run-bar {font-variant-numeric:tabular-nums}
+.run-panel .quiet-run {color:#975202}
+.run-queue {border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+#fields .run-queue details {white-space:normal}
+.run-queue details+details {border-top:1px solid var(--edge)}
+.run-queue summary {display:grid;grid-template-columns:24px 1fr auto;align-items:center;gap:10px;cursor:pointer;padding:13px;font-weight:550}
+.run-queue summary::-webkit-details-marker {display:none}
+.run-queue summary span:first-child {border-radius:50%;text-align:center;background:#eef3f1;font-size:12px;line-height:24px}
+.run-queue [data-mode=current] summary {background:#eef8f4;color:var(--green)}
+.run-queue [data-mode=current] summary span:first-child {background:var(--green);color:white}
+.run-queue [data-mode=done] small,.run-queue [data-mode=current] small {color:var(--green);font-weight:600}
+.run-queue p,.run-answer {padding:8px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.run-bar {width:100%;margin:0 0 6px;color:var(--green);background:#eff8f3;border-color:#cde6da}
+@media(max-width:500px){.run-queue summary {grid-template-columns:24px 1fr;gap:4px 10px}.run-queue summary small{grid-column:2}}

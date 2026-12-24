@@ -26,9 +26,10 @@ final class LocalTurn {
     if let child, child.isRunning { child.terminate() }
   }
 
-  func adapter(_ name:String,_ request:[String:Any]) async throws -> [String:Any] {
+  typealias Progress = @MainActor @Sendable (String) -> Void
+  func adapter(_ name:String,_ request:[String:Any],progress:Progress? = nil) async throws -> [String:Any] {
     let data = try JSONSerialization.data(withJSONObject:request)
-    let result = try await perform(name,data,scriptName:name)
+    let result = try await perform(name,data,scriptName:name,progress:progress)
     guard let output = try JSONSerialization.jsonObject(with:Data(result.utf8)) as? [String:Any] else {
       throw StudioFailure("Unexpected response from the local adapter.")
     }
@@ -45,7 +46,7 @@ final class LocalTurn {
     return try await perform(harness,data,scriptName:"local_turn")
   }
 
-  private func perform(_ harness:String,_ data:Data,scriptName:String) async throws -> String {
+  private func perform(_ harness:String,_ data:Data,scriptName:String,progress:Progress? = nil) async throws -> String {
     guard current == nil else { throw StudioFailure("Wait for the current request to finish.") }
     let task = Task<String, Error> {
       try Task.checkCancellation()
@@ -70,9 +71,32 @@ final class LocalTurn {
       process.currentDirectoryURL = FileManager.default.temporaryDirectory
       process.standardInput = input
       process.standardOutput = output
-      process.standardError = FileHandle.nullDevice
+      let events = Pipe()
+      if progress != nil {
+        process.environment?["STUDIO_PROGRESS"] = "1"
+        process.standardError = events
+      } else { process.standardError = FileHandle.nullDevice }
       try process.run()
       child = process
+      if let progress {
+        // Drain separately so activity never blocks stdin or the final JSON response.
+        DispatchQueue.global(qos:.utility).async {
+          var pending = Data()
+          while true {
+            let chunk = events.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            pending.append(chunk)
+            while let end = pending.firstIndex(of:10) {
+              let stage = String(decoding:pending[..<end],as:UTF8.self)
+              pending.removeSubrange(...end)
+              if ["started","accepted","activity","receiving"].contains(stage) {
+                Task { @MainActor in progress(stage) }
+              }
+            }
+            if pending.count > 256 { pending.removeAll() }
+          }
+        }
+      }
       return try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos:.userInitiated).async {
           let writer = input.fileHandleForWriting
