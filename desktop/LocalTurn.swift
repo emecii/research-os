@@ -26,12 +26,27 @@ final class LocalTurn {
     if let child, child.isRunning { child.terminate() }
   }
 
+  func adapter(_ name:String,_ request:[String:Any]) async throws -> [String:Any] {
+    let data = try JSONSerialization.data(withJSONObject:request)
+    let result = try await perform(name,data,scriptName:name)
+    guard let output = try JSONSerialization.jsonObject(with:Data(result.utf8)) as? [String:Any] else {
+      throw StudioFailure("Unexpected response from the local adapter.")
+    }
+    if let error = output["error"] as? String { throw StudioFailure(String(error.prefix(420))) }
+    return output
+  }
+
   func run(_ harness: String, _ messages: [[String: String]]) async throws -> String {
     guard current == nil, (1...200).contains(messages.count),
       messages.allSatisfy({ Set($0.keys) == ["role","text"] && ["user","assistant","note"].contains($0["role"]) }),
       messages.reduce(0, { $0 + ($1["text"]?.unicodeScalars.count ?? 0) }) <= 128000
     else { throw StudioFailure("Finish the current turn and use at most 200 messages and 128,000 characters.") }
     let data = try JSONSerialization.data(withJSONObject: ["messages":messages,"harness":harness])
+    return try await perform(harness,data,scriptName:"local_turn")
+  }
+
+  private func perform(_ harness:String,_ data:Data,scriptName:String) async throws -> String {
+    guard current == nil else { throw StudioFailure("Wait for the current request to finish.") }
     let task = Task<String, Error> {
       try Task.checkCancellation()
       if harness == "apple" {
@@ -44,9 +59,8 @@ final class LocalTurn {
         #endif
         throw StudioFailure("The on-device model is unavailable. Check Apple Intelligence in System Settings.")
       }
-      guard ["codex","claude"].contains(harness), let python = Tools.python,
-        !Tools.paths(harness).isEmpty,
-        let script = Bundle.main.url(forResource:"local_turn",withExtension:"py",subdirectory:"runner")
+      guard let python = Tools.python,
+        let script = Bundle.main.url(forResource:scriptName,withExtension:"py",subdirectory:"runner")
       else { throw StudioFailure("Install Python 3.11+ and sign in to the selected tool.") }
       let process = Process(), input = Pipe(), output = Pipe()
       process.executableURL = URL(fileURLWithPath:python)
@@ -66,7 +80,7 @@ final class LocalTurn {
           try? writer.close()
           let bytes = output.fileHandleForReading.readDataToEndOfFile()
           process.waitUntilExit()
-          if process.terminationStatus == 0, let result = String(data:bytes,encoding:.utf8), !result.isEmpty {
+          if process.terminationStatus == 0 || scriptName != "local_turn", let result = String(data:bytes,encoding:.utf8), !result.isEmpty {
             continuation.resume(returning:result.trimmingCharacters(in:.whitespacesAndNewlines))
           } else {
             continuation.resume(throwing:StudioFailure("No answer received. Check your connection, CLI sign-in and model access. Your notes stay on this Mac."))

@@ -24,6 +24,10 @@ window.webkit={messageHandlers:{studio:{postMessage:async req=>{
     case "link":window.linked=true;return {linked:true};
     case "unlink":window.linked=false;return {linked:false};
     case "run":return {text:"## Paired result\\n\\nTwo gains. <img src='https://invalid.test/api'>"};
+    case "native":return {text:"Native reply from "+req.provider,sessionId:req.provider==="codex"?"codex-thread":"claude-thread"};
+    case "checkpoint":return {sessionId:req.provider+"-thread",provider:req.provider,checkpoint:"Earlier findings",
+      messageCount:193,history:[{index:4,role:"user",text:"Original decision"}],
+      evidence:[{path:"results.csv",bytes:321,sha256:"abc"}],prompt:"Verified input for review "+req.question};
     case "recent":return window.choice || {title:"Study B",provider:"claude",messages:[{role:"assistant",text:"Previous answer"}],question:"Check this."};
     case "publish":if(window.failure) throw Error("No connection");return {ok:true};
     case "remove":return {ok:true};
@@ -77,7 +81,7 @@ def exercise(browser, page_url):
     expect(page.locator("#messages")).to_contain_text("Edited note")
     page.click("#agent")
     assert not calls("run")
-    page.locator("select").select_option("codex")
+    page.locator("#fields select").select_option("codex")
     press("Send question")
     expect(page.locator("#messages")).to_contain_text("Two gains.")
     assert calls("run")[0]["messages"] == [{"role":"user","text":"Does the check work?"}]
@@ -168,6 +172,43 @@ def exercise(browser, page_url):
     expect(page.locator("#messages")).to_contain_text("Paired result")
     assert len(calls("run")[-1]["messages"])==2
     assert calls("run")[-1]["messages"][0]["text"].endswith("Does the check work?")
+    page.evaluate("""window.choice={native:true,provider:"codex",sessionId:"codex-thread",title:"Native test",brief:{text:"A local summary",count:193,kind:"excerpts"}}""")
+    page.click("#import")
+    expect(page.locator("#route")).to_have_value("codex")
+    expect(page.locator("#memory")).to_contain_text("1 file")
+    page.click("#memory")
+    expect(page.locator("#fields")).to_contain_text("Earlier findings")
+    page.get_by_placeholder("Search by question, result or experiment…").fill("decision")
+    press("Search history")
+    expect(page.locator(".history-hits")).to_contain_text("Original decision")
+    close()
+    page.fill("#draft","Original question")
+    page.click("#agent")
+    expect(page.locator("#messages")).to_contain_text("Native reply from codex")
+    assert calls("native")[-1]["question"]=="Original question"
+    page.fill("#draft","PRIVATE note")
+    page.click("#note")
+    page.locator("#route").select_option("claude")
+    page.fill("#draft","Test transfer")
+    page.click("#agent")
+    expect(page.locator(".handoff-preview")).to_contain_text("Verified input for review")
+    assert len(calls("native"))==1
+    page.locator("#controls").get_by_role("button",name="Edit",exact=True).click()
+    page.get_by_label("Edit outgoing text").fill("Approved handoff")
+    press("Continue with Claude Code")
+    expect(page.locator("#messages")).to_contain_text("Native reply from claude")
+    assert calls("native")[-1]["question"]=="Approved handoff"
+    assert calls("native")[-1]["handoff"]
+    expect(page.locator("#mode")).to_contain_text("Resume thread")
+    saved=flush()
+    page.close()
+    page=open_page(saved)
+    expect(page.locator("#route")).to_have_value("claude")
+    page.fill("#draft","Next question")
+    page.click("#agent")
+    expect(page.locator("#draft")).to_have_value("")
+    assert calls("native")[-1]["question"]=="Next question"
+    assert not calls("native")[-1]["handoff"]
     page.click("#create")
     page.get_by_label("Research title").fill("New test")
     press("Create on this Mac")

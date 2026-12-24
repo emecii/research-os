@@ -8,6 +8,12 @@ For example, a researcher returning to a long conversation should choose the ses
 
 During product review, name each required decision and explain its value. Test the common path, a mistaken default and recovery. Track time to useful work, required decisions, abandoned starts, correction effort and unintended disclosures. A faster flow that silently shares more data fails review.
 
+## Preserve research continuity
+
+Researchers should be able to change agents without reconstructing previous work. A provider owns its conversation. Studio tracks the project, per-provider conversation IDs, checkpoints, evidence references and local drafts. A preview helps identify a conversation. Native continuation uses its saved ID and working directory. If another app owns the thread, ask before creating a branch. Preserve the original boundary of a fork when retrieving historical evidence.
+
+For a new provider, prepare a question-specific handoff locally. Separate observations, decisions and unresolved hypotheses, retain source references, and let the researcher inspect the outgoing text. Preserve a private local channel for notes. Check a handoff against an early constraint, a recent result and an unresolved limitation, then restart and ask a follow-up. Missing context must be visible. Never claim verification from an excerpt or hash alone.
+
 ## Current system
 
 ```mermaid

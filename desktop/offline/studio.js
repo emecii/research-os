@@ -194,11 +194,12 @@
   function draw(bottom = true) {
     library();
     const s = current(), host = $("messages");
+    routing(s);
     $("title").textContent = s.title;
     $("title").title = s.title;
     host.replaceChildren();
     if (!s.messages.length && active?.id !== s.id) host.append(intro());
-    $("draft").placeholder = s.continuation ? "Ask a follow-up or add a note…" : "Write a note or question in Markdown…";
+    $("draft").placeholder = target(s) ? "Ask "+label[target(s)]+" or write a private note…" : s.continuation ? "Ask a follow-up or add a note…" : "Write a note or question in Markdown…";
     for (const m of s.messages) {
       const block = element("article","","entry");
       if (m.recap) {
@@ -216,7 +217,9 @@
         },"quiet");
         toggle.setAttribute("aria-expanded","false");
         block.append(heading,element("h2","Where you left off"),body,
-          line(toggle,button("Edit context",()=>editNote(s,m),"quiet")));
+          line(toggle,button(s.provider ? "Edit preview" : "Edit context",()=>editNote(s,m),"quiet")));
+        if (!s.provider && s.continuation?.source && m.id === s.continuation.id)
+          block.append(button("Reconnect original session…",importResearch));
         host.append(block);
         requestAnimationFrame(()=>{ if (body.isConnected && !body.classList.contains("expanded"))
           toggle.hidden = body.scrollHeight <= body.clientHeight + 1; });
@@ -255,9 +258,17 @@
     sheet(s ? "Research settings" : "New research");
     const title = field("Research title", s?.title || "");
     title.placeholder = "What are you investigating?";
+    const startWith = element("select");
+    if (!s) {
+      const group = element("label","Start with");
+      startWith.append(new Option("Codex","codex"),new Option("Claude Code","claude"),new Option("Offline notes",""));
+      group.append(startWith);
+      $("fields").append(group);
+      explain("You can switch agents later. Creating a notebook uses no tokens.");
+    }
     const commit = button(s ? "Rename" : "Create on this Mac", () => {
       const value = required(title);
-      if (!s) return addSession(create(value));
+      if (!s) return addSession({...create(value),destination:startWith.value});
       s.title = value;
       changed(s);
       close();
@@ -297,7 +308,7 @@
   $("draft").onkeydown = e => {
     if (e.key === "Enter" && e.metaKey && !e.isComposing) {
       e.preventDefault();
-      $("note").click();
+      $(target(current()) ? "agent" : "note").click();
     }
   };
   $("preview").onclick = () => {
@@ -319,7 +330,8 @@
   function editNote(s,m) {
     sheet(m.recap ? "Edit continuation context" : "Edit research note");
     const text = field("Note",m.text,true,64000);
-    explain("Existing dashboard copies are separate. Editing this note won’t update them.");
+    explain(m.recap && s.provider ? "This preview is a local note. Native agents resume their own history. Review outgoing handoffs separately." :
+      "Existing dashboard copies are separate. Editing this note won’t update them.");
     controls(button("Save changes", () => {
       m.text = required(text);
       changed(s);
@@ -343,13 +355,23 @@
       s.messages.push(note);
       s.continuation = {source, fingerprint, id:note.id, provider:result.provider};
     }
-    if (!existing) return addSession(s);
+    if (result.native && result.sessionId) {
+      s.threads ||= {};
+      if (s.branches?.[result.provider] !== result.sessionId) s.threads[result.provider] = result.sessionId;
+      s.provider = s.destination = result.provider;
+    }
+    if (!existing) {
+      addSession(s);
+      if (s.provider) indexSession(s);
+      return;
+    }
     state.current = s.id;
     $("search").value = "";
     menu(false);
     close();
     changed();
     draw();
+    if (s.provider) indexSession(s);
     $("draft").focus();
   }
   async function importResearch() {
@@ -420,10 +442,160 @@
       close();
     },"primary"));
   };
+  // The current agent owns the latest state. Each provider retains its own
+  // thread ID so that returning to it can append a reviewed update.
+  const target = s => s.destination || s.provider || "";
+  const switching = s => !!(s.provider && target(s) && target(s) !== s.provider);
+  function routing(s) {
+    $("route").value = target(s);
+    $("route").disabled = !!active;
+    $("memory").hidden = !s.provider;
+    $("mode").hidden = !target(s);
+    $("mode").textContent = !s.provider ? "New private conversation" : switching(s) ?
+      label[s.provider]+" → "+label[target(s)]+" · Review before sending" :
+      (s.branches?.[s.provider] ? "Resume branch · " : "Resume thread · ") + s.threads[s.provider].slice(0,8);
+    $("agent").textContent = !target(s) ? "Ask an agent…" : switching(s) ? "Review handoff" : "Send";
+    $("agent").className = target(s) ? "primary" : "";
+    $("note").className = target(s) ? "quiet" : "primary";
+    $("tip").textContent = target(s) ? "⌘ Return to send" : "⌘ Return adds a note";
+    $("memory").textContent = s.checkpoint?.evidence.length ?
+      "Research state · "+s.checkpoint.evidence.length+" files" : "Research state";
+  }
+  $("route").onchange = () => {
+    const s = current();
+    s.destination = $("route").value;
+    changed();
+    routing(s);
+    $("draft").focus();
+  };
+  const indexing = new Map();
+  async function checkpoint(s,question="",provider=s.provider) {
+    if (!await window.flushStudio()) throw Error("Save your notebook before loading history.");
+    const data = await call("checkpoint",{notebook:s.id,provider,question});
+    if (data.sessionId !== s.threads[provider])
+      throw Error("The conversation changed. Open research state again.");
+    if (!question && provider === s.provider) {
+      s.checkpoint = {text:data.checkpoint,evidence:data.evidence || [],count:data.messageCount,provider,at:now()};
+      s.snapshots ||= {};
+      s.snapshots[provider] = s.checkpoint;
+      await changed();
+      if (current() === s) routing(s);
+    }
+    return data;
+  }
+  function indexSession(s) {
+    if (indexing.has(s.id)) return;
+    const job = checkpoint(s).catch(e=>{
+      if (current() === s) info("Research state unavailable. "+errorText(e));
+    }).finally(()=>indexing.delete(s.id));
+    indexing.set(s.id,job);
+  }
+  function showState(s,provider=s.provider) {
+    sheet("Research state");
+    if (Object.keys(s.threads).length > 1) {
+      const tabs = line();
+      for (const key of Object.keys(s.threads)) tabs.append(button(label[key],()=>showState(s,key),provider===key?"primary":""));
+      $("fields").append(tabs);
+    }
+    const saved = s.snapshots?.[provider] || (s.checkpoint?.provider === provider ? s.checkpoint : null);
+    if (saved) {
+      explain(label[saved.provider]+" · "+saved.count+" messages · "+date(saved.at));
+      $("fields").append(renderResearchText(saved.text));
+      for (const f of saved.evidence) {
+        $("fields").append(details(f.path, f.bytes+" bytes\nSHA-256 "+f.sha256));
+      }
+    } else explain("No saved checkpoint yet. Refresh to read the local conversation.");
+    const query = field("Find earlier decisions or evidence","");
+    query.placeholder = "Search by question, result or experiment…";
+    const hits = element("div","","history-hits");
+    $("fields").append(hits);
+    async function lookup() {
+      const q = required(query);
+      hits.textContent = "Searching the original conversation…";
+      await indexing.get(s.id);
+      const data = await exclusive(()=>checkpoint(s,q,provider));
+      if (!data) return;
+      hits.replaceChildren();
+      for (const m of data.history || []) hits.append(details((m.role === "user" ? "You" : label[provider])+" · M"+m.index,m.text));
+      if (!hits.children.length) hits.textContent = "No relevant history found.";
+    }
+    const search = button("Search history",lookup,"primary");
+    query.onkeydown = e => {if (e.key==="Enter" && !e.isComposing) search.click();};
+    controls(button("Refresh",async()=>{
+      await indexing.get(s.id);
+      const data = await exclusive(()=>checkpoint(s,"",provider));
+      if (provider !== s.provider) {
+        s.snapshots ||= {};
+        s.snapshots[provider] = {text:data.checkpoint,evidence:data.evidence || [],count:data.messageCount,provider,at:now()};
+        await changed();
+      }
+      showState(s,provider);
+    }),search);
+  }
+  $("memory").onclick = () => showState(current());
+  async function nativeSend(s,question,harness,handoff) {
+    if (active || current() !== s || !question.trim()) return;
+    const before = s.draft;
+    if (!await exclusive(()=>window.flushStudio())) throw Error("Save the draft before sending.");
+    close();
+    active = {id:s.id,harness};
+    draw();
+    try {
+      await indexing.get(s.id);
+      const result = await call("native",{notebook:s.id,provider:harness,question,handoff});
+      if (!result.text?.trim() || !result.sessionId) throw Error("The provider did not return a saved conversation.");
+      s.threads ||= {};
+      if (result.forked) {
+        s.branches ||= {};
+        s.branches[harness] ||= s.threads[harness];
+        info("Continued in a new Codex branch. The original stays unchanged.");
+      }
+      s.threads[harness] = result.sessionId;
+      s.provider = s.destination = harness;
+      s.messages.push(entry("user",before.trim()),entry("assistant",result.text,harness));
+      if (s.title === "Untitled research") s.title = before.split("\n")[0].slice(0,100);
+      if (s.draft === before) s.draft = "";
+      if (await changed(s)) indexSession(s);
+      if (current() !== s) info("Answer received in "+s.title);
+    } finally {
+      active = null;
+      draw(current() === s);
+    }
+  }
+  async function handoff(s) {
+    const recipient = target(s);
+    sheet("Hand off to "+label[recipient]);
+    explain("Checking earlier decisions and referenced files on this Mac…");
+    await indexing.get(s.id);
+    if (!$("sheet").open || current() !== s) return;
+    const data = await exclusive(()=>checkpoint(s,s.draft.trim()));
+    if (!data || !$("sheet").open) return;
+    $("fields").replaceChildren();
+    explain(label[s.provider]+" → "+label[recipient]+" · "+data.messageCount+" source messages · "+data.evidence.length+" linked files");
+    explain("Only the text below goes to the receiving agent. Review references and private details. Local notes and file contents stay here.");
+    const preview = element("section","","handoff-preview");
+    preview.append(renderResearchText(data.prompt));
+    $("fields").append(preview);
+    const edit = field("Edit outgoing text",data.prompt,true,128000);
+    edit.parentElement.hidden = true;
+    const toggle = button("Edit",()=>{
+      edit.parentElement.hidden = !edit.parentElement.hidden;
+      preview.hidden = !edit.parentElement.hidden;
+      toggle.textContent = preview.hidden ? "Preview" : "Edit";
+      if (preview.hidden) edit.focus();
+      else preview.replaceChildren(renderResearchText(edit.value));
+    });
+    controls(toggle,button("Continue with "+label[recipient],()=>nativeSend(s,required(edit),recipient,true),"primary"));
+  }
   $("agent").onclick = async () => {
     const s = current();
     if (!s.draft.trim() || active) return;
     try {
+      if (target(s)) {
+        if (switching(s)) await handoff(s);
+        else await nativeSend(s,s.draft.trim(),target(s),false);
+        return;
+      }
       tools = await call("status");
       if (current() !== s || !s.draft.trim() || active || $("sheet").open) return;
       sheet("Ask an agent");
@@ -610,6 +782,7 @@
         throw Error("This library requires a different Studio version. No changes were made.");
       if (!state.sessions.length) state.sessions.push(create());
       if (!current()) state.current = state.sessions[0].id;
+
       draw();
       $("save").textContent = "Encrypted on this Mac";
       $("loading").hidden = true;

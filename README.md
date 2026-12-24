@@ -4,18 +4,14 @@
 
 **Research Studio opens on your Mac without a login.** Write notes, search research and import selected Codex or Claude Code messages offline. The local library is encrypted. **Shared lab** opens an independent online workspace for delegation, experiments and review. Existing lab sessions stay there.
 
-## Continue a conversation in Studio 0.12
+## Professor quick start · Mac preview 0.13
 
-In a [local build](desktop/README.md#build-and-verify), choose **Import session**, search by title or session ID and click **Continue**. Read **Where you left off** and type your next question. **Choose messages** is optional. Studio prepares context offline and leaves the source conversation untouched. **Ask an agent** previews the input and includes the recap by default with the original provider when available. You can remove it before sending.
-
-## Professor quick start · Mac preview 0.11
-
-[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.11.0/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
+[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.13.0/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
 
 1. Unzip the archive on macOS 13 or later. Move **Research OS** into Applications. The preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings and use the [local build instructions](desktop/README.md#build-and-verify).
-2. Open the app, choose **Start a research outline** and write a question. Add a note with ⌘ Return. Quit and reopen to verify your work is still there.
-3. Choose **Import session** to select messages from Codex or Claude Code. Review them locally and choose **Import selected**. The original conversation stays unchanged.
-4. For a model answer, type a question and choose **Ask an agent**. Review the exact input. Prior messages are excluded by default. Apple’s on-device model appears on eligible Macs when available. Codex and Claude Code use your signed-in providers and need Python 3.11+ and network access.
+2. Choose **New research** and pick Codex, Claude Code or offline notes. For an existing project, choose **Import session**, search by title or session ID and click **Continue**. Reopen earlier preview imports this way once to establish their native connection.
+3. Ask your next question and choose **Send**. Studio resumes the agent’s saved conversation in its original folder. If Codex already has it open, you can continue in a separate branch. **Research state** shows a local checkpoint, cited files and searchable history.
+4. Switch agents in the composer and enter your question. Choose **Review handoff**, check or edit the prepared text, then approve the transfer. The next question resumes the receiving agent’s conversation. Both CLIs need Python 3.11+, a signed-in provider account and network access. Local notes work offline.
 5. Choose **Share result** on an answer or note. Edit the title and text. **Save for later** keeps a local copy in the encrypted queue. **Send to dashboard** requires a personal lab token and confirmation. Read it under **Reports**. No other notebook content is sent to the lab.
 6. For collaboration, choose **Shared lab** and sign in. Start a shared session or open an existing one. The shared workspace stores its conversations and files on the lab server.
 

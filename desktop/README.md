@@ -1,15 +1,22 @@
-# Research OS for Mac · 0.12
+# Research OS for Mac · 0.13
 
 ## On this Mac
 
 Open the bundled notebook with **Research → On this Mac** (⌘1). It works without a login or network. The local page cannot connect to external websites. Its dedicated native bridge handles storage, user-initiated model requests and approved publications. The remote lab page has a different bridge with no vault access.
 
 - Start a notebook, add Markdown notes, search, rename or delete a session. Drafts save after a short pause. Wait for **Encrypted on this Mac** before force-quitting. A failed save leaves the unsaved text visible for retry.
-- Choose **Import session** and allow local discovery once. Search by title, project or session ID. Click **Continue** to open a notebook with **Where you left off**. Reopening the same ID keeps your draft and adds fresh context only when the recap changes. You can also choose **Continue from file** for a JSONL file up to 64 MiB.
-- Studio uses a readable session summary when available and extracts recent visible exchanges locally. Short follow-ups can appear alongside an earlier substantial reply. Excerpts can miss details. Use **Edit context** or **Choose messages** when needed. Common secrets and paths are masked in automatic excerpts, but sensitive content can remain. The source log stays untouched. The notebook does not restore provider permissions, attachments, tools or the original runtime.
-- Opening a recap uses no model tokens. The original agent is preselected when available. The recap is included by default for that agent. Review the exact input or uncheck it before sending. Other notes stay excluded by default.
-- **Ask an agent** sends only the reviewed question and optional prior messages. On macOS 26 with Apple Intelligence available, Apple’s on-device model can work offline. Context limits depend on the device. The bundled Python adapter runs Codex or Claude Code in a temporary directory with tools disabled. These calls send the selected text to a provider, use its account and may incur charges. The app does not control provider-side retention.
+- **New research** starts a notebook with Codex, Claude Code or offline notes. A native conversation begins on the first approved send. For existing sessions choose **Import session**, allow discovery, search for a title, project or ID and click **Continue**. Reconnect imports from earlier versions this way once. Studio keeps the existing draft for that source ID.
+- **Where you left off** is an editable local preview. **Send** resumes the saved provider ID. It appends your question and the answer to that provider’s history, with its own logging, context limits, compaction and charges. Private notebook notes remain separate. Choose **Add note** to keep a draft local.
+- **Research state** saves a checkpoint locally after import and native turns. Search for a term or enter a reference such as `M42`. Each provider has its own history. The index uses visible text, English and Chinese cues, and keyword retrieval. It can miss paraphrases or conflicting results. References show project-relative names, file sizes and SHA-256 digests for up to 12 cited files up to 8 MiB each. They establish file identity only. There is no automatic replay.
+- **Review handoff** prepares text locally for the receiving agent. Open **Edit** to inspect the exact outgoing text. Review private facts, quoted instructions and filenames. Automated masking can miss sensitive material. File bodies are not automatically attached. The recipient may already have its own history. After approval the provider saves a native session, which Studio reuses on subsequent turns.
+- **Quick question** uses a separate one-off model request with optional context. Use this for an on-device Apple model when available or to select text for a one-off question. **Choose messages** and importing arbitrary files create local copies without attaching a native agent. Logs are limited to 64 MiB each.
 - **Research → Stop all local runners** also stops the active local turn. Quit to clear any dashboard link token from memory.
+
+## Native conversation boundaries
+
+Studio uses Codex App Server and Claude Code print mode. The installed CLIs must support the options in the bundled adapters. Conversation turns disable shell execution and external tools. Studio checks the original directory, while new provider conversations use a separate folder under `~/Library/Application Support/Research OS/Workspaces`. This release supports discussion and research handoffs. Use a separately approved runner for experiment execution. Original provider logs and provider-side data live outside the encrypted Studio vault.
+
+If Codex reports an active writer, cancel to keep the draft or approve **Continue in a branch**. The new thread has a distinct ID. For a Studio-created Codex branch, the local history reader validates its original session and fork boundary before combining earlier messages with newer turns. Moving or deleting the original project, removing session logs or revoking discovery can prevent retrieval. **Refresh** reloads available history. A missing provider session never silently becomes a new conversation.
 
 ## Storage and recovery
 

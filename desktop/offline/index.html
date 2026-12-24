@@ -39,9 +39,13 @@
       <div id="warning" role="alert" hidden><span></span><button id="retry-save">Retry save</button></div>
       <section id="timeline" aria-label="Research notebook" tabindex="0"><div id="messages" class="measure"></div></section>
       <section id="writing" class="measure">
+        <div class="line" id="contextbar"><small id="mode" hidden></small><button class="quiet" id="memory" hidden>Research state</button></div>
         <div id="composer">
           <textarea id="draft" rows="3" aria-label="Research note or question" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="64000" placeholder="Write a note or question in Markdown…"></textarea>
           <div class="actions">
+            <select id="route" aria-label="Conversation agent">
+              <option value="">Quick question</option><option value="codex">Codex</option><option value="claude">Claude Code</option>
+            </select>
             <button id="preview" class="quiet">Preview</button>
             <div class="spacer"></div>
             <button id="agent">Ask an agent…</button>

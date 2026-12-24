@@ -10,6 +10,7 @@ struct LocalHistory {
     let project: String
     let id: String?
     let bytes: Int
+    let workspace: String?
     var display: [String: Any] {
       ["provider": provider, "title": title, "project": project,
        "timestamp": date.timeIntervalSince1970 * 1000, "bytes": bytes, "canResume": id != nil, "sessionId":id ?? ""]
@@ -73,7 +74,7 @@ struct LocalHistory {
         let stem = url.deletingPathExtension().lastPathComponent
         let id = UUID(uuidString: String(stem.suffix(36)))?.uuidString.lowercased()
         var title = provider == "codex" ? names[id ?? ""] ?? "" : ""
-        var project = "", first = "", nested = false
+        var project = "", first = "", nested = false, workspace: String? = nil
         for row in records(url, 65536) {
           let payload = row["payload"] as? [String: Any] ?? [:]
           if row["isSidechain"] as? Bool == true ||
@@ -82,6 +83,7 @@ struct LocalHistory {
             break
           }
           if project.isEmpty, let cwd = (payload["cwd"] ?? row["cwd"]) as? String {
+            workspace = cwd
             project = (cwd as NSString).lastPathComponent
           }
           if provider == "codex", title.isEmpty, let name = payload["title"] as? String { title = name }
@@ -102,7 +104,7 @@ struct LocalHistory {
         if title.isEmpty { title = first.isEmpty ? "Untitled conversation" : first }
         let clean = title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         result.append(Entry(url:url, provider:provider, date:date, title:String(clean.prefix(150)),
-                            project:project, id:id, bytes:bytes))
+                            project:project, id:id, bytes:bytes, workspace:workspace))
       }
     }
     return result.sorted { $0.date > $1.date }
@@ -176,7 +178,7 @@ final class RecentPicker: NSObject, WKScriptMessageHandlerWithReply, WKNavigatio
       else { return replyHandler(nil,"Invalid local context") }
       let entry = entries[index]
       replyHandler(true,nil)
-      close(["provider":entry.provider, "title":entry.title,"sessionId":entry.id ?? "",
+      close(["provider":entry.provider, "title":entry.title,"sessionId":entry.id ?? "", "native":entry.id != nil,
              "brief":["text":text,"kind":kind,"count":count]] as [String:Any])
     case "continue":
       guard let result = body["selection"] as? [String:Any],

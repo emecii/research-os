@@ -231,6 +231,8 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             throw StudioFailure("Turn cancelled.")
           }
           reply(["text":try await turn.run(h,messages)],nil)
+        case "checkpoint", "native":
+          reply(try await research(action,body),nil)
         case "recent": recent(reply)
         case "lab": openLab(); reply(true,nil)
         case "link","publish","remove","unlink":
@@ -244,5 +246,90 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
         }
       } catch { reply(nil,error.localizedDescription) }
     }
+  }
+}
+
+extension Studio {
+  // Resolve the provider record from a UUID. Never accept a working directory,
+  // executable, log path or arbitrary command supplied by web content.
+  private func research(_ action:String,_ body:[String:Any]) async throws -> [String:Any] {
+    guard let notebook = body["notebook"] as? String, UUID(uuidString:notebook) != nil,
+          let library = state as? [String:Any], let rows = library["sessions"] as? [[String:Any]],
+          let row = rows.first(where: {$0["id"] as? String == notebook}),
+          let provider = body["provider"] as? String, ["codex","claude"].contains(provider),
+          let question = body["question"] as? String, question.utf16.count <= 128000
+    else { throw StudioFailure("Save the research notebook before continuing.") }
+    let ids = row["threads"] as? [String:String] ?? [:]
+    let id = ids[provider]
+    let original = (row["continuation"] as? [String:Any])?["source"] as? String
+    let branched = (row["branches"] as? [String:String])?[provider]
+    let isOriginal = id != nil && (original == provider + ":" + (id ?? "") ||
+      (branched != nil && original == provider + ":" + (branched ?? "")))
+    let fm = FileManager.default
+    var request:[String:Any] = ["provider":provider,"question":question]
+    var directory:URL
+    if let id {
+      guard UUID(uuidString:id) != nil else { throw StudioFailure("Invalid session identifier.") }
+      request["sessionId"] = id
+    }
+    if isOriginal {
+      guard UserDefaults.standard.bool(forKey:"AllowLocalResearchDiscovery") else {
+        throw StudioFailure("Choose Import session and allow local discovery to reconnect.")
+      }
+      let history = LocalHistory(home:fm.homeDirectoryForCurrentUser)
+      let matches = await Task.detached { history.sessions().filter { $0.provider == provider && $0.id == id } }.value
+      guard matches.count == 1, let source = matches.first, source.bytes <= LocalHistory.maximum else {
+        throw StudioFailure("Couldn’t uniquely locate this session within the 64 MiB limit. Reopen it from Import session.")
+      }
+      request["path"] = source.url.path
+      if let branched { request["ancestorId"] = branched }
+      if action == "checkpoint" { return try await turn.adapter("research_memory",request) }
+      guard let cwd = source.workspace, cwd.hasPrefix("/"), !cwd.isEmpty else {
+        throw StudioFailure("The original project folder is missing from this session.")
+      }
+      directory = URL(fileURLWithPath:cwd,isDirectory:true)
+      guard (try? directory.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true else {
+        throw StudioFailure("Reconnect the original project folder before resuming.")
+      }
+    } else {
+      let base = try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+      directory = base.appendingPathComponent("Research OS/Workspaces").appendingPathComponent(notebook)
+      if action == "checkpoint" {
+        guard id != nil else { throw StudioFailure("Send a first question to start this conversation.") }
+        request["cwd"] = directory.path
+        return try await turn.adapter("research_memory",request)
+      }
+      try fm.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+    }
+    guard let executable = Tools.paths(provider).first, !question.isEmpty else {
+      throw StudioFailure("Install and sign in to the selected agent first.")
+    }
+    let name = provider == "codex" ? "Codex" : "Claude Code"
+    let cross = body["handoff"] as? Bool == true
+    let location = isOriginal ? directory.path : "Studio’s separate project folder"
+    let operation = id == nil ? "Start a new conversation" : "Append to the existing conversation"
+    let disclosure = cross ? "Send the reviewed handoff and question" : "Send your question"
+    guard confirm(cross ? "Hand off to \(name)?" : "\(id == nil ? "Start" : "Resume") \(name)?",
+      "\(disclosure) using your account. \(operation) in \(location). Provider usage and local session logging apply. Nothing is published to your lab.",cross ? "Send handoff" : "Send") else {
+      throw StudioFailure("Cancelled. Your draft is still here.")
+    }
+    var run:[String:Any] = ["provider":provider,"prompt":question,"cwd":directory.path,"executable":executable]
+    if let id { run["sessionId"] = id }
+    var response:[String:Any]
+    var fork = false
+    do { response = try await turn.adapter("native_turn",run) }
+    catch {
+      guard provider == "codex", id != nil, error.localizedDescription.lowercased().contains("active writer") else { throw error }
+      guard confirm("Codex has this conversation open",
+        "Continue in a new Codex branch with the original history and project folder? Future questions in this notebook will use the branch. The original stays unchanged. Cancel to retry after closing the other session.",
+        "Continue in a branch") else { throw StudioFailure("The original is still open. Your draft is saved.") }
+      run["forkIfBusy"] = true
+      response = try await turn.adapter("native_turn",run)
+      fork = response["forkedFrom"] as? String == id && response["sessionId"] as? String != id
+    }
+    guard let next = response["sessionId"] as? String, UUID(uuidString:next) != nil,
+          fork || id == nil || next.lowercased() == id?.lowercased(), let answer = response["text"] as? String,
+          !answer.isEmpty else { throw StudioFailure("The provider didn’t confirm the conversation ID. Check the original session.") }
+    return ["text":answer,"sessionId":next.lowercased(),"forked":fork]
   }
 }
