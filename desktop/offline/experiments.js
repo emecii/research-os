@@ -9,6 +9,7 @@ function studioExperiments(ui) {
   const count = (n,unit) => n+" "+unit+(n===1?"":"s");
   const example = 'from pathlib import Path\n\nvalues = [2, 4, 6]\nmean = sum(values) / len(values)\nprint(f"Mean = {mean}")\nPath("output/mean.txt").write_text(str(mean))\n';
   let running = false;
+  const auto=studioAutoLab(ui,{report,open,locked:()=>running,setRunning:value=>{running=value;}});
 
   function validate(data) {
     const {files,entrypoint="experiment.py",timeout=20} = data || {};
@@ -95,7 +96,7 @@ function studioExperiments(ui) {
     if (!saved) notify("Run held in memory. Retry saving before closing Studio.");
   }
 
-  function preview(s,name,input,expected=null,back=null) {
+  function preview(s,name,input,expected=null,back=null,onComplete=null) {
     const core=validate(input);
     const route=ResearchFlow.route(core);
     const snapshot={...core,runtime:route.runtime};
@@ -185,7 +186,9 @@ function studioExperiments(ui) {
         match:replay?differences(first,replay).length===0:null};
       (s.experiments ||= []).unshift(record);
       const saved=await changed(s);
-      draw(false);report(s,record);
+      draw(false);
+      if (onComplete && saved) return onComplete(record);
+      report(s,record);
       if (!saved) notify("Record held in memory. Retry saving before quitting.");
     },"primary");
     engine.disabled=begin.disabled=route.blocked;
@@ -197,14 +200,14 @@ function studioExperiments(ui) {
     const brief=field("What should the recipient check?",
       "Reproduce the results from the supplied inputs. Check the method and assumptions independently, then return your findings and any discrepancies.",true,1600);
     brief.rows=3;
-    explain("The recipient can open this file with Experiments → Import JSON, run the plan locally, and export their review. No account or matching agent required.");
+    explain("Send the code, selected inputs and receipt to one lab member for a live review. For an offline handoff, save the file and ask the recipient to use Experiments → Import JSON.");
     const manifest=element("details");
     manifest.append(element("summary","Included · "+record.snapshot.files.length+" source files, logs, results and verification history"));
     for (const file of record.snapshot.files) manifest.append(details(file.name,file.content));
     manifest.append(details("Run and evidence",JSON.stringify({...record,snapshot:undefined},null,2)));
     $("fields").append(manifest);
-    explain("This unencrypted file can contain sensitive data. Other notebook messages and account credentials are not attached. Nothing is sent automatically.");
-    controls(button("Back",()=>report(s,record)),button("Save handoff…",async()=>{
+    explain("Saved files include the full run history and are unencrypted. Live review shares only the final run and your brief. Check all files for sensitive data.");
+    controls(button("Back",()=>report(s,record)),button("Send to lab member",()=>ui.liveReview(s,record,brief.value.trim())),button("Save handoff…",async()=>{
       if (!brief.value.trim()) throw Error("Describe the review first.");
       if (await call("exportExperiment",{notebook:s.id,id:record.id,brief:brief.value.trim()})) report(s,record);
     },"primary"));
@@ -213,6 +216,7 @@ function studioExperiments(ui) {
   function report(s,record) {
     const {result:r,snapshot}=record;
     sheet(record.summary?"Research synthesis":"Experiment results");
+    if (record.trajectory) auto.trace(record);
     if (record.repair) {
       explain("Original attempt failed. Studio added import "+record.repair.module+(record.repair.failed===r?" before interruption.":" for the retry."));
       $("fields").append(details("Original attempt",JSON.stringify(record.repair,null,2)));
@@ -274,7 +278,7 @@ function studioExperiments(ui) {
       if (!ok) notify("Note held in memory. Retry saving before closing.");
     });
     attach.disabled=attached;
-    controls(button("Experiments",()=>open(s)),attach,button("Export run…",async()=>{
+    controls(button("Experiments",()=>open(s)),button("Follow-up experiment",()=>auto.start(s,{record})),attach,button("Export run…",async()=>{
       await call("exportExperiment",{notebook:s.id,id:record.id});
     }),button("Request review",()=>handoff(s,record)),button("Replay exact run",()=>run(s,record.name,snapshot,record)),
       button("Plan & verify",()=>preview(s,record.name,snapshot,r,()=>report(s,record)),"primary"));
@@ -295,7 +299,7 @@ function studioExperiments(ui) {
     const picker=element("input");
     picker.type="file"; picker.accept=".json,application/json"; picker.hidden=true; picker.id="experiment-file";
     const importButton=button("Import JSON…",()=>picker.click());
-    const row=line(importButton,element("small",draft?"Review the extracted code before running.":"Or edit the Python example below."),picker);
+    const row=line(button("Autonomous experiment",()=>auto.start(s,{files:inputs}),"primary"),importButton,element("small",draft?"Review the extracted code before running.":"Or edit the Python example below."),picker);
     $("fields").append(row);
     const name=field("Experiment name",draft?.title?.slice(0,180)||"Sample mean",false,180);
     let choice;
@@ -413,7 +417,7 @@ function studioExperiments(ui) {
       for (const record of s.experiments) {
         const item=button("",()=>report(s,record),"inbox-card");
         item.append(element("strong",record.name),element("small",new Date(record.at).toLocaleString()),
-          element("span",record.interrupted?"Incomplete":record.verdict?.ok===false?"Review needed":record.result.exit_code!==0?"Failed":record.match===false?"Mismatch":record.match?"Matched":"Complete","task-status"));
+          element("span",record.interrupted?"Incomplete":record.passed===false||record.verdict?.ok===false?"Review needed":record.result.exit_code!==0?"Failed":record.match===false?"Mismatch":record.match?"Matched":"Complete","task-status"));
         history.append(line(item));
       }
       $("fields").append(history);
@@ -426,5 +430,5 @@ function studioExperiments(ui) {
     if (latest) host.append(button(count(s.experiments.length,"experiment run")+" · View latest",
       ()=>report(s,latest),"task-strip experiment-strip"));
   }
-  return {open,render,offer,report};
+  return {open,render,offer,report,preview};
 }

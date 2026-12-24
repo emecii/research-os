@@ -808,7 +808,8 @@
     }
   }
   const experiments=studioExperiments({$,button,element,line,sheet,field,controls,explain,details,
-    call,changed,draw,current,uuid,notify,busy:()=>!!active});
+    call,changed,draw,current,uuid,notify,busy:()=>!!active,
+    liveReview:(...args)=>collaboration.liveReview(...args)});
   $("experiments").onclick=()=>experiments.open(current());
   const collaboration = studioRoundtrip({experiments,$,button,element,line,sheet,close,field,controls,explain,details,
     exclusive,call,changed,draw,current,entry,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,

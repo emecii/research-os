@@ -241,3 +241,11 @@ details pre { white-space:pre-wrap; margin:6px 0; font:13px/1.55 -apple-system,s
 .flow-steps li[data-state=failed] span{background:#ffe0d8;color:#952a10}
 .flow-limit{font-weight:570;color:var(--green)}
 #sheet:has(.flow-intro) #controls{position:sticky;bottom:-23px;padding:14px 0;background:white;border-top:1px solid var(--edge)}
+.auto-options>label{flex:1 1 118px;min-width:0}
+.auto-options select{width:100%}
+#sheet:has(.auto-options){width:min(730px,94vw)}
+#fields .auto-file{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+#fields .auto-file input{width:auto;accent-color:var(--green)}
+.auto-files>.actions{justify-content:space-between}
+.auto-files details{min-width:0;max-width:100%}
+#sheet:has(.auto-options) #controls{position:sticky;bottom:-23px;padding:12px 0;background:white;border-top:1px solid var(--edge)}

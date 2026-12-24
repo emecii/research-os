@@ -89,7 +89,7 @@ final class LocalTurn {
             while let end = pending.firstIndex(of:10) {
               let stage = String(decoding:pending[..<end],as:UTF8.self)
               pending.removeSubrange(...end)
-              if ["started","accepted","activity","receiving"].contains(stage) {
+              if ["started","accepted","activity","receiving","generating1","generating2","generating3","executing1","executing2","executing3","replaying","evaluating"].contains(stage) {
                 Task { @MainActor in progress(stage) }
               }
             }

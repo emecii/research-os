@@ -325,6 +325,34 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard save.runModal() == .OK, let url = save.url else { reply(false,nil); return }
           try bytes.write(to:url,options:.atomic)
           reply(true,nil)
+        case "autonomous":
+          guard approved == nil, workflow == nil, !turn.running,
+            let id = body["id"] as? String, UUID(uuidString:id) != nil,
+            let provider = body["provider"] as? String, ["codex","claude"].contains(provider),
+            let executable = Tools.paths(provider).first,
+            let runtime = body["runtime"] as? String, ["monty","docker"].contains(runtime),
+            let objective = body["objective"] as? String, (1...4000).contains(objective.count),
+            let files = body["files"] as? [[String:String]], files.count <= 19,
+            files.allSatisfy({Set($0.keys)==["name","content"]}),
+            let attempts = body["maxAttempts"] as? Int, (1...3).contains(attempts),
+            let seconds = body["maxSeconds"] as? Int, (30...600).contains(seconds),
+            let timeout = body["timeout"] as? Int, (1...60).contains(timeout),
+            let output = body["requiredOutput"] as? String, output.hasSuffix(".json")
+          else { throw StudioFailure("Check your local CLI installation, active runs and experiment limits.") }
+          let agent = provider == "codex" ? "Codex" : "Claude Code"
+          let count = files.reduce(0) { $0 + ($1["content"]?.utf8.count ?? 0) }
+          let scope = "Each \(agent) attempt starts a fresh session with the objective, selected inputs (\(count) bytes) and feedback from prior attempts. Provider usage and logging apply. No other notebook history is attached.\n\nModel call limit · \(attempts)\nUp to \(attempts+1) local \(runtime) runs including replay, \(timeout) seconds each and \(seconds) seconds total. Generated scripts run without network access. Nothing is posted to the lab."
+          guard confirm("Run an autonomous experiment?",scope,"Approve experiment") else { throw StudioFailure("Cancelled. No calls made.") }
+          var request:[String:Any] = ["provider":provider,"executable":executable,"runtime":runtime,
+            "objective":objective,"files":files,"maxAttempts":attempts,"maxSeconds":seconds,"timeout":timeout,"requiredOutput":output]
+          if let criteria = body["criteria"] as? [String:Any] { request["criteria"] = criteria }
+          let progress: LocalTurn.Progress = { [weak self] stage in
+            guard let self, self.view.url == self.page else { return }
+            self.view.callAsyncJavaScript("window.studioExperimentActivity?.(id,stage)",arguments:["id":id,"stage":stage],in:nil,in:.page,completionHandler:nil)
+          }
+          let receipt = try await turn.adapter("autonomous",request,progress:progress)
+          guard let result = receipt["result"] as? [String:Any] else { throw StudioFailure("Missing experiment receipt.") }
+          reply(result,nil)
         case "experiment", "approveWorkflow":
           guard approved == nil, !turn.running, let seconds = body["timeout"] as? Int,
             (1...60).contains(seconds), let files = body["files"] as? [[String:String]],
@@ -435,14 +463,16 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }
           reply(["text":try await turn.run(h,messages)],nil)
         case "delegations":
+          if body["op"] as? String == "refresh" {
+            guard !syncing, sync.linked, let member = sync.identity else { reply(nil,nil); return }
+            let board = try await sync.tasks("list",nil,nil)
+            guard sync.linked, member == sync.identity, !syncing else { reply(nil,nil); return }
+            reply(board,nil)
+            return
+          }
           guard !syncing else { throw StudioFailure("Wait for the current sync to finish.") }
           syncing = true
           defer { syncing = false }
-          if body["op"] as? String == "refresh" {
-            guard sync.linked else { reply(nil,nil);return }
-            reply(try await sync.tasks("list",nil,nil),nil)
-            return
-          }
           if !sync.linked { _ = try await link() }
           let op = body["op"] as? String ?? "list"
           let payload = body["payload"] as? [String:Any]

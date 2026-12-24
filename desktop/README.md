@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.16.0
+# Research OS for Mac · 0.17.0
 
 ## On this Mac
 
@@ -98,6 +98,24 @@ For a Developer ID release, install the signing identity and its private key in 
 Only the top frame of the configured HTTPS pilot can call the shared lab bridge. The bridge allows discovery, session start, stop and stop-all. The origin and runner entry point are fixed. A temporary session credential goes into the child process through a pipe. No shell command, arbitrary file path, provider secret or reusable lab login is passed through the launch arguments.
 
 The shared lab is remote code and must be trusted. Its operator can update the web UI. While authorized, the pilot can dispatch provider requests to local sessions. Keep the dashboard secure and review provider billing and session content. The default app does not start experiments unless explicitly approved. A fresh build is required to update the bundled runner.
+
+## Run an autonomous experiment
+
+Choose **Experiments → Autonomous experiment**, or open a saved result and choose **Follow-up experiment**. Prior output files start unchecked. Select only what the provider should see. Give a concrete question and a measurement. For example, ask for the difference between two treatment means, the number of observations, and any missing values.
+
+1. Choose Codex or Claude Code and the local runtime. Monty handles lightweight calculations. Docker offers the Python standard library. Neither installs packages. Each attempt starts a fresh, tool-restricted provider session.
+2. Set one to three attempts and a total time limit. The optional numeric check should be a known input invariant, such as an expected sample count. The required artifact is a nonempty JSON object in `output/result.json`.
+3. Approve once. The objective, selected input contents and bounded feedback from unsuccessful attempts may go to the chosen provider. Account usage and provider logging apply. Unselected notebook messages stay out of the request. The generated code runs offline in the selected sandbox for at most 20 seconds per run.
+4. Studio retries malformed outputs and execution errors within the approved limits. It retains valid measurements that miss a threshold. A fresh replay checks the selected script. Inspect the attempt history, script, output and hashes before accepting a claim. Keep Studio open during execution. Stopping or timing out may leave no completed record.
+5. Use **Add to notebook** to link a completed experiment. The local encrypted record includes the attempt history. File exports are unencrypted.
+
+## Request a live review on another machine
+
+Choose **Request review → Send to lab member**. Connect to the private lab if prompted, select the recipient, and inspect what will be sent before posting. The final script, input files, logs, output, receipt, experiment name and review brief go to the lab server. Autonomous runs use a generic shared title to keep the original question private. Review generated code and outputs for details derived from the question. Prior agent attempts and unrelated notebook history stay local. Large packages over 64,000 characters require a file handoff.
+
+On a second linked Studio installation, open **Task inbox**, claim the task and choose **Verify locally**. Inspect the code and approve a fresh run and replay. A reviewer can check the evidence manually or choose **Review with Claude Code** or another compatible agent. Check the provider input before sending it. Reviewers submit findings and evidence explicitly. The sender can request changes or accept the result. Acceptance does not automatically send the review to an agent.
+
+The linked inbox polls every ten seconds while open. Linked notebook tasks refresh every thirty seconds while the notebook is visible. This is asynchronous collaboration. The recipient controls their own machine, credentials and resource approvals. No always-on agent or remote shell is required.
 
 ## Run a local experiment
 
