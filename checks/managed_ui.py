@@ -1,11 +1,13 @@
 """Use actual Studio and dashboard sessions on a temporary lab. Only Supabase is simulated."""
+from base64 import urlsafe_b64encode
+from hashlib import sha256
 import os
 import secrets
 import sqlite3
 import tempfile
 import threading
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -109,6 +111,78 @@ def check(browser, lab, board):
     page.close()
 
 
+def check_magic(browser, lab, board):
+    context = browser.new_context()
+    errors, verifiers, challenges = [], [], []
+    destination = lab + ("/problems.html" if board else "/dashboard.html")
+    auth_code = secrets.token_urlsafe(25)
+    def prepare(page):
+        page.set_default_timeout(6000)
+        page.on("pageerror",lambda e: errors.append(str(e)))
+
+    def supabase(r):
+        req = r.request
+        url = urlsplit(req.url)
+        assert req.method == "POST" and req.headers["apikey"] == PUBLISHABLE
+        assert not req.headers.get("referer") and not req.headers.get("authorization")
+        body = req.post_data_json
+        headers = {"Access-Control-Allow-Origin":lab}
+        if url.path == "/auth/v1/otp":
+            assert parse_qs(url.query) == {"redirect_to":[destination]}
+            challenge = body.pop("code_challenge")
+            assert body == dict(email=ADDRESS,create_user=False,code_challenge_method="s256")
+            assert challenge not in challenges
+            challenges.append(challenge)
+            return r.fulfill(json={},headers=headers)
+        assert url.path == "/auth/v1/token" and url.query == "grant_type=pkce"
+        assert body["auth_code"] == auth_code
+        verifier = body["code_verifier"]
+        assert verifier not in verifiers
+        verifiers.append(verifier)
+        assert urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=") == challenges[-1]
+        return r.fulfill(json={"access_token":RAW,"refresh_token":REFRESH}, headers=headers)
+
+    context.route(AUTH + "/**",supabase)
+    context.on("page",prepare)
+    page = context.new_page()
+    page.goto(destination)
+    expect(page.locator("#email-submit")).to_contain_text("sign-in link")
+    page.fill("#lab-email", ADDRESS)
+    page.click("#email-submit")
+    expect(page.locator("#email-hint")).to_contain_text("Keep this tab open")
+    expect(page.locator("#lab-otp")).not_to_be_visible()
+    assert ADDRESS not in page.evaluate("JSON.stringify([sessionStorage,localStorage])")
+    # A different surface cannot authorize this one, even in the same browser.
+    wrong = context.new_page()
+    wrong.goto(lab + ("/dashboard.html" if board else "/problems.html") + "?code=" + auth_code)
+    expect(wrong.locator("#email-hint")).to_contain_text("Connecting")
+    assert auth_code not in wrong.url
+    assert not verifiers
+    wrong.close()
+    if board:
+        receiver = context.new_page()
+        receiver.goto(destination + "?code=" + auth_code)
+        expect(receiver.locator("#email-hint")).to_contain_text("Return to your original")
+        assert receiver.url == destination
+        assert receiver.evaluate("JSON.stringify([sessionStorage,localStorage])") == "[{},{}]"
+    else:
+        page.goto(destination + "?code=" + auth_code)
+    expect(page.locator("#identity")).to_have_text("Invited member")
+    assert page.url == destination
+    assert len(verifiers) == 1
+    stored = page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href,document.cookie])")
+    assert all(value not in stored for value in (ADDRESS, RAW, REFRESH, auth_code, verifiers[0], "ros_studio_"))
+    with page.expect_response(lambda res: res.url.endswith("/logout")):
+        page.click("#logout")
+    expect(page.locator("#welcome")).to_be_visible()
+    page.goto("about:blank")
+    page.goto(destination+"#error=access_denied&error_description=private")
+    expect(page.locator("#email-hint")).to_contain_text("expired")
+    assert page.url == destination
+    assert not errors, errors
+    context.close()
+
+
 if __name__ == "__main__":
     subject = str(uuid4())
 
@@ -117,7 +191,7 @@ if __name__ == "__main__":
         return dict(id=subject,role="authenticated",email=ADDRESS,email_confirmed_at="2020-01-01T00:00:00+00:00")
 
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw, \
-            patch.dict(os.environ,RESEARCH_OS_SUPABASE_URL=AUTH,RESEARCH_OS_SUPABASE_KEY=PUBLISHABLE), \
+            patch.dict(os.environ,RESEARCH_OS_SUPABASE_URL=AUTH,RESEARCH_OS_SUPABASE_KEY=PUBLISHABLE,RESEARCH_OS_MAGIC_LINK="0"), \
             patch.object(managed_auth,"_user",user):
         db = folder + "/lab.db"
         issue(db,"lab","Invited member","researcher")
@@ -131,7 +205,10 @@ if __name__ == "__main__":
             try:
                 for board in (False,True):
                     check(browser, f"http://127.0.0.1:{srv.server_port}", board)
+                with patch.dict(os.environ,RESEARCH_OS_MAGIC_LINK="1"):
+                    for board in (False,True):
+                        check_magic(browser, f"http://127.0.0.1:{srv.server_port}", board)
             finally:
                 browser.close()
                 srv.shutdown()
-    print("Simulated email OTP, live lab session exchange, retry and revocation passed on both surfaces.")
+    print("Simulated OTP and PKCE email links, live lab session exchange, retry and revocation passed on both surfaces.")

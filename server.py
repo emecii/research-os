@@ -263,6 +263,11 @@ def tasks(path, route, data=None, authorization=None, shared=False):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        # Passwordless callbacks include a single-use authorization code.
+        path = getattr(self, "path", "").partition("?")[0]
+        self.log_message('"%s %s" %s %s', self.command, path, code, size)
+
     def send_body(self, status, body, mime="application/json"):
         self.send_response(status)
         if mime == "application/zip":

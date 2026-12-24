@@ -6,9 +6,9 @@
 
 [Delegate from a conversation](docs/studio-delegation.md) to a local agent, a cloud member or a cloud agent. Preparing briefs and running your own agents requires no lab login. [Managed sign-in](docs/managed-auth.md) is optional for shared labs.
 
-## Professor quick start · Mac preview 0.15
+## Professor quick start · Mac preview 0.15.1
 
-[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.15.0/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
+[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.15.1/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
 
 1. Unzip the archive on macOS 13 or later. Move **Research OS** into Applications. The preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings and use the [local build instructions](desktop/README.md#build-and-verify).
 2. Choose **New research** and pick Codex, Claude Code, GitHub Copilot or offline notes. For an existing project, choose **Import session**, search by title or session ID and click **Continue**. Reopen earlier preview imports this way once to establish their native connection.

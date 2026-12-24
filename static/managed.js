@@ -15,6 +15,15 @@ window.labEmail = (() => {
     const form = $("email-login");
     const email = $("lab-email"), code = $("lab-otp"), submit = $("email-submit");
     const hint = $("email-hint"), change = $("email-change");
+    const query = new URLSearchParams(location.search);
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    let callback = query.has("code") ? query.get("code") :
+      query.has("error") || fragment.has("error") || fragment.has("access_token") ? "" : null;
+    if (callback !== null) {
+      history.replaceState(null,"",location.pathname);
+      query.delete("code");
+    }
+    const validCode = value => typeof value === "string" && /^[A-Za-z0-9._~-]{8,2048}$/.test(value);
     let config, origin;
     try {
       const response = await fetch("/api/managed", {cache:"no-store", redirect:"error"});
@@ -36,64 +45,192 @@ window.labEmail = (() => {
       if (!res.ok) throw Object.assign(Error(),{status:res.status});
       return res.json();
     }
-    let verifying = false, generation = 0;
+    const magic = config.magicLink === true;
+    const destination = location.origin + location.pathname;
+    const pendingKey = "ros-pkce:" + destination;
+    const channel = magic && window.BroadcastChannel ? new BroadcastChannel(pendingKey) : null;
+    let cancelRelay = () => {};
+    const removePending = () => {
+      try { sessionStorage.removeItem(pendingKey); } catch { /* Storage blocked. */ }
+    };
+    const encode = bytes => btoa(String.fromCharCode(...bytes))
+      .replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+    const random = () => encode(crypto.getRandomValues(new Uint8Array(32)));
+    const valid = value => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+    const expired = "This link has expired or was already used. Request a new sign-in link.";
+    let verifying = false, generation = 0, timer, checking = false;
+    function pending() {
+      try {
+        const state = JSON.parse(sessionStorage.getItem(pendingKey));
+        if (state?.destination === destination && state.origin === origin && valid(state.verifier) &&
+            valid(state.id) && state.until > Date.now() && state.until <= Date.now()+900000) return state;
+      } catch { /* Corrupt or unavailable storage never authorizes sign-in. */ }
+      return null;
+    }
     function step(verify) {
       verifying = verify;
       code.value = hint.textContent = "";
+      hint.classList.remove("failed");
       email.readOnly = verify;
-      code.required = verify;
-      change.hidden = $("code-field").hidden = !verify;
-      submit.textContent = verify ? "Verify and sign in" : "Email me a code";
-      if (verify) hint.textContent = "Check your invited email for a one-time code.";
+      email.parentElement.hidden = magic && verify;
+      code.required = verify && !magic;
+      change.hidden = !verify;
+      $("code-field").hidden = !verify || magic;
+      submit.hidden = magic && verify;
+      submit.textContent = magic ? "Email me a sign-in link" : verify ? "Verify and sign in" : "Email me a code";
+      change.textContent = magic ? "Request a new link" : "Change email or request a new code";
+      if (verify) hint.textContent = magic ?
+        "Check your invited email. Keep this tab open and open the link in this browser." :
+        "Check your invited email for a one-time code.";
     }
     function clear() {
+      cancelRelay();
       generation++;
+      clearTimeout(timer);
+      if (magic) removePending();
       email.value = "";
       step(false);
     }
-    change.onclick = () => { step(false); email.focus(); };
-    window.addEventListener("pagehide", clear);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (submit.disabled) return;
+    function fail(message) {
+      hint.classList.add("failed");
+      hint.textContent = message;
+    }
+    function waitForLink(state) {
+      step(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!checking) { clear(); fail(expired); }
+      }, state.until-Date.now());
+    }
+    async function attempt(authCode, state) {
+      if (checking || submit.disabled) return false;
+      checking = true;
       const version = generation;
       const address = email.value.trim(), otp = code.value.trim();
       code.value = "";
       const disabled = [...$("welcome").querySelectorAll("input:enabled,button:enabled")];
       for (const el of disabled) el.disabled = true;
       hint.classList.remove("failed");
-      hint.textContent = verifying ? "Checking code…" : "Requesting a code…";
+      hint.textContent = verifying ? "Signing in…" : magic ? "Requesting a link…" : "Requesting a code…";
       let exchanging = false;
       try {
         if (!verifying) {
-          await send(origin+"/auth/v1/otp", {email:address,create_user:false}, config.publishableKey);
-          if (version === generation) step(true);
+          cancelRelay();
+          const payload = {email:address,create_user:false};
+          let url = origin+"/auth/v1/otp";
+          if (magic) {
+            state = {id:random(), verifier:random(), origin, destination, until:Date.now()+900000};
+            const hash = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(state.verifier));
+            payload.code_challenge = encode(new Uint8Array(hash));
+            payload.code_challenge_method = "s256";
+            url += "?redirect_to=" + encodeURIComponent(destination);
+            sessionStorage.setItem(pendingKey,JSON.stringify(state));
+          }
+          await send(url,payload,config.publishableKey);
+          if (version === generation) magic ? waitForLink(state) : step(true);
           return;
         }
-        const provider = await send(origin+"/auth/v1/verify",
-          {type:"email", email:address, token:otp}, config.publishableKey);
-        if (version !== generation) return;
+        if (magic) {
+          if (!authCode || !state || state.id !== pending()?.id) throw Error();
+          clearTimeout(timer);
+          sessionStorage.removeItem(pendingKey);
+        }
+        const provider = magic ?
+          await send(origin+"/auth/v1/token?grant_type=pkce",
+            {auth_code:authCode,code_verifier:state.verifier},config.publishableKey) :
+          await send(origin+"/auth/v1/verify",{type:"email",email:address,token:otp},config.publishableKey);
+        if (version !== generation) return false;
         if (!provider.access_token) throw Error();
         exchanging = true;
         const result = await send("/api/managed/exchange",{access_token:provider.access_token});
         if (!/^ros_studio_[A-Za-z0-9_-]{43}$/.test(result.token)) throw Error();
-        if (version !== generation) { await revoke(result.token); return; }
+        if (version !== generation) { await revoke(result.token); return false; }
         await consume(result.token);
         clear();
+        return $("welcome").hidden;
       } catch (err) {
-        if (version !== generation) return;
-        if (exchanging) step(false);
-        hint.classList.add("failed");
-        hint.textContent = err.status === 429 ? "Too many attempts. Wait before trying again." :
+        if (version !== generation) return false;
+        const wasVerifying = verifying;
+        if (magic || exchanging) clear();
+        fail(err.status === 429 ? "Too many attempts. Wait before trying again." :
           exchanging ? "Could not open this lab. Check your invitation or use your personal lab code." :
+          magic ? wasVerifying ? expired : "Could not send a link. Check your invitation or try again later." :
           verifying ? "Could not verify the code. Try again or request a new code." :
-          "Could not send a code. Check your invitation or try again later.";
+          "Could not send a code. Check your invitation or try again later.");
+        return false;
       } finally {
+        checking = false;
         for (const el of disabled) el.disabled = false;
-        if (version === generation && verifying) code.focus();
+        if (version === generation && verifying && !magic) code.focus();
+      }
+    }
+    change.onclick = () => { const address = email.value; clear(); email.value = address; email.focus(); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!magic || !verifying) attempt();
+    };
+    window.addEventListener("pagehide", () => {
+      generation++;
+      cancelRelay();
+      code.value = email.value = "";
+      clearTimeout(timer);
+      channel?.close();
+    });
+    if (magic) window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+    form.hidden = false;
+    step(false);
+    if (!magic) return clear;
+
+    // Only a tab waiting for a link to this exact page can redeem it. Neither
+    // the PKCE verifier nor the resulting access credential crosses tabs.
+    const state = pending();
+    if (state) waitForLink(state);
+    else removePending();
+    if (channel) channel.onmessage = async ({data}) => {
+      const waiting = pending();
+      if (!waiting || !verifying || checking || data?.destination !== destination || !valid(data.request)) return;
+      const reply = {destination,request:data.request,id:waiting.id};
+      if (data.kind === "offer") channel.postMessage({...reply,kind:"ready"});
+      if (data.kind === "deliver" && data.id === waiting.id && validCode(data.code)) {
+        const ok = await attempt(data.code,waiting);
+        try { channel.postMessage({...reply,kind:ok?"success":"failed"}); } catch { /* Tab closed. */ }
       }
     };
-    form.hidden = false;
+    if (callback !== null) {
+      if (!validCode(callback)) { clear(); fail(expired); }
+      else if (state) { const code = callback; callback = null; await attempt(code,state); }
+      else if (!channel) fail("Open your link in the tab where you requested it.");
+      else {
+        // Wait for a live recipient before sending a one-use code. A fresh
+        // request ID prevents a delayed reply from confirming another link.
+        const request = random();
+        let target = "";
+        const timeout = setTimeout(() => {
+          cancelRelay();
+          fail("Open the link in the same browser with the original tab still open, or request a new link.");
+        },15000);
+        hint.textContent = "Connecting to the tab where you started sign-in…";
+        const receive = ({data}) => {
+          if (data?.destination !== destination || data.request !== request || !valid(data.id)) return;
+          if (data.kind === "ready" && !target) {
+            target = data.id;
+            channel.postMessage({kind:"deliver",destination,request,id:target,code:callback});
+            callback = null;
+          } else if (target === data.id && ["success","failed"].includes(data.kind)) {
+            cancelRelay();
+            if (data.kind === "success") hint.textContent = "Signed in. Return to your original Research OS tab. You can close this tab.";
+            else fail("Sign-in failed. Return to your original tab to request another link.");
+          }
+        };
+        cancelRelay = () => {
+          callback = null;
+          clearTimeout(timeout);
+          channel.removeEventListener("message",receive);
+        };
+        channel.addEventListener("message",receive);
+        channel.postMessage({kind:"offer",destination,request});
+      }
+    }
     return clear;
   }
   return {setup,revoke};

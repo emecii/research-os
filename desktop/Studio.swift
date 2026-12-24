@@ -12,6 +12,15 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   private let page: URL
   private let sync = StudioSync()
   private var syncing = false
+  private var awaitingLink: NSAlert?
+  func receiveLink(_ url:URL) {
+    guard let alert = awaitingLink, NSApp.modalWindow === alert.window,
+      url.scheme == "researchos-studio", url.host == "signin", url.path.isEmpty,
+      let code = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="code"})?.value,
+      UUID(uuidString:code) != nil, let field = alert.accessoryView as? NSSecureTextField else { return }
+    field.stringValue = code
+    NSApp.stopModal(withCode:.alertFirstButtonReturn)
+  }
   private let turn = LocalTurn()
   private var vault: StudioVault?
   private var revision = -1
@@ -171,7 +180,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     StudioLogin(account:origin + "/" + (fixture?.lastPathComponent ?? "main"))
   }
   private func prompt(_ title:String, _ detail:String, _ label:String, _ action:String,
-                      secret:Bool = true, alternate:Bool = false) throws -> String? {
+                      secret:Bool = true, alternate:Bool = false, receive:Bool = false) throws -> String? {
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = detail
@@ -183,6 +192,8 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     alert.addButton(withTitle:action)
     alert.addButton(withTitle:"Cancel")
     if alternate { alert.addButton(withTitle:"Use lab code") }
+    if receive { awaitingLink = alert }
+    defer { awaitingLink = nil }
     let choice = alert.runModal()
     defer { input.stringValue = "" }
     if alternate && choice == .alertThirdButtonReturn { return nil }
@@ -201,11 +212,18 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     }
     let token:String
     if let service = try await sync.service(),
-       let email = try prompt("Sign in to your lab","We’ll send a one-time code through Supabase. Your research stays on this Mac until you choose to share it.","Invited email","Send code",secret:false,alternate:true) {
-      try await sync.sendCode(service,email)
-      guard let code = try prompt("Check your email","Enter the code sent to \(email).","Email code","Sign in")
-        else { throw StudioFailure("Sign-in cancelled.") }
-      token = try await sync.exchange(service,email,code)
+       let email = try prompt("Sign in to your lab","We’ll send a sign-in email through Supabase. Your research stays on this Mac until you choose to share it.","Invited email","Send email",secret:false,alternate:true) {
+      if sync.magicLink {
+        let verifier = try await sync.sendLink(service,email)
+        guard let code = try prompt("Check your email","Open the link sent to \(email) and choose Open Research Studio. You can also paste the sign-in code from that page here.","Sign-in code","Sign in",receive:true)
+          else { throw StudioFailure("Sign-in cancelled.") }
+        token = try await sync.redeem(service,code,verifier)
+      } else {
+        try await sync.sendCode(service,email)
+        guard let code = try prompt("Check your email","Enter the code sent to \(email).","Email code","Sign in")
+          else { throw StudioFailure("Sign-in cancelled.") }
+        token = try await sync.exchange(service,email,code)
+      }
     } else {
       guard let key = try prompt("Connect to your lab","Use your personal access code for \(origin). Studio only saves an expiring session in Keychain.","Personal lab code","Sign in"),
         key.range(of:#"\Aros_[A-Za-z0-9_-]{43}\z"#,options:.regularExpression) != nil

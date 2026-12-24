@@ -149,7 +149,10 @@ def dispatch(path, route, data, authorization, shared):
     settings = config() if shared else None
     if route == BASE and data is None:
         url, key = settings or ("", "")
-        return dict(enabled=bool(settings), url=url, publishableKey=key)
+        result = dict(enabled=bool(settings), url=url, publishableKey=key)
+        if settings and os.environ.get("RESEARCH_OS_MAGIC_LINK") == "1":
+            result["magicLink"] = True
+        return result
     if shared and route == BASE + "/session" and data == {}:
         with authorized(path, authorization, True) as (db, actor):
             return _issue(db, actor["id"])

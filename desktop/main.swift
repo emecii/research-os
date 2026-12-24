@@ -214,6 +214,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
       studio.reloadIfIdle()
     } else if let web { web.load(URLRequest(url: trusted(web.url) ? web.url! : landing)) }
   }
+  func application(_ application:NSApplication, open urls:[URL]) {
+    if urls.count == 1, let url = urls.first { studio?.receiveLink(url) }
+  }
   func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
     guard let studio else { return .terminateNow }
     DispatchQueue.main.async { studio.flush { ok in sender.reply(toApplicationShouldTerminate:ok) } }

@@ -1,5 +1,6 @@
 struct LoginExpired: LocalizedError { var errorDescription: String? { "Your lab login expired. Connect again." } }
 import Foundation
+import CryptoKit
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -16,6 +17,7 @@ struct LabMember: Codable, Equatable {
 @MainActor
 final class StudioSync {
   private let session: URLSession
+  private(set) var magicLink = false
   private var credential: String?
   private(set) var identity: LabMember?
   var linked: Bool { credential != nil }
@@ -170,7 +172,7 @@ extension StudioSync {
     guard let status = (response as? HTTPURLResponse)?.statusCode else { throw StudioFailure("No login response.") }
     if status == 429 { throw StudioFailure("Too many login attempts. Wait a few minutes and retry.") }
     guard (200...204).contains(status) else {
-      if key != nil { throw StudioFailure("Check your invitation and use the latest email code.") }
+      if key != nil { throw StudioFailure("Check your invitation and use the latest sign-in email.") }
       throw StudioFailure("Sign-in failed. Check your lab membership or use a personal access code.")
     }
     if data.isEmpty { return [:] }
@@ -181,7 +183,25 @@ extension StudioSync {
     guard config["enabled"] as? Bool == true, let url = config["url"] as? String,
           url.range(of:#"\Ahttps://[a-z0-9-]+\.supabase\.co\z"#, options:.regularExpression) != nil,
           let key = config["publishableKey"] as? String else { return nil }
+    magicLink = config["magicLink"] as? Bool == true
     return (url,key)
+  }
+  func sendLink(_ service:(String,String),_ email:String) async throws -> String {
+    let verifier = UUID().uuidString + UUID().uuidString
+    let challenge = Data(SHA256.hash(data:Data(verifier.utf8))).base64EncodedString()
+      .replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")
+    var url = URLComponents(string:service.0 + "/auth/v1/otp")!
+    url.queryItems = [URLQueryItem(name:"redirect_to",value:origin + "/studio-login.html")]
+    _ = try await json(url.url!.absoluteString,["email":email,"create_user":false,"code_challenge":challenge,
+      "code_challenge_method":"s256"],key:service.1)
+    return verifier
+  }
+  func redeem(_ service:(String,String),_ code:String,_ verifier:String) async throws -> String {
+    guard UUID(uuidString:code) != nil else { throw StudioFailure("Use the sign-in code from the Research OS page.") }
+    let result = try await json(service.0 + "/auth/v1/token?grant_type=pkce",["auth_code":code,
+      "code_verifier":verifier],key:service.1)
+    guard let access = result["access_token"] as? String else { throw StudioFailure("Invalid sign-in link.") }
+    return try await issue(access:access)
   }
   func sendCode(_ service:(String,String),_ email:String) async throws {
     _ = try await json(service.0 + "/auth/v1/otp",["email":email,"create_user":false],key:service.1)

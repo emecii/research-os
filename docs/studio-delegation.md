@@ -1,6 +1,6 @@
 # From a conversation to an accepted result
 
-Studio 0.15 prepares tasks on your Mac. **Delegate** opens without signing in or uploading anything. Switch destinations without retyping the brief.
+Studio 0.15.1 prepares tasks on your Mac. **Delegate** opens without signing in or uploading anything. Switch destinations without retyping the brief.
 
 | Destination | What happens |
 |---|---|
