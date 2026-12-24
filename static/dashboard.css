@@ -3,8 +3,8 @@
 .web-inner { max-width:1280px; margin:auto; display:flex; align-items:center; gap:18px; padding:18px clamp(16px,4vw,48px); }
 .web-inner { flex-wrap:wrap; }
 .web-inner #identity { overflow-wrap:anywhere; min-width:0; }
-.problem-link { color:#b1f5d6; font-weight:650; padding:10px 0; text-underline-offset:4px; }
-.problem-link:hover { color:white; }
+.problem-link, .bench-link { color:#b1f5d6; font-weight:650; padding:10px 0; text-underline-offset:4px; }
+.problem-link:hover, .bench-link:hover { color:white; }
 .web-mark { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:720; letter-spacing:-.045em; white-space:nowrap; }
 .web-mark svg { width:30px; color:#9de3c1; }
 #lab { color:#bcdbd3; border-left:1px solid #42605c; padding-left:18px; margin-right:auto; }
