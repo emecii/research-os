@@ -40,6 +40,16 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   // Never accept serialized authority from JavaScript. Only this native
   // envelope, authenticated together with the notebook, can resume a run.
   private var savedGrant: ApprovedPlan?
+  // Chat permission is deliberately independent of task and experiment grants.
+  // It binds an exact read-only conversation to a local directory identity.
+  private enum ChatPermission: Codable, Equatable {
+    case allowed(thread:String, folder:String)
+    case imported(thread:String, source:String)
+    case blocked
+  }
+  private typealias ChatPermissions = [String:[String:ChatPermission]]
+  private var chatPermissions = ChatPermissions()
+  private static let chatProviders = ["codex","claude","copilot"]
   private var sleeping = false
   private var sleepCount = 0
   @objc private func willSleep(_ notification:Notification) {
@@ -101,6 +111,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     vault = nil
     approved = nil
     savedGrant = nil
+    chatPermissions = [:]
     revision = -1
     state = NSNull()
     owner = nil
@@ -249,6 +260,13 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
         if let stored = box["autopilot"] {
           savedGrant = try JSONDecoder().decode(ApprovedPlan.self,from:JSONSerialization.data(withJSONObject:stored))
         }
+        if let stored = box["chatPermissions"] {
+          chatPermissions = try JSONDecoder().decode(ChatPermissions.self,from:JSONSerialization.data(withJSONObject:stored))
+        } else {
+          // Only authenticated, pre-upgrade bytes qualify for migration. Never
+          // infer a grant from a save message or a newly imported transcript.
+          chatPermissions = legacyChats(saved)
+        }
         state = saved
         revision = rev
       } else { revision = 0 }
@@ -260,6 +278,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   private func write(_ value: Any, _ rev:Int, _ account:LabMember?) throws {
     guard let vault else { throw StudioVault.Failure.integrity }
     var box:[String:Any] = ["state":value,"revision":rev]
+    box["chatPermissions"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(chatPermissions))
     if let account { box["owner"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(account)) }
     if let savedGrant { box["autopilot"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(savedGrant)) }
     try vault.save(JSONSerialization.data(withJSONObject:box))
@@ -381,6 +400,18 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           else { throw StudioFailure("Stale or invalid notebook. Reopen Studio before saving.") }
           try write(next,rev+1,owner)
           reply(["revision":revision],nil)
+        case "sessionPermissions", "revokeSessionPermission":
+          guard let notebook = body["notebook"] as? String, UUID(uuidString:notebook) != nil,
+            let library = state as? [String:Any], let rows = library["sessions"] as? [[String:Any]],
+            rows.contains(where:{$0["id"] as? String == notebook})
+          else { throw StudioFailure("Save this notebook before managing permissions.") }
+          if action == "sessionPermissions" { reply(chatStatus(notebook),nil) }
+          else {
+            guard let provider = body["provider"] as? String, Self.chatProviders.contains(provider)
+            else { throw StudioFailure("Choose a supported chat provider.") }
+            try revokeChat(notebook,provider)
+            reply(true,nil)
+          }
         case "status":
           reply(["python":Tools.python != nil,"codex":!Tools.paths("codex").isEmpty,
             "claude":!Tools.paths("claude").isEmpty,"apple":turn.appleAvailable,
@@ -701,6 +732,78 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
 }
 
 extension Studio {
+  private func studioDirectory(_ notebook:String) throws -> URL {
+    let base:URL
+    if let fixture { base = fixture }
+    else {
+      base = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+        appropriateFor:nil,create:true).appendingPathComponent("Research OS")
+    }
+    return base.appendingPathComponent("Workspaces").appendingPathComponent(notebook)
+  }
+
+  private func chatFolder(_ directory:URL) -> String? {
+    let resolved = directory.resolvingSymlinksInPath().standardizedFileURL
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath:resolved.path),
+      attrs[.type] as? FileAttributeType == .typeDirectory,
+      let device = attrs[.systemNumber] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber
+    else { return nil }
+    return "\(device):\(inode):\(resolved.path)"
+  }
+
+  private func legacyChats(_ saved:Any) -> ChatPermissions {
+    guard let library = saved as? [String:Any], let rows = library["sessions"] as? [[String:Any]] else { return [:] }
+    var result = ChatPermissions()
+    for row in rows {
+      guard let notebook = row["id"] as? String, UUID(uuidString:notebook) != nil,
+        let provider = row["provider"] as? String, Self.chatProviders.contains(provider),
+        let thread = (row["threads"] as? [String:String])?[provider], UUID(uuidString:thread) != nil,
+        let history = row["messages"] as? [[String:Any]],
+        history.indices.contains(where:{ i in
+          i > 0 && history[i-1]["role"] as? String == "user" &&
+          history[i]["role"] as? String == "assistant" && history[i]["provider"] as? String == provider
+        }) else { continue }
+      let ancestor = (row["branches"] as? [String:String])?[provider] ?? thread
+      if let source = (row["continuation"] as? [String:Any])?["source"] as? String,
+         source == provider + ":" + ancestor {
+        // No background history scans. On first use, require the same source
+        // and provider record in the native picker’s authorized history root.
+        result[notebook] = [provider:.imported(thread:thread,source:source)]
+      } else if let dir = try? studioDirectory(notebook), let folder = chatFolder(dir) {
+        result[notebook] = [provider:.allowed(thread:thread,folder:folder)]
+      }
+    }
+    return result
+  }
+
+  private func chatStatus(_ notebook:String) -> [String:[String]] {
+    let records = chatPermissions[notebook] ?? [:]
+    return ["providers":records.keys.filter{records[$0] != .blocked}.sorted(),
+            "blocked":records.keys.filter{records[$0] == .blocked}.sorted()]
+  }
+
+  private func permitsChat(_ notebook:String,_ provider:String,_ thread:String?,_ directory:URL) -> Bool {
+    guard let thread, let folder = chatFolder(directory) else { return false }
+    return chatPermissions[notebook]?[provider] == .allowed(thread:thread,folder:folder)
+  }
+
+  private func setChat(_ notebook:String,_ provider:String,_ permission:ChatPermission) throws {
+    let previous = chatPermissions
+    chatPermissions[notebook,default:[:]][provider] = permission
+    do { try write(state,revision,owner) }
+    catch { chatPermissions = previous; throw error }
+  }
+
+  private func rememberChat(_ notebook:String,_ provider:String,_ thread:String,_ directory:URL) throws {
+    guard UUID(uuidString:notebook) != nil, UUID(uuidString:thread) != nil, Self.chatProviders.contains(provider),
+          let folder = chatFolder(directory) else { throw StudioFailure("Cannot remember this chat location.") }
+    try setChat(notebook,provider,.allowed(thread:thread,folder:folder))
+  }
+
+  private func revokeChat(_ notebook:String,_ provider:String) throws {
+    try setChat(notebook,provider,.blocked)
+  }
+
   // Resolve the provider record from a UUID. Never accept a working directory,
   // executable, log path or arbitrary command supplied by web content.
   private func research(_ action:String,_ body:[String:Any]) async throws -> [String:Any] {
@@ -743,8 +846,7 @@ extension Studio {
         throw StudioFailure("Reconnect the original project folder before resuming.")
       }
     } else {
-      let base = try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-      directory = base.appendingPathComponent("Research OS/Workspaces").appendingPathComponent(notebook)
+      directory = try studioDirectory(notebook)
       if action == "checkpoint" {
         guard id != nil else { throw StudioFailure("Send a first question to start this conversation.") }
         if provider == "copilot" {
@@ -768,12 +870,26 @@ extension Studio {
     }
     let name = provider == "codex" ? "Codex" : provider == "copilot" ? "GitHub Copilot" : "Claude Code"
     let cross = body["handoff"] as? Bool == true
-    let location = isOriginal ? directory.path : "Studio’s separate project folder"
-    let operation = id == nil ? "Start a new conversation" : "Append to the existing conversation"
-    let disclosure = cross ? "Send the reviewed handoff and question" : "Send your question"
-    guard confirm(cross ? "Hand off to \(name)?" : "\(id == nil ? "Start" : "Resume") \(name)?",
-      "\(disclosure) using your account. \(operation) in \(location). Provider usage and local session logging apply. Nothing is published to your lab.",cross ? "Send handoff" : "Send") else {
-      throw StudioFailure("Cancelled. Your draft is still here.")
+    // A submission review can intentionally go back to its original thread
+    // while another agent is active. It has its own reviewed input, not a
+    // cross-provider conversation handoff. Confirm that destination change.
+    let changedProvider = (row["provider"] as? String).map { $0 != provider } ?? false
+    let prior = chatPermissions[notebook]?[provider]
+    guard let folder = chatFolder(directory) else { throw StudioFailure("Reconnect the project folder.") }
+    let migrated = isOriginal && id != nil && original != nil &&
+      prior == .imported(thread:id ?? "",source:original ?? "")
+    let familiar = permitsChat(notebook,provider,id,directory)
+    if (!familiar && !migrated) || (changedProvider && !cross) {
+      let operation = cross ? "Send the reviewed handoff" : "Send your question"
+      let location = isOriginal ? directory.path : "Studio’s separate project folder"
+      guard confirm("Allow chat with \(name) in this notebook?",
+        "\(operation) using your account in \(location). Future messages in this same conversation go directly to \(name). Provider usage and logging apply. Chat is read-only. Change this in Research settings.",
+        cross ? "Allow and send handoff" : "Allow and send") else {
+        throw StudioFailure("Cancelled. Your draft is still here.")
+      }
+    }
+    guard chatPermissions[notebook]?[provider] == prior, chatFolder(directory) == folder else {
+      throw StudioFailure("The chat permission or project folder changed. Review and send again.")
     }
     var run:[String:Any] = ["provider":provider,"prompt":question,"cwd":directory.path,"executable":executable]
     if let id { run["sessionId"] = id }
@@ -785,6 +901,9 @@ extension Studio {
       guard confirm("Codex has this conversation open",
         "Continue in a new Codex branch with the original history and project folder? Future questions in this notebook will use the branch. The original stays unchanged. Cancel to retry after closing the other session.",
         "Continue in a branch") else { throw StudioFailure("The original is still open. Your draft is saved.") }
+      guard chatPermissions[notebook]?[provider] == prior, chatFolder(directory) == folder else {
+        throw StudioFailure("The chat permission or project folder changed. Review and send again.")
+      }
       run["forkIfBusy"] = true
       response = try await turn.adapter("native_turn",run)
       fork = response["forkedFrom"] as? String == id && response["sessionId"] as? String != id
@@ -792,6 +911,11 @@ extension Studio {
     guard let next = response["sessionId"] as? String, UUID(uuidString:next) != nil,
           fork || id == nil || next.lowercased() == id?.lowercased(), let answer = response["text"] as? String,
           !answer.isEmpty else { throw StudioFailure("The provider didn’t confirm the conversation ID. Check the original session.") }
+    // A revoke during an in-flight turn always wins. Keep the successful
+    // answer even if persistence fails. A later send then needs consent again.
+    if (!familiar || fork), chatPermissions[notebook]?[provider] == prior, chatFolder(directory) == folder {
+      try? rememberChat(notebook,provider,next.lowercased(),directory)
+    }
     return ["text":answer,"sessionId":next.lowercased(),"forked":fork]
   }
 }

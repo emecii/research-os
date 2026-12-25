@@ -48,6 +48,7 @@ class Client:
         self.calls, self.errors = [], []
         self.remembered, self.cancel_login = False, False
         self.vault = dict(revision=0, state=None)
+        self.chat_blocked = set()
         self.thread = str(uuid4())
         self.notebook = str(uuid4())
         if professor:
@@ -81,6 +82,13 @@ class Client:
             return {"revision": self.vault["revision"]}
         if op == "status":
             return dict(linked=False, remembered=self.remembered, codex=True, claude=True, python=True)
+        if op in ("sessionPermissions", "revokeSessionPermission"):
+            assert req["notebook"] == self.notebook
+            if op == "revokeSessionPermission":
+                assert req["provider"] == "codex"
+                self.chat_blocked.add(req["provider"])
+                return True
+            return dict(providers=[] if self.chat_blocked else ["codex"], blocked=sorted(self.chat_blocked))
         if op == "unlink":
             self.remembered = False
             return dict(linked=False, remembered=False)
@@ -217,7 +225,7 @@ def workspace_recovery(browser, url, db):
                    description="Check evidence", criteria=["Report uncertainty"], dependsOn=[task["id"]])
     s["localRuns"] = [dict(context="", tasks=[task, sibling], pilot=dict(state="review", events=[]))]
     prof.reload()
-    p.get_by_role("button", name="Resume research", exact=True).click()
+    p.get_by_role("button", name="Review decision", exact=True).click()
     card = p.locator(".decision-card")
     expect(card).to_contain_text("Resume with project files?")
     expect(p.get_by_text("Allow this answer as input")).to_have_count(0)
@@ -277,7 +285,7 @@ def workspace_recovery(browser, url, db):
     expect(card.get_by_text("Mark draft reviewed")).to_be_visible()
     saved["answer"] = "Implemented K+V and K+P."
     prof.reload()
-    p.get_by_role("button", name="Resume research", exact=True).click()
+    p.get_by_role("button", name="Review decision", exact=True).click()
     assert not prof.calls_for("resumeWorkspace")
     expect(card.get_by_text("Draft scoped replacement")).to_be_visible()
     expect(card.get_by_text("Mark draft reviewed")).to_have_count(0)
@@ -331,6 +339,9 @@ def persistent_session(browser, url, db):
     expect(resume).to_be_visible()
     assert not prof.calls_for("resumeWorkspace")
     resume.click()
+    expect(p.get_by_text("Mark draft reviewed", exact=True)).to_be_visible()
+    p.click("#close")
+    expect(resume).to_have_count(0)
     expect(session).to_contain_text("Workspace connected")
     expect(session).to_contain_text(files[0])
     expect(session).to_contain_text("Prior run · Exact replay matched")
@@ -345,6 +356,11 @@ def persistent_session(browser, url, db):
     assert saved["workspace"]["integrity"]["valid"] and saved["review"] == task["review"]
     assert saved["answer"] == task["answer"] and saved["recoveries"] == task["recoveries"]
     assert not any(prof.calls_for(a) for a in ("native", "recoverTask", "localTask", "approvePlan", "delegations"))
+    session.get_by_role("button", name="Review draft", exact=True).click()
+    p.get_by_text("Mark draft reviewed", exact=True).click()
+    expect(p.get_by_text("Mark draft reviewed", exact=True)).to_have_count(0)
+    p.click("#close")
+    expect(session).to_contain_text("Plan complete. No tasks are running.")
     session.get_by_role("button", name="Prepare next task").click()
     expect(p.locator(".task-card")).to_have_count(1)
     expect(p.get_by_label("Include shared context")).not_to_be_checked()
@@ -395,12 +411,12 @@ def persistent_session(browser, url, db):
     # A new integrity failure must invalidate the good receipt, persist the
     # failure and preserve the earlier answer. It cannot consume a new turn.
     prof.workspace = None
-    resume.click()
+    session.get_by_role("button", name="Prepare next task").click()
     expect(session).to_contain_text("Workspace unavailable")
     prof.reload()
     saved = prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"][0]
     assert not (saved["workspace"].get("integrity") or {}).get("valid")
-    assert saved["answer"] == task["answer"] and saved["review"] == task["review"]
+    assert saved["answer"] == task["answer"] and saved["review"]["acknowledged"]
     assert len(prof.calls_for("native")) == 2
     assert not any(prof.calls_for(a) for a in ("recoverTask", "localTask", "approvePlan", "delegations"))
     assert not prof.errors, prof.errors
@@ -896,6 +912,91 @@ Use the published dataset and report the mean score."""
     prof.ctx.close()
 
 
+def chat_consent(browser, url, db):
+    """Exercise notebook settings and outbound context with synthetic providers."""
+    prof = Client(browser, url, db, issue(db, "consent", "Professor", "lead"), professor=True)
+    p = prof.page
+    dialogs = []
+
+    def send(text):
+        p.fill("#draft", text)
+        p.click("#agent")
+        expect(p.locator("#draft")).to_have_value("")
+
+    def decline(dialog):
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    def permission_row():
+        p.click("#manage")
+        p.get_by_role("button", name="Permissions", exact=True).click()
+        return p.locator("#session-permissions .permission-provider").filter(has_text="Codex")
+
+    def queue(text, selected_thread):
+        row = prof.vault["state"]["sessions"][0]
+        row["returns"] = [dict(id=str(uuid4()), local=True, title="Audit counts", text=text,
+                               provider="codex", sent=False, selectedThread=selected_thread)]
+        prof.reload()
+        expect(p.locator("#outgoing-context")).to_be_visible()
+
+    p.on("dialog", decline)
+    assert not prof.calls_for("sessionPermissions")
+    send("Plain follow-up")
+    assert prof.calls_for("native")[-1]["question"] == "Plain follow-up" and not dialogs
+    prof.reload()
+    send("Follow up again after reopening")
+    assert len(prof.calls_for("native")) == 2 and not dialogs
+
+    queue(FINDING, prof.thread)
+    p.locator("#outgoing-context").get_by_role("button", name="Review", exact=True).click()
+    expect(p.locator("#fields")).to_contain_text(FINDING)
+    expect(p.locator("#fields")).not_to_contain_text(PRIVATE)
+    prof.control("Done")
+    assert len(prof.calls_for("native")) == 2
+    send("Explain the paired difference.")
+    sent = prof.calls_for("native")[-1]["question"]
+    assert FINDING in sent and PRIVATE not in sent and not dialogs
+    prof.reload()
+    send("Summarize in one sentence.")
+    assert prof.calls_for("native")[-1]["question"] == "Summarize in one sentence."
+
+    queue(REVISED, prof.thread)
+    p.locator("#outgoing-context").get_by_role("button", name="Keep local").click()
+    expect(p.locator("#outgoing-context")).not_to_be_visible()
+    prof.reload()
+    send("Plain question without selected evidence")
+    assert prof.calls_for("native")[-1]["question"] == "Plain question without selected evidence"
+    assert not dialogs
+
+    queue("Private answer from another thread", str(uuid4()))
+    before = len(prof.calls_for("native"))
+    p.fill("#draft", "Should this be included?")
+    p.click("#agent")
+    expect(p.locator("#draft")).to_have_value("Should this be included?")
+    assert len(dialogs) == 1 and len(prof.calls_for("native")) == before
+    p.select_option("#route", "claude")
+    p.click("#agent")
+    expect(p.locator(".handoff-preview")).to_be_visible()
+    assert "Private answer from another thread" not in p.locator(".handoff-preview").inner_text()
+    assert not any(r["provider"] == "claude" for r in prof.calls_for("native"))
+    p.click("#close")
+    p.select_option("#route", "codex")
+
+    row = permission_row()
+    expect(row).to_contain_text("Remembered")
+    row.get_by_role("button", name="Ask next time", exact=True).click()
+    expect(row).to_contain_text("Ask on next send")
+    request, = prof.calls_for("revokeSessionPermission")
+    assert request == dict(action="revokeSessionPermission", notebook=prof.notebook, provider="codex")
+    p.click("#close")
+    prof.reload()
+    expect(permission_row()).to_contain_text("Ask on next send")
+    assert len(prof.calls_for("native")) == before and len(dialogs) == 1
+    assert not prof.calls_for("approvePlan") and not prof.calls_for("delegations")
+    assert not prof.errors, prof.errors
+    prof.ctx.close()
+
+
 def exercise(browser, folder):
     local = folder / "offline"
     shutil.copytree(ROOT / "desktop/offline", local)
@@ -903,6 +1004,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    chat_consent(browser, url, folder / "consent.db")
     workspace_recovery(browser, url, folder / "workspace.db")
     persistent_session(browser, url, folder / "session.db")
     resume_pending(browser, url, folder / "pending.db")

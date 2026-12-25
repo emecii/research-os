@@ -1126,6 +1126,7 @@ function studioRoundtrip(ui) {
           else card.append(button("Use result",async()=>{
             s.returns ||= [];
             s.returns.push({id:t.id,local:true,title:t.title,provider:s.provider||s.destination||t.provider,sent:false,
+              selectedThread:s.threads?.[s.provider||s.destination||t.provider],
               text:["## "+t.title,"Local result · "+label[t.provider]+" · not independently verified",t.answer].join("\n\n")});
             await changed(s);draw(false);localResults(s);
           }));
@@ -1357,7 +1358,7 @@ function studioRoundtrip(ui) {
       if (!id || !replay || !snapshot?.entrypoint || record.interrupted ||
           !inputs.has(result?.input_sha256?.[snapshot.entrypoint])) continue;
       const verdict=await ResearchEvidence.verify(result,replay,snapshot);
-      linked.push({id,ok:verdict.ok,summary:verdict.summary,at:record.at,science:verdict.science});
+      linked.push({id,ok:verdict.ok,summary:verdict.summary,at:record.at,science:verdict.science,transitions:verdict.transitions});
     }
     return linked;
   }
@@ -1398,6 +1399,18 @@ function studioRoundtrip(ui) {
     const prior=t.workspace.linkedEvidence?.[0];
     const history=prior?.ok?"A previous run sharing an input script reported: "+prior.summary+
       " This was a separate run. Check comparability before drawing conclusions. ":"";
+    if (prior?.ok && prior.science==="no_repairs" && prior.transitions && !needsDecision(t) &&
+        (!rule || ["K","K+V"].every(a=>rule.arms.includes(a)))) {
+      const observations=Object.entries(prior.transitions).map(([arm,row])=>
+        arm+": "+row.changed+"/5 revisions changed the code, "+row.changedError+
+        "/5 changed the exception class, "+row.clean+"/5 exited cleanly and "+row.correctReads+
+        "/5 read the target data on the correct date.").join("\n");
+      return delegate(s,{text:"## Task 1 — Audit failed repairs\n\n"+scope+history+
+        "Compare the first attempt with its revision in five saved development states from two incidents.\n"+
+        observations+"\nDistinguish changing code from repairing the operation. Identify the most useful next check and what evidence is missing. "+
+        "Use these aggregates only. No new experiments, other comparison arms or held-out data.\n\n"+
+        "Success criteria: Quantify revision and repair differences, distinguish observations from hypotheses, and propose a falsifiable follow-up."},true,true);
+    }
     const source={text:"## Task 1 — Plan independent verification\n\n"+
       scope+history+"Prepare an independent check of the isolated draft for “"+text(t.title,240).replace(/[\r\n]+/g," ")+
       "”. The files and test logs are local and are not attached. Treat the implementation as unverified. "+
@@ -1425,17 +1438,18 @@ function studioRoundtrip(ui) {
     const description=element("small","","session-next");
     description.setAttribute("role","status");
     const connected=w?.integrity?.valid;
+    const finished=!issues.length && tasks.length>0 && !pending.length && !tasks.some(unresolved);
     if (w) {
       const state=w.unavailable?"Workspace unavailable":connected?"Workspace connected":"Isolated draft ready";
       const next=w.unavailable?"Check the saved files in Local tasks.":connected?
-        "Ask a follow-up or prepare a new task.":"Resume to check the saved files on this Mac.";
+        (issues.length?"Review the draft before relying on it.":"Plan complete. No tasks are running."):"Resume to check the saved files on this Mac.";
       const names=w.changed.join(", ");
       const checks=(w.checks?.status || "No test report.").replace(/^Sandbox reported success for (\d+) generated test\(s\)\.$/,
         (_,n)=>n+" generated test"+(n==="1"?"":"s")+" passed.");
       description.textContent=state+" · "+checks+" "+next;
       if (connected) {
         const date=new Date(w.integrity.checkedAt).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
-        strip.textContent=(issues.length?"Review draft":"View tasks")+" · Files checked "+date;
+        strip.textContent="View tasks · Files checked "+date;
       }
       const files=element("small",names,"session-files");
       files.title=names;
@@ -1455,12 +1469,20 @@ function studioRoundtrip(ui) {
         pending.length?"Review the missing prerequisites in Local tasks.":"Plan finished. Review the results or continue the conversation.";
       body.append(title,description);
     }
-    const resume=button("Resume research",async()=>{
+    const actionLabel=connected?(issues.length?"Review draft":"Prepare next task"):
+      w?.unavailable?"Retry connection":!w && finished?"Plan next tasks":!w && issues.length?"Review decision":"Resume research";
+    const resume=button(actionLabel,async()=>{
       if (busy() || running || current()!==s || batch!==s.localRuns[0]) return;
+      if (connected && issues.length) return localResults(s);
       if (draft && draft===resumableDraft(s,batch)) {
         resume.disabled=true;
         description.textContent="Checking saved files on this Mac…";
-        try { return await connectWorkspace(s,draft); }
+        try {
+          await connectWorkspace(s,draft);
+          if (current()!==s || !w.integrity?.valid) return;
+          if (finished) return await prepareNext(s,draft);
+          if (issues.length) return localResults(s);
+        }
         finally { if (panel.isConnected) draw(false); }
       }
       if (!tasks.some(unresolved) && tasks.length && !tasks.some(workspaceBlocker)) {
@@ -1468,10 +1490,17 @@ function studioRoundtrip(ui) {
         if (nextReady(tasks)) return runLocal(s,batch);
         if (tasks.every(t=>t.answer)) {
           if (!await changed(s)) throw Error("Save this notebook before continuing.");
-          draw();
-          $("draft").focus();
-          info("Plan complete. Your next question can include a progress summary.");
-          return;
+          draw(false);
+          const rule=Decisions.scope(s);
+          if (rule?.conflict) return editScope(s);
+          const scope=rule?"Stay within "+rule.arms.join(" vs ")+". ":"";
+          const titles=tasks.slice(0,12).map(t=>text(t.title,160).replace(/[\r\n]+/g," ")).join(", ");
+          const source={text:"## Task 1 — Identify the next research check\n\n"+
+            scope+"The previous plan has answers for: "+titles+". Do not repeat those tasks. "+
+            "Based on these titles and any evidence explicitly included, identify the highest-priority unresolved question. "+
+            "Distinguish what is known from what requires evidence. Do not execute experiments.\n\n"+
+            "Success criteria: Propose one testable next step, its inputs, a pass condition and a time estimate."};
+          return delegate(s,source,true,true);
         }
       }
       return localResults(s);
@@ -1479,7 +1508,11 @@ function studioRoundtrip(ui) {
     resume.disabled=busy();
     const actions=element("div","","session-actions");
     actions.append(resume);
-    if (connected) actions.append(button("Prepare next task",()=>prepareNext(s,draft),"quiet"));
+    if (connected) actions.append(button("Check files",async()=>{
+      if (busy() || running || current()!==s || currentTask(s)!==draft) return;
+      await connectWorkspace(s,draft);
+      if (w.integrity?.valid) info("Files match the saved draft. No tasks started.");
+    },"quiet"));
     body.append(strip);
     panel.append(body,actions);
     return panel;

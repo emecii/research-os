@@ -60,12 +60,19 @@ For a flat Python project, optionally enable **Run generated Python tests in off
 
 ## Resume research in the conversation
 
-**Resume research** sits above the composer in notebooks with local tasks. It follows the newest plan. Earlier plans remain available through the task history. It leaves unsent text intact.
+The action above the composer follows the newest local plan. **Resume research** appears when work can resume or a workspace needs reconnecting. Earlier plans remain available through the task history. It leaves unsent text intact.
 
 - For unfinished work, Studio checks dependencies and asks for a time limit covering the remaining tasks. Completed answers stay saved.
-- For a decision that blocks more work, Studio opens the decision brief. Reconnecting a standalone draft never marks it reviewed.
-- For an isolated implementation, Studio compares the manifest against the digest in the encrypted notebook and checks both file trees. Missing, modified, linked or extra files invalidate the connection. The last successful check is timestamped. Click **Resume research** again to repeat it.
+- For a decision that blocks more work, **Review decision** opens the decision brief. Reconnecting a standalone draft never marks it reviewed.
+- For an isolated implementation, Studio compares the manifest against the digest in the encrypted notebook and checks both file trees. Missing, modified, linked or extra files invalidate the connection. The last successful check is timestamped. Choose **Check files** to repeat it.
 - When an earlier experiment used a program identical to a selected source file, Studio rechecks the saved input and replay receipts locally. A matching script links prior evidence. It cannot establish that the revised draft ran or that the method is sound. Open **Prior run** for the saved report.
-- For a completed plan, continue in chat. **Prepare next task** on a connected workspace creates an editable verification brief. Check the scope and resources before starting it.
+- For a completed plan, continue in chat. **Prepare next task** on a reviewed workspace creates an editable follow-up. For a verified historical Bank ledger with no repairs, Studio computes how often the revision changed code or exception class and prepares a failure audit. With no attached workspace, **Plan next tasks** prepares a follow-up from the previous task titles. Check the scope and resources before starting it.
 
-The first follow-up previews the local progress that can accompany your question. The progress summary omits source contents, private paths, logs, notes and task answers. Any results you separately selected with **Use result** are identified in the confirmation. A successful send records which conversation received the update. Switching agents gives you a separate editable preview. Chat remains read-only. Resuming a workspace does not start a new model run, publish anything, renew a budget or apply a patch.
+The first follow-up previews the local progress that can accompany your question. The progress summary omits source contents, private paths, logs, notes and task answers. The composer shows additional results before sending. Use **Review** to inspect them or **Keep local** to exclude them. Explicitly selecting a local result for the same conversation needs no second confirmation. A successful send records which conversation received the update. Switching agents gives you a separate editable preview. Chat remains read-only. Resuming a workspace does not start a new model run, publish anything, renew a budget or apply a patch.
+
+
+## Chat permissions
+
+Open **Research settings → Permissions** to see remembered chats and choose **Ask next time**. The first send to a new conversation asks once. An existing notebook with a prior successful exchange can continue its active conversation after upgrade. Studio checks the thread and workspace and stores the permission with the encrypted notebook. Removing a permission leaves messages intact and forces a fresh decision next time.
+
+Automatic chat permission covers read-only messages. It never approves a different destination, new file access, experiment budget, or lab publication. **Start Autopilot** still presents the providers, queue and time limit before dispatch.

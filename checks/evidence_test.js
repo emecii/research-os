@@ -79,6 +79,8 @@ async function main() {
     assert.equal(v.verdict,"supported");
     assert.equal(v.science,positive?"repairs_observed":"no_repairs");
     assert.equal(v.bank.K.within,Number(positive));
+    assert.equal(v.transitions.K.changed,5);
+    assert.equal(v.transitions.K.clean,Number(positive));
     const summary=await synthesize(v,r,s);
     assert.match(summary,/held-out/);
     const pkg=handoff({name:"Test",snapshot:s,result:r,replay:r,summary,verdict:v,messages:["secret"],steps:[{context:"secret"}]});
@@ -100,6 +102,7 @@ async function main() {
     const r=pkg.record.result;
     const v=await verify(r,structuredClone(r),{...pkg,expected:r});
     assert.equal(v.science,"no_repairs");
+    assert.deepEqual(v.transitions,{"K":{changed:0,changedError:0,clean:0,correctReads:0},"K+V":{changed:4,changedError:2,clean:0,correctReads:0}});
     assert.deepEqual([v.bank.K.generated,v.bank["K+V"].generated],[2960,2948]);
   }
   console.log("Offline evidence checks passed.");

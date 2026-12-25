@@ -8,6 +8,14 @@ For example, a researcher returning to a long conversation should choose the ses
 
 During product review, name each required decision and explain its value. Test the common path, a mistaken default and recovery. Track time to useful work, required decisions, abandoned starts, correction effort and unintended disclosures. A faster flow that silently shares more data fails review.
 
+## Consent at the boundary, autonomy within the boundary
+
+**Send** is the instruction to deliver a typed message to the selected conversation. Keep the provider and pending additions visible at the composer. For an established read-only conversation, remember the notebook, provider, thread and workspace in the encrypted native vault. Offer **Ask next time** in notebook permissions. A different notebook, thread, provider or workspace cannot borrow that permission. No chat permission grants shell access.
+
+Ask at the point of a meaningful change. Examples include moving context to another provider, disclosing new private material, approving an experiment or new budget, publishing externally, or applying an irreversible edit. An approved plan can retry and continue within the same scope and original deadline. Never treat an old plan as authorization for the next one. Opening a draft, checking local files or reviewing a prior result consumes no provider budget.
+
+Use action labels that describe the next transition. A completed plan offers a follow-up draft. A paused queue resumes remaining work. A decision opens the relevant review. File checks alone must never look like an active research run.
+
 ## Preserve research continuity
 
 Researchers should be able to change agents without reconstructing previous work. A provider owns its conversation. Studio tracks the project, per-provider conversation IDs, checkpoints, evidence references and local drafts. A preview helps identify a conversation. Native continuation uses its saved ID and working directory. If another app owns the thread, ask before creating a branch. Preserve the original boundary of a fork when retrieving historical evidence.

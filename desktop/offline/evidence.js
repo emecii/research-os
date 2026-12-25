@@ -40,7 +40,7 @@ window.ResearchEvidence = (() => {
   }
   function score(records) {
     if (!Array.isArray(records) || records.length!==20) throw Error("Expected twenty paired attempts.");
-    const seen = new Set(), prompts = new Map(), repairs = new Map();
+    const seen = new Set(), prompts = new Map(), repairs = new Map(), readsByRecord = new Map();
     const summary = {};
     for (const arm of arms) {
       repairs.set(arm,new Set());
@@ -66,6 +66,7 @@ window.ResearchEvidence = (() => {
       const path = "dataset/Bank/telemetry/"+(row===6?
         "2021_03_06/metric/metric_container.csv":"2021_03_24/metric/metric_app.csv");
       const correct = reads.length===1 && reads[0]===path;
+      readsByRecord.set(t,correct);
       if (success && correct && !["verified operation","operation not established"].includes(review))
         throw Error("Missing operation review.");
       const outcome = !success?"execution error":!correct?"wrong or unverified date":review;
@@ -82,7 +83,19 @@ window.ResearchEvidence = (() => {
       lines.push([row,step,arm,attempt,success,correct,repaired,outcome,
         [...error.split(":")[0]].slice(0,64).join(""),generated,t.candidate_sha256].map(csvCell).join(","));
     }
-    return {summary,csv:lines.join("\r\n")+"\r\n"};
+    const transitions={};
+    for (const arm of arms) {
+      const counts={changed:0,changedError:0,clean:0,correctReads:0};
+      for (const state of states) {
+        const [a,b]=[1,2].map(n=>records.find(t=>t.arm===arm && t.attempt===n && t.row+"/"+t.step===state));
+        counts.changed+=Number(a.candidate_sha256!==b.candidate_sha256);
+        counts.changedError+=Number(!a.success && !b.success && a.error.split(":")[0]!==b.error.split(":")[0]);
+        counts.clean+=Number(b.success);
+        counts.correctReads+=Number(readsByRecord.get(b));
+      }
+      transitions[arm]=counts;
+    }
+    return {summary,transitions,csv:lines.join("\r\n")+"\r\n"};
   }
 
   const runtime = r => r.runtime ?? (r.image_id?.startsWith("monty:")?"monty":"docker");
@@ -96,7 +109,7 @@ window.ResearchEvidence = (() => {
   async function verify(first,replay,snapshot) {
     const checks = [], manifest = {inputs:{},outputs:{}};
     const check = (label,ok,detail) => checks.push({label,ok:Boolean(ok),detail});
-    let same=false, reproducible=false, crossRuntime=false, bank=null, science="unverified";
+    let same=false, reproducible=false, crossRuntime=false, bank=null, transitions=null, science="unverified";
     try {
       const {files,entrypoint="experiment.py",timeout=20,expected} = snapshot;
       const inputs = manifest.inputs = await hashes(files);
@@ -141,6 +154,7 @@ window.ResearchEvidence = (() => {
         check("Arm totals",equal(computed.summary,JSON.parse(artifacts["summary.json"])),"Recalculate repairs, clean exits, correct reads and token totals.");
         if (checks.every(c=>c.ok)) {
           bank = computed.summary;
+          transitions = computed.transitions;
           science = arms.some(a=>bank[a].within)?"repairs_observed":"no_repairs";
         }
       } else if (checks.every(c=>c.ok)) science="unassessed";
@@ -153,7 +167,7 @@ window.ResearchEvidence = (() => {
       :bank?arms.map(a=>a+" repaired "+bank[a].within+"/5 states").join(". ")+"."
       :"Exact replay matched. Scientific validity remains unassessed.";
     const summary = finding+(crossRuntime?" The saved result used a different environment. This was a cross-runtime comparison.":"");
-    return {verdict,ok,same,reproducible,crossRuntime,science,summary,checks,hashes:manifest,bank};
+    return {verdict,ok,same,reproducible,crossRuntime,science,summary,checks,hashes:manifest,bank,transitions};
   }
 
   async function synthesize(v,first,snapshot) {
