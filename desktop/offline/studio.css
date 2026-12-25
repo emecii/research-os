@@ -255,3 +255,14 @@ details pre { white-space:pre-wrap; margin:6px 0; font:13px/1.55 -apple-system,s
 .pilot-options input {margin:2px 0}
 .pilot-options small,.pilot-history small {display:block;font-size:13px;font-weight:400;color:var(--muted)}
 .pilot-log:empty {display:none}
+.decision-list {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.decision-list:empty {display:none}
+.decision-card {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;border-radius:12px;padding:15px;border:1px solid #e6c487;background:#fffaed;color:#513616;overflow-wrap:anywhere}
+.decision-card p {margin:0;line-height:1.5}
+#fields .decision-card small {color:#695330;font-size:13px}
+#fields .decision-card details {white-space:normal;max-height:36vh;overflow:auto}
+.decision-card summary {cursor:pointer;color:var(--green);font-weight:600}
+.decision-card details[open] summary {margin-bottom:10px}
+.run-panel .decision-card .actions {justify-content:flex-start;flex-wrap:wrap}
+.run-queue [data-mode=decision] summary,.run-queue [data-mode=decision] small,button.needs-decision {background:#fff4da;color:#714000;border-color:#e6c487}
+.decision-link {width:100%;margin:0 0 6px;white-space:normal}

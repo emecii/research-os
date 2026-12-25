@@ -2,6 +2,12 @@
 
 In Studio, choose **Delegate**, select local tasks, and turn on **Autopilot**. Optionally enable **Expert Council** before starting. Review the providers and total time once. Keep the Mac awake for continuous local work. Closing the window leaves the app running. Sleep suspends local work and the approved deadline keeps advancing. After an interruption, reopen Studio before expiry to recover eligible unfinished work. **Pause Autopilot** ends the approval.
 
+## Respond to a flagged answer
+
+In build 33 a decision card appears above the live queue. If you hide progress, the bar above the composer shows the decision count. Select it to see the concern, affected tasks, answer and reviews. When the run stops, the same decisions appear at the top of Local tasks.
+
+**Keep on hold** excludes the answer from downstream tasks. Choose **Reconsider** to revisit it. **Allow this answer as input** permits provisional use within the plan. Independent work may already be running. If the previous approval has ended, choose **Resume Autopilot** to approve the remaining queue. Decision history records your choice separately from the council recommendation.
+
 ## What happens next
 
 | Observation | Studio response |

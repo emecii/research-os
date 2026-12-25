@@ -494,6 +494,76 @@ function studioRoundtrip(ui) {
     };
   }
   const unresolved=t=>t.review && t.review.action!=="continue" && !t.review.acknowledged;
+  const needsDecision=t=>unresolved(t) && t.review.action!=="pending";
+  function decisionCard(s,batch,t,liveUpdate) {
+    const {tasks,pilot}=batch;
+    const card=element("section","","decision-card");
+    card.dataset.task=t.id;
+    const number=tasks.indexOf(t)+1;
+    const affected=new Set([t.id]);
+    for (let i=0;i<tasks.length;i++) {
+      const before=affected.size;
+      for (const other of tasks) if (other.dependsOn.some(id=>affected.has(id))) affected.add(other.id);
+      if (before===affected.size) break;
+    }
+    const blocked=tasks.flatMap((other,i)=>!other.answer && affected.has(other.id)?[i+1]:[]);
+    const concerns=(t.review.reviews||[]).filter(r=>r.verdict!=="continue");
+    card.append(element("strong","Task "+number+" · "+t.title),
+      element("span","May the plan use this answer as provisional input?"));
+    for (const r of concerns) card.append(element("p",r.reason));
+    if (!concerns.length) card.append(element("p",t.review.reason));
+    const impact=blocked.length?(blocked.length===1?"Task ":"Tasks ")+blocked.join(", ")+" waiting for review.":"No other tasks depend on this answer.";
+    card.append(element("small",impact+" Allowing reuse does not verify the answer or grant new permissions."));
+    const evidence=element("details");
+    evidence.append(element("summary","Read answer and reviews"));
+    for (const r of t.review.reviews||[]) evidence.append(element("p",r.role+" · "+r.verdict+" — "+r.reason));
+    evidence.append(renderResearchText(t.answer));
+    const allow=button("Allow this answer as input",async()=>{
+      if (allow.disabled || !needsDecision(t)) return;
+      allow.disabled=hold.disabled=true;
+      const event={at:Date.now(),message:"You allowed this answer as input · "+t.title};
+      t.review.acknowledged=event.at;
+      (pilot.events ||= []).push(event);
+      if (!liveUpdate) pilot.state=tasks.some(unresolved)?"review":tasks.some(v=>!v.answer)?"paused":"complete";
+      if (!await changed(s)) {
+        delete t.review.acknowledged;
+        pilot.events=pilot.events.filter(e=>e!==event);
+        if (pilot.state!=="running") pilot.state="review";
+        allow.disabled=hold.disabled=false;
+        throw Error("Decision not saved. Retry saving before continuing.");
+      }
+      if (liveUpdate && running?.batch===batch) liveUpdate();
+      else {
+        draw(false);
+        if (card.isConnected) localResults(s);
+      }
+    },"primary");
+    const hold=button("Keep on hold",async()=>{
+      if (allow.disabled || hold.disabled) return;
+      hold.disabled=allow.disabled=true;
+      t.review.held=Date.now();
+      const event={at:t.review.held,message:"You kept this answer on hold · "+t.title};
+      (pilot.events ||= []).push(event);
+      if (!await changed(s)) {
+        delete t.review.held;
+        pilot.events=pilot.events.filter(e=>e!==event);
+        hold.disabled=allow.disabled=false;
+        throw Error("Could not save the hold. The answer remains excluded.");
+      }
+      evidence.open=false;
+      held();
+    });
+    const actions=line(allow,hold);
+    function held() {
+      actions.replaceChildren(element("strong","On hold · Answer excluded"),button("Reconsider",()=>{
+        hold.disabled=allow.disabled=false;
+        actions.replaceChildren(allow,hold);
+      }));
+    }
+    if (t.review.held) held();
+    card.append(evidence,actions);
+    return card;
+  }
   // Compute the dependency closure without trusting task order. A disputed
   // answer cannot unlock its descendants, even across a relaunch.
   function nextReady(tasks) {
@@ -542,6 +612,8 @@ function studioRoundtrip(ui) {
     meter.setAttribute("aria-label","Tasks completed");
     const status=element("strong"), activity=element("small");
     status.setAttribute("role","status");
+    const decisions=element("div","","decision-list");
+    decisions.setAttribute("aria-live","polite");
     const queue=element("div","","run-queue");
     const rows=tasks.map((t,i)=>{
       const row=element("details"), summary=element("summary");
@@ -572,8 +644,9 @@ function studioRoundtrip(ui) {
     if (pilot) {
       panel.lastChild.textContent="Local, read-only tasks. Reopen Studio to resume before the deadline. Pausing ends this approval.";
       panel.insertBefore(decisionLog,queue);
+      panel.insertBefore(decisions,decisionLog);
     }
-    running={s,show};
+    running={s,batch,show};
     ui.localBusy(s.id);
     if (!recovering) show();
     function tick() {
@@ -585,9 +658,22 @@ function studioRoundtrip(ui) {
       const quiet=last?Math.max(0,now-last):0;
       activity.textContent=!last?"":quiet<2000?"Updated just now":quiet<30000?"Updated "+clock(quiet)+" ago":"No runner update for "+clock(quiet);
       activity.classList.toggle("quiet-run",quiet>=30000);
-      bar.textContent=(pilot?"Autopilot · "+s.title+" · ":"")+done()+"/"+tasks.length+(pilot?" answered · ":" complete · ")+phase+(time?" · "+clock(now-started):"")+" · View progress";
+      const count=tasks.filter(needsDecision).length;
+      bar.classList.toggle("needs-decision",count>0);
+      bar.textContent=(count?count+" decision"+(count===1?"":"s")+" needed · ":"")+(pilot?"Autopilot · "+s.title+" · ":"")+done()+"/"+tasks.length+(pilot?" answered · ":" complete · ")+phase+(time?" · "+clock(now-started):"")+" · View progress";
     }
     function update() {
+      const issues=tasks.filter(needsDecision);
+      for (const node of [...decisions.children]) if (!issues.some(t=>t.id===node.dataset.task)) node.remove();
+      for (const issue of issues) {
+        if ([...decisions.children].some(n=>n.dataset.task===issue.id)) continue;
+        const card=decisionCard(s,batch,issue,()=>{
+          decisionLog.textContent="You allowed provisional reuse · "+issue.title;
+          update();
+        });
+        decisions.append(card);
+      }
+      if (issues.length) decisions.setAttribute("aria-label","Your decision needed");
       meter.value=done();
       title.textContent=done()+" of "+tasks.length+(pilot?" answered":" complete");
       tasks.forEach((t,i)=>{
@@ -595,7 +681,7 @@ function studioRoundtrip(ui) {
         const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer || unresolved(tasks[j]));
         const mode=t.review?.action==="pending"?"review":unresolved(t)?"decision":t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
         row.dataset.mode=mode;
-        state.textContent=({done:"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
+        state.textContent=({done:t.review?.acknowledged?"Allowed by you":t.review?.reviews?.length?"Council allowed reuse":"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
         if (t.answer && !row.querySelector(".run-answer")) {
           const answer=element("div","","run-answer");
           answer.append(renderResearchText(t.answer));
@@ -682,7 +768,8 @@ function studioRoundtrip(ui) {
             stopping:()=>stopping,onStatus:message=>{phase=message;tick();}});
           record(task.title+" · "+task.review.reason);
           if (!await changed(s)) throw Error("Save this review before continuing.");
-          if (unresolved(task) && nextReady(tasks)) record("Decision needed · Continuing independent tasks.");
+          if (unresolved(task) && nextReady(tasks)) record("Continuing independent tasks. The flagged answer stays on hold.");
+          update();
         }
       }
     } catch (e) { failure=e; }
@@ -712,7 +799,9 @@ function studioRoundtrip(ui) {
   function localResults(s) {
     if (running?.s===s) return running.show();
     sheet("Local tasks");
-    explain("Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
+    explain(s.localRuns.some(b=>b.tasks.some(needsDecision))?
+      "Review the flagged answers below. Dependent work stays on hold until you allow reuse.":
+      "Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
     for (const batch of [...s.localRuns].sort((a,b)=>Number(b.pilot?.state==="review")-Number(a.pilot?.state==="review"))) {
       const group=element("div","","local-batch"), pilot=batch.pilot;
       if (pilot) {
@@ -723,6 +812,7 @@ function studioRoundtrip(ui) {
             details("Decision history",pilot.events.map(e=>new Date(e.at).toLocaleString()+" · "+e.message).join("\n")));
         }
         group.append(header);
+        for (const t of batch.tasks.filter(needsDecision)) group.append(decisionCard(s,batch,t));
       }
       for (const t of batch.tasks) {
         const card=element("article","","local-result");
@@ -734,13 +824,6 @@ function studioRoundtrip(ui) {
             report.append(element("strong",unresolved(t)?"Your decision needed":t.review.acknowledged?"Reviewed by you":"Supervisor review"),
               element("span",t.review.reason));
             for (const review of t.review.reviews||[]) report.append(details(review.role+" · "+review.verdict,review.reason));
-            if (unresolved(t)) report.append(button("Allow this answer as input",async()=>{
-              t.review.acknowledged=Date.now();
-              pilot.state=batch.tasks.some(unresolved)?"review":batch.tasks.some(v=>!v.answer)?"paused":"complete";
-              (pilot.events ||= []).push({at:Date.now(),message:"You allowed this answer as input · "+t.title});
-              if (!await changed(s)) throw Error("Retry saving your decision.");
-              draw(false);localResults(s);
-            }));
             card.append(report);
           }
           ui.experiments.offer(s,card,t.answer,t.title);
@@ -756,9 +839,6 @@ function studioRoundtrip(ui) {
               text:["## "+t.title,"Local result · "+label[t.provider]+" · not independently verified",t.answer].join("\n\n")});
             await changed(s);draw(false);localResults(s);
           }));
-        }
-        if (unresolved(t)) {
-          group.children[0].append(button("Review decision",()=>card.scrollIntoView({block:"start"})));
         }
         group.append(card);
       }
@@ -959,11 +1039,16 @@ function studioRoundtrip(ui) {
   }
   function render(s,host) {
     host.replaceChildren();
+    $("writing").querySelector(".decision-link")?.remove();
     if (s.localRuns?.length && running?.s!==s) {
       const focus=s.localRuns.find(b=>b.pilot?.state==="review")||s.localRuns[0];
       const pilot=focus.pilot;
+      const count=s.localRuns.flatMap(b=>b.tasks).filter(needsDecision).length;
       const tasks=pilot?focus.tasks:s.localRuns.flatMap(r=>r.tasks);
-      host.append(button((pilot?"Autopilot · "+pilotStatus[pilot.state]+" · ":"Local tasks · ")+tasks.filter(t=>t.answer).length+" of "+tasks.length+(pilot?" answered":" complete"),()=>localResults(s),"local-strip"));
+      const strip=button((pilot?"Autopilot · "+pilotStatus[pilot.state]+" · ":"Local tasks · ")+tasks.filter(t=>t.answer).length+" of "+tasks.length+(pilot?" answered":" complete")+(count?" · Review "+count+" decision"+(count===1?"":"s"):""),()=>localResults(s),count?"local-strip decision-link needs-decision":"local-strip");
+      // The transcript opens at its end. Keep required decisions in reach.
+      if (count) $("writing").prepend(strip);
+      else host.append(strip);
     }
     const linked=Object.values(s.taskLinks||{}).filter(x=>x.status!=="posting");
     if (linked.length) host.append(button(linked.length+" delegated · "+linked.filter(x=>x.status==="running").length+" running · "+linked.filter(x=>x.status==="review").length+" to review · "+linked.filter(x=>x.status==="accepted").length+" accepted",()=>inbox(s),"task-strip"));

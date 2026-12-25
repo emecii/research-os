@@ -246,10 +246,13 @@ def autopilot(browser, url, db):
                 if (req.action==="load") {
                     const vault=await original(req);
                     window.initialDeadline=vault.state.sessions[0].localRuns[0].pilot.deadline;
+                    window.holdSibling=vault.state.sessions[0].localRuns[0].pilot.events.at(-1).message==="hold sibling";
                     return vault;
                 }
                 if (req.action==="localTask") {
                     window.inputs.push(req);
+                    if(window.holdSibling && window.inputs.length===1)
+                        return new Promise(resolve=>window.finishSibling=()=>resolve({text:"Sibling done.",provider:req.provider}));
                     return {text:"I need your approval to expand the budget.",provider:req.provider};
                 }
                 return original(req);
@@ -259,6 +262,7 @@ def autopilot(browser, url, db):
     }""")
     prof.reload()
     expect(p.locator(".local-strip")).to_contain_text("Decision needed")
+    expect(p.locator("#writing .decision-link")).to_be_visible()
     recovery = p.evaluate("window.recovery")
     assert recovery["recover"] and recovery["remaining"] == grant["remaining"][1:]
     resumed, = p.evaluate("window.inputs")
@@ -289,6 +293,36 @@ def autopilot(browser, url, db):
     sent, = p.evaluate("window.inputs")
     assert sent["id"] == independent["id"] and "Conflicting evidence" not in sent["prompt"]
     prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"].pop()
+    # The decision is actionable while independent work is in flight.
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    saved["pilot"]["state"] = "running"
+    saved["tasks"][0]["review"] = {"action":"human","reason":"Review needed",
+        "reviews":[{"role":"challenge","verdict":"challenge","reason":"No held-out data was checked."}]}
+    saved["tasks"].append(independent)
+    saved["pilot"]["events"].append({"message":"hold sibling"})
+    prof.reload()
+    expect(p.locator(".run-bar")).to_contain_text("1 decision needed")
+    p.click(".run-bar")
+    prompt = p.locator(".decision-card")
+    expect(prompt).to_contain_text("No held-out data was checked.")
+    expect(prompt).to_contain_text("Task 2 waiting for review")
+    expect(p.locator(".run-queue details").first).to_contain_text("Decision needed")
+    prompt.get_by_text("Read answer and reviews").click()
+    expect(prompt).to_contain_text("Conflicting evidence")
+    prompt.get_by_text("Keep on hold").click()
+    expect(prompt).to_contain_text("On hold")
+    assert len(p.evaluate("window.inputs")) == 1
+    prompt.get_by_text("Reconsider").click()
+    prompt.get_by_text("Allow this answer as input").click()
+    expect(prompt).to_have_count(0)
+    expect(p.locator(".run-queue details").first).to_contain_text("Allowed by you")
+    p.evaluate("window.finishSibling()")
+    p.wait_for_function("()=>window.inputs.length===2")
+    assert "Conflicting evidence" in p.evaluate("window.inputs[1].prompt")
+    expect(p.locator(".pilot-history").first).to_contain_text("Decision needed")
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    saved["tasks"].pop()
+    del saved["tasks"][1]["answer"], saved["tasks"][1]["review"]
     # An expired native response cannot produce a task, even if the UI has
     # a forged 'running' checkpoint. Reopening again must leave it paused.
     saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
