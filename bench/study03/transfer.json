@@ -1,0 +1,98 @@
+[
+  {
+    "problem": "Weekly",
+    "arm": "Codex",
+    "smape": 7.07144304291647,
+    "mase": 0.4479679407367588,
+    "baseline_smape": 13.828140945855592,
+    "baseline_mase": 1.1663031997042028
+  },
+  {
+    "problem": "Weekly",
+    "arm": "Claude Code",
+    "smape": 8.011495391768907,
+    "mase": 0.5402926417551184,
+    "baseline_smape": 13.828140945855592,
+    "baseline_mase": 1.1663031997042028
+  },
+  {
+    "problem": "Weekly",
+    "arm": "Research OS",
+    "smape": 6.826208876296567,
+    "mase": 0.4309930180842079,
+    "baseline_smape": 13.828140945855592,
+    "baseline_mase": 1.1663031997042028
+  },
+  {
+    "problem": "Weekly",
+    "arm": "Fast path",
+    "smape": 7.081290102176808,
+    "mase": 0.46322425739687445,
+    "baseline_smape": 13.828140945855592,
+    "baseline_mase": 1.1663031997042028
+  },
+  {
+    "problem": "Monthly",
+    "arm": "Codex",
+    "smape": 7.466731258854757,
+    "mase": 1.4140627106465686,
+    "baseline_smape": 9.308970319323171,
+    "baseline_mase": 1.6810287127517902
+  },
+  {
+    "problem": "Monthly",
+    "arm": "Claude Code",
+    "smape": 7.491827879718546,
+    "mase": 1.4152507946268582,
+    "baseline_smape": 9.308970319323171,
+    "baseline_mase": 1.6810287127517902
+  },
+  {
+    "problem": "Monthly",
+    "arm": "Research OS",
+    "smape": 7.907947029853074,
+    "mase": 1.414748988336678,
+    "baseline_smape": 9.308970319323171,
+    "baseline_mase": 1.6810287127517902
+  },
+  {
+    "problem": "Monthly",
+    "arm": "Fast path",
+    "smape": 7.599587190332393,
+    "mase": 1.3862121483011165,
+    "baseline_smape": 9.308970319323171,
+    "baseline_mase": 1.6810287127517902
+  },
+  {
+    "problem": "Quarterly",
+    "arm": "Codex",
+    "smape": 13.024659302878371,
+    "mase": 1.9714634096425274,
+    "baseline_smape": 14.948587310711082,
+    "baseline_mase": 2.8328282071457163
+  },
+  {
+    "problem": "Quarterly",
+    "arm": "Claude Code",
+    "smape": 13.613200900667113,
+    "mase": 2.1654455920477784,
+    "baseline_smape": 14.948587310711082,
+    "baseline_mase": 2.8328282071457163
+  },
+  {
+    "problem": "Quarterly",
+    "arm": "Research OS",
+    "smape": 12.901631581327612,
+    "mase": 1.9445338293045302,
+    "baseline_smape": 14.948587310711082,
+    "baseline_mase": 2.8328282071457163
+  },
+  {
+    "problem": "Quarterly",
+    "arm": "Fast path",
+    "smape": 13.923594374033717,
+    "mase": 2.123640092941872,
+    "baseline_smape": 14.948587310711082,
+    "baseline_mase": 2.8328282071457163
+  }
+]

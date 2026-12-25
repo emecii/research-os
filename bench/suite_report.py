@@ -170,6 +170,9 @@ def render(rows, *, web=False):
         if web
         else "<span>Offline report</span>"
     )
+    latest = (
+        '<a href="/efficiency.html">New study · Can we stop early? →</a>' if web else ""
+    )
     sections = "".join(panel(name, g) for name, g in groups.items())
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -180,7 +183,7 @@ def render(rows, *, web=False):
 <dl><div><dt>Scored</dt><dd>{counted} <small>/ 6</small></dd></div>
 <div><dt>Beat baseline</dt><dd>{winners}</dd></div>
 <div><dt>Replayed</dt><dd>{matched}</dd></div></dl></div>
-<div class="guide"><strong>Lower errors are better.</strong> The vertical mark shows the seasonal baseline. Compare bars within each problem.</div>
+<div class="guide"><strong>Lower errors are better.</strong> The vertical mark shows the seasonal baseline. Compare bars within each problem. {latest}</div>
 {sections}
 <footer><h2>Reading the results</h2>
 <p>Hourly covers 414 series. Daily uses a seeded sample of 256 histories. Native Codex and Claude Code call the same isolated experiment tool. Research OS runs two Codex proposals in parallel and a third refinement. Each workflow can test three methods. The lowest development sMAPE determines which method advances.</p>

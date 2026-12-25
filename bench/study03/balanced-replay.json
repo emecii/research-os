@@ -1,0 +1,23 @@
+[
+  {
+    "task": "Weekly",
+    "selected": "challenge",
+    "modeled_tokens": 26889,
+    "smape": 7.19839340592576,
+    "mase": 0.425803941092471
+  },
+  {
+    "task": "Monthly",
+    "selected": "challenge",
+    "modeled_tokens": 25576,
+    "smape": 8.329192659822487,
+    "mase": 1.2316903974634485
+  },
+  {
+    "task": "Quarterly",
+    "selected": "explore",
+    "modeled_tokens": 26890,
+    "smape": 9.969009682552972,
+    "mase": 2.117270198467741
+  }
+]

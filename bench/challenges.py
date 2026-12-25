@@ -9,7 +9,26 @@ from urllib.request import urlopen
 
 from .m4 import TEST_SHA256, TRAIN_SHA256
 
+NEW_TASKS = ("Weekly", "Monthly", "Quarterly")
 SPECS = {
+    "Weekly": (
+        26,
+        52,
+        "d478d3f6ed673e6ed3c2cb0fbed5425f72eedd51318ebebeb0b5ecfcefc37714",
+        "3b2bc4be8e636e802260dcd843ca3c5da40536a1fbe1ecb3229a97dae4f44688",
+    ),
+    "Monthly": (
+        36,
+        12,
+        "63aaa56198b4a22279a2fec541f56921f3bed6d8e0f84e550206df9276f2e9b9",
+        "5e3538bf23b4a09f4078180c3e2b34859f0382e1c4f22564affc1797e8f3f48f",
+    ),
+    "Quarterly": (
+        16,
+        4,
+        "4450678cd493aa965c14bde984a5b62a66d8c3b2f7af1e53779bc91ff008ccdc",
+        "bf1cab3b969a744c220cdc148e3829803eaa5da2754270fc4f376e775cd7d0ae",
+    ),
     "Hourly": (96, 24, TRAIN_SHA256, TEST_SHA256),
     "Daily": (
         28,
@@ -49,10 +68,19 @@ def write(path, rows):
             w.writerow([k, *v, *([""] * (n - len(v)))])
 
 
-def prepare(root):
+def prepare(root, names=("Hourly", "Daily")):
     root.mkdir(exist_ok=True, parents=True)
-    for name, (h, s, a, b) in SPECS.items():
-        rows = {k: v[-960:] for k, v in source(root, name, "Train", a) if len(v) >= 365}
+    for name in names:
+        h, s, a, b = SPECS[name]
+        minimum = 7 * h // 2 + max(100, 3 * s) if name in NEW_TASKS else 365
+        rows = {
+            k: v[-960:] for k, v in source(root, name, "Train", a) if len(v) >= minimum
+        }
+        if name in NEW_TASKS:
+            rows = {
+                k: rows[k]
+                for k in sorted(random.Random(371226).sample(sorted(rows), 192))
+            }
         if name == "Daily":
             rows = {
                 k: rows[k]

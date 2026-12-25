@@ -11,7 +11,7 @@ import random
 from decimal import Decimal, DecimalException, localcontext
 from pathlib import Path
 
-from .challenges import SPECS, source
+from .challenges import NEW_TASKS, SPECS, source
 
 
 def _read(path, *, padded=False):
@@ -49,11 +49,15 @@ def _reference(data_dir):
         path = data.parent / f"{name}-{split}.csv"
         if not path.is_file() or path.is_symlink():
             raise ValueError("Stage both official files before offline verification")
+    minimum = 7 * h // 2 + max(100, season * 3) if name in NEW_TASKS else 365
     histories = {
         key: row[-960:]
         for key, row in source(data.parent, name, "Train", train_hash)
-        if len(row) >= 365
+        if len(row) >= minimum
     }
+    if name in NEW_TASKS:
+        ids = random.Random(371226).sample(sorted(histories), 192)
+        histories = {key: histories[key] for key in ids}
     if name == "Daily":
         sample = random.Random(241226).sample(sorted(histories), 256)
         histories = {k: histories[k] for k in sample}
@@ -110,6 +114,13 @@ def crosscheck(data_dir, predictions_path):
     """Return independent final metrics. Raise on data drift or undefined scores."""
     try:
         season, horizon, combined = _reference(data_dir)
+        return calculate(season, horizon, combined, predictions_path)
+    except (DecimalException, csv.Error) as exc:
+        raise ValueError("Invalid forecast values or CSV encoding") from exc
+
+
+def calculate(season, horizon, combined, predictions_path):
+    try:
         forecasts = _read(predictions_path)
         if forecasts.keys() != combined.keys():
             raise ValueError("Wrong prediction cohort")

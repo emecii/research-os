@@ -29,7 +29,7 @@ def confirmed(first, other):
             raise ValueError("Independent calculation disagrees: " + k)
 
 
-def score_one(base, name, arm):
+def score_one(base, name, arm, *, tasks=TASKS, arms=ARMS):
     from .crosscheck import crosscheck
 
     data = base / "data" / name
@@ -37,8 +37,8 @@ def score_one(base, name, arm):
     info = read(data / "info.json")
     submitted = list(d.glob("*/candidate.py"))
     row = {
-        "problem": TASKS[name],
-        "arm": ARMS[arm],
+        "problem": tasks[name],
+        "arm": arms[arm],
         "trial": 1,
         "attempts": len(submitted),
         "issues": [],

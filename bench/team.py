@@ -15,7 +15,14 @@ from pathlib import Path
 
 
 def run_team(
-    propose, validate, *, tokens=100_000, seconds=1800, workers=2, log_path=None
+    propose,
+    validate,
+    *,
+    tokens=100_000,
+    seconds=1800,
+    workers=2,
+    log_path=None,
+    stop_if=None,
 ):
     """Compare two independent experiments, then try a validation-led refinement.
 
@@ -103,6 +110,9 @@ def run_team(
                     }
                     for role in roles[:2]
                 ]
+                if stop_if and stop_if(copy.deepcopy(feedback)):
+                    event("early_stop", spent=spent)
+                    break
             # Reserve the full wave before starting any provider calls. Only
             # the coordinator reconciles actuals and reclaims unused tokens.
             event("reserve", roles=batch, limit_each=limit, spent=spent)

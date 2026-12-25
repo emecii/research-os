@@ -1,0 +1,128 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Research Bench · Fast path</title><link rel="stylesheet" href="/bench.css"></head><body>
+    <header><div class="wrap nav"><div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36" width="30" height="30">
+<g fill="none" stroke="currentColor" stroke-width="2.3">
+<ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(-45 18 18)"/>
+<ellipse cx="18" cy="18" rx="16" ry="7.5" transform="rotate(45 18 18)"/></g>
+<circle cx="18" cy="18" r="3" fill="currentColor"/></svg> Research OS</div><a href="/bench.html">← All benchmarks</a></div></header>
+    <main class="wrap"><div class="intro"><div><p class="eyebrow">RESEARCH BENCH &nbsp; / &nbsp; 03</p>
+    <h1>When can we stop early?</h1><p>Can two reusable forecasting methods save time while preserving the full research team's accuracy?</p></div>
+    <dl><div><dt>Time saved</dt><dd>97.6%</dd></div><div><dt>Mean error change</dt><dd>+2.3%</dd></div></dl></div>
+    <div class="guide"><strong>Some targets missed.</strong> Compare median time and mean sMAPE across three panels with the full Research OS team. Lower errors are better. The vertical mark shows seasonal repetition.</div>
+    <section class="panel"><div class="head"><h2>Across all three problems</h2></div>
+    <table><thead><tr><th>Workflow</th><th>Median time</th><th>Total tokens</th><th>Test error</th><th>Transfer error</th></tr></thead><tbody><tr><th scope="row">Fast path</th><td>3.8 s</td><td>0</td><td>8.623%</td><td>9.535%</td></tr><tr><th scope="row">Research OS</th><td>155.7 s</td><td>128,368</td><td>8.431%</td><td>9.212%</td></tr><tr><th scope="row">Codex</th><td>65.7 s</td><td>191,306</td><td>8.572%</td><td>9.188%</td></tr><tr><th scope="row">Claude Code</th><td>112.1 s</td><td>126,160</td><td>9.197%</td><td>9.706%</td></tr></tbody></table>
+    <p class="guide">Errors are the average sMAPE across frequencies. Transfer tests the same methods on 192 additional series without retuning.</p></section>
+    <section class="panel"><div class="head"><div><p class="eyebrow">M4 &nbsp; / &nbsp; WEEKLY</p><h2>Forecast the next 26 weeks</h2></div>
+        <div class="reference"><span><i></i> Repeat the last 52 weeks</span><b>13.857% sMAPE · 1.0160 MASE</b></div></div><div class="arm a0">
+    <div class="who"><h3>Codex</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>7.330%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="97.95" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>0.4201</b></div>
+    <div><span>Elapsed</span><b>65.7 s</b></div>
+    <div><span>Tokens</span><b>59,263</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a1">
+    <div class="who"><h3>Claude Code</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>8.282%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="110.68" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>0.4821</b></div>
+    <div><span>Elapsed</span><b>108.7 s</b></div>
+    <div><span>Tokens</span><b>36,265</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a2">
+    <div class="who"><h3>Research OS</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>7.028%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="93.92" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>0.4229</b></div>
+    <div><span>Elapsed</span><b>158.4 s</b></div>
+    <div><span>Tokens</span><b>43,287</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a3">
+    <div class="who"><h3>Fast path</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>7.323%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="97.86" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>0.4432</b></div>
+    <div><span>Elapsed</span><b>6.8 s</b></div>
+    <div><span>Tokens</span><b>0</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div>
+        <details><summary>Development, audit and transfer errors</summary>
+        <p>Two development windows guide selection. Audit uses a later time window. Transfer uses 64 other series without retuning. All values are sMAPE.</p>
+        <table><thead><tr><th>Workflow</th><th>Dev</th><th>Audit</th><th>Transfer</th></tr></thead><tbody><tr><th scope="row">Codex</th><td>8.141%</td><td>7.749%</td><td>7.071%</td></tr><tr><th scope="row">Claude Code</th><td>8.565%</td><td>7.406%</td><td>8.011%</td></tr><tr><th scope="row">Research OS</th><td>8.228%</td><td>7.365%</td><td>6.826%</td></tr><tr><th scope="row">Fast path</th><td>8.316%</td><td>6.928%</td><td>7.081%</td></tr></tbody></table></details></section><section class="panel"><div class="head"><div><p class="eyebrow">M4 &nbsp; / &nbsp; MONTHLY</p><h2>Forecast the next 36 months</h2></div>
+        <div class="reference"><span><i></i> Repeat the last 12 months</span><b>11.211% sMAPE · 1.7028 MASE</b></div></div><div class="arm a0">
+    <div class="who"><h3>Codex</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>8.867%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="146.47" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.2454</b></div>
+    <div><span>Elapsed</span><b>71.4 s</b></div>
+    <div><span>Tokens</span><b>72,746</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a1">
+    <div class="who"><h3>Claude Code</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>9.020%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="148.99" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.3539</b></div>
+    <div><span>Elapsed</span><b>132.7 s</b></div>
+    <div><span>Tokens</span><b>51,540</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a2">
+    <div class="who"><h3>Research OS</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>8.329%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="137.58" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.2317</b></div>
+    <div><span>Elapsed</span><b>124.9 s</b></div>
+    <div><span>Tokens</span><b>41,713</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a3">
+    <div class="who"><h3>Fast path</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>8.699%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="143.70" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.2294</b></div>
+    <div><span>Elapsed</span><b>3.8 s</b></div>
+    <div><span>Tokens</span><b>0</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div>
+        <details><summary>Development, audit and transfer errors</summary>
+        <p>Two development windows guide selection. Audit uses a later time window. Transfer uses 64 other series without retuning. All values are sMAPE.</p>
+        <table><thead><tr><th>Workflow</th><th>Dev</th><th>Audit</th><th>Transfer</th></tr></thead><tbody><tr><th scope="row">Codex</th><td>10.669%</td><td>8.927%</td><td>7.467%</td></tr><tr><th scope="row">Claude Code</th><td>10.759%</td><td>8.481%</td><td>7.492%</td></tr><tr><th scope="row">Research OS</th><td>10.585%</td><td>8.665%</td><td>7.908%</td></tr><tr><th scope="row">Fast path</th><td>10.866%</td><td>8.747%</td><td>7.600%</td></tr></tbody></table></details></section><section class="panel"><div class="head"><div><p class="eyebrow">M4 &nbsp; / &nbsp; QUARTERLY</p><h2>Forecast the next 16 quarters</h2></div>
+        <div class="reference"><span><i></i> Repeat the last 4 quarters</span><b>12.530% sMAPE · 3.0624 MASE</b></div></div><div class="arm a0">
+    <div class="who"><h3>Codex</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>9.518%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="140.67" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>1.9615</b></div>
+    <div><span>Elapsed</span><b>65.5 s</b></div>
+    <div><span>Tokens</span><b>59,297</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a1">
+    <div class="who"><h3>Claude Code</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>10.288%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="152.06" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>2.3633</b></div>
+    <div><span>Elapsed</span><b>112.1 s</b></div>
+    <div><span>Tokens</span><b>38,355</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a2">
+    <div class="who"><h3>Research OS</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>9.936%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="146.85" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>2.1075</b></div>
+    <div><span>Elapsed</span><b>155.7 s</b></div>
+    <div><span>Tokens</span><b>43,368</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div><div class="arm a3">
+    <div class="who"><h3>Fast path</h3><span class="good">Beat baseline</span></div>
+    <div class="primary"><span>sMAPE</span><b>9.846%</b><svg class="bar" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+    <rect y="3" width="200" height="6" rx="3" fill="#e7efec"/>
+    <rect y="3" width="145.52" height="6" rx="3" fill="currentColor"/><path d="M185.19 0v12"/></svg></div>
+    <div><span>MASE</span><b>2.1392</b></div>
+    <div><span>Elapsed</span><b>3.2 s</b></div>
+    <div><span>Tokens</span><b>0</b></div>
+    <div><span>Replay</span><b>Matched</b></div></div>
+        <details><summary>Development, audit and transfer errors</summary>
+        <p>Two development windows guide selection. Audit uses a later time window. Transfer uses 64 other series without retuning. All values are sMAPE.</p>
+        <table><thead><tr><th>Workflow</th><th>Dev</th><th>Audit</th><th>Transfer</th></tr></thead><tbody><tr><th scope="row">Codex</th><td>10.887%</td><td>11.293%</td><td>13.025%</td></tr><tr><th scope="row">Claude Code</th><td>11.593%</td><td>11.599%</td><td>13.613%</td></tr><tr><th scope="row">Research OS</th><td>11.110%</td><td>11.134%</td><td>12.902%</td></tr><tr><th scope="row">Fast path</th><td>11.331%</td><td>10.991%</td><td>13.924%</td></tr></tbody></table></details></section>
+    <footer><h2>How to interpret this test</h2>
+    <p>The fast path tries a seasonal trend and a blend of forecasts. It skips the model call if the winner cuts error by at least 5% on both development windows, with no worse scaled error or data flags. Zero tokens means local computation alone, excluding the work to build these methods.</p>
+    <p>The full team tests two Codex proposals and a refinement. The native CLIs receive the same sandbox tool. Each has up to three candidates, 30 minutes and 100,000 reported tokens checked after each call. Each container gets two CPUs and 4 GiB. Actual concurrency and provider response times vary.</p>
+    <p>Targets were a 50% drop in median elapsed time, at most 2% higher mean sMAPE and mean MASE, and at most 5% higher sMAPE on any panel. An individual baseline win requires lower sMAPE and no worse MASE.</p>
+    <p>One run per workflow and panel, with 192 histories per panel and 64 more for transfer. All final forecasts replayed and two scorers agreed. These extended <a href="https://github.com/Mcompetitions/M4-methods">M4</a> tasks test forecasting only.</p></footer></main></body></html>

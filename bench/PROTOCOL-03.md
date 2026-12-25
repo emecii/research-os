@@ -1,0 +1,10 @@
+# Research Bench 03 • Faster selection
+Frozen before provider runs and test scoring. This is an exploratory internal test.
+
+Use M4 Weekly, Monthly and Quarterly, seed 371226, 192 histories per panel. Retain histories with at least 3.5 horizons plus the larger of 100 points or three seasons. Keep at most 960 training points. Extend the published horizon by withholding one additional horizon. Seasonal lags are 52, 12 and 4. Two earlier development windows choose the lowest average sMAPE. Reserve the following window for audit, and score the final window only after all methods are locked.
+
+Compare native Codex and Claude Code with the original three-call Research OS team and a fast Research OS route. One run each. Same experiment tool, max three candidates, two CPU cores and 4 GiB per sandbox, 30 minutes and 100,000 reported tokens per arm and panel. Check usage after calls. The fast path tries two deterministic methods in parallel. Skip refinement only if its selected method reduces sMAPE at least 5% relative to seasonal repetition in both development windows, has no worse MASE in either, and no flags. Otherwise request one Codex refinement. Failed candidates and runs stay in the ledger.
+
+Primary goal is cutting median elapsed time at least 50% versus the full team. Quality guardrails are at most 2% relative deterioration in equally weighted mean panel sMAPE and MASE and no more than 5% relative sMAPE deterioration on any panel. Record strict wins separately. Compare against the faster and stronger native systems too. Predictions must replay and independent scoring must agree. Any further changes after seeing results need a new cohort. This evaluates a domain-specific accelerator, not general discovery.
+
+Supplement specified before test scoring. Freeze the selected methods and evaluate transfer to 64 other eligible IDs per frequency sampled with seed 381226 from the remaining sorted IDs, with no reselection. Separately score the full team's best pre-refinement method to isolate refinement from use of the recipe library. These extra sandbox runs are outside participant time and make no model calls.

@@ -10,6 +10,7 @@ from pathlib import Path
 from .lab import brief, evaluate, run, save
 from .native import native
 from .providers import ask
+from .routing import recipe, stop
 from .team import run_team
 
 
@@ -28,7 +29,7 @@ def compete(base, name, arm):
     deadline = start + 1800
     save(root / "clock.json", {"start": start, "deadline": deadline})
     try:
-        if arm != "studio":
+        if arm not in ("studio", "fast", "balanced"):
             usage = native(data, root, arm == "claude", deadline)
             if usage["tokens"] > 100000:
                 raise ValueError("over budget")
@@ -42,6 +43,8 @@ def compete(base, name, arm):
         else:
 
             def propose(role, feedback, limit, left):
+                if arm == "fast" and role != "refine":
+                    return {"role": role, "code": recipe(role)}, 0
                 prompt = (
                     brief(data)
                     + """\nYou are one researcher on a team. Return just Python defining forecast(y,h,season). No markdown or explanation. No tools. Maximum 6000 characters. """
@@ -68,11 +71,15 @@ def compete(base, name, arm):
                 validate,
                 seconds=deadline - time.time(),
                 log_path=root / "events.jsonl",
+                stop_if=stop if arm in ("fast", "balanced") else None,
             )
             save(root / "team.json", result)
             if result["status"] != "ok":
                 raise ValueError(result["status"])
-            usage = {"tokens": result["tokens"], "model": "gpt-6.3-astra"}
+            usage = {
+                "tokens": result["tokens"],
+                "model": "gpt-6.3-astra" if result["tokens"] else "local recipes",
+            }
             chosen = result["best_role"]
             score = result["score"]
         code = (root / chosen / "candidate.py").read_text()

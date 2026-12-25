@@ -1,5 +1,7 @@
 # Research Bench
 
+[Fast forecasts, balanced teams and the stopping rule](FAST.md)
+
 [Extended tasks, native runners and release results](EXTENDED.md)
 
 Run one M4 Hourly experiment across Codex, Claude Code and Research OS. Compare elapsed time, total reported tokens, forecast error and replay. The initial release is a local CLI and an offline HTML report. A live comparison uses your signed-in accounts. You can inspect saved results without signing in.
