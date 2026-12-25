@@ -57,3 +57,15 @@ If Codex reports a missing workspace, source files or write access, Studio holds
 **Prepare draft** authorizes a fresh Codex turn for the saved brief, criteria, comparison and selected source text. The limit is the smaller of five minutes and the task's time allowance. No previous approval is extended. The provider receives no other notebook messages or automatic prerequisite answers. Codex proposes complete files without shell access. Studio checks fingerprints before and after the turn and writes private, unencrypted copies under the current user's Application Support/Research OS/Recovery folder. The original blocked report stays in the encrypted notebook.
 
 For a flat Python project, optionally enable **Run generated Python tests in offline Docker**. Studio runs new or changed top-level test_*.py modules once under unittest with the pinned local Python image, a ten-second test timeout, no network and no host mounts. There is no host execution fallback. Check the sandbox log and compare input and output through **Show isolated files**. A generated test can repeat the implementation's assumptions. Review and independent verification remain separate. No draft is applied to your project automatically.
+
+## Resume research in the conversation
+
+**Resume research** sits above the composer in notebooks with local tasks. It follows the newest plan. Earlier plans remain available through the task history. It leaves unsent text intact.
+
+- For unfinished work, Studio checks dependencies and asks for a time limit covering the remaining tasks. Completed answers stay saved.
+- For a decision that blocks more work, Studio opens the decision brief. Reconnecting a standalone draft never marks it reviewed.
+- For an isolated implementation, Studio compares the manifest against the digest in the encrypted notebook and checks both file trees. Missing, modified, linked or extra files invalidate the connection. The last successful check is timestamped. Click **Resume research** again to repeat it.
+- When an earlier experiment used a program identical to a selected source file, Studio rechecks the saved input and replay receipts locally. A matching script links prior evidence. It cannot establish that the revised draft ran or that the method is sound. Open **Prior run** for the saved report.
+- For a completed plan, continue in chat. **Prepare next task** on a connected workspace creates an editable verification brief. Check the scope and resources before starting it.
+
+The first follow-up previews the local progress that can accompany your question. The progress summary omits source contents, private paths, logs, notes and task answers. Any results you separately selected with **Use result** are identified in the confirmation. A successful send records which conversation received the update. Switching agents gives you a separate editable preview. Chat remains read-only. Resuming a workspace does not start a new model run, publish anything, renew a budget or apply a patch.

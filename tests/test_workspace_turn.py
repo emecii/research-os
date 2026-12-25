@@ -107,6 +107,116 @@ class WorkspaceTurnTests(unittest.TestCase):
                 )
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def saved_receipt(self):
+        result = adapter.run(self.request)
+        self.model.reset_mock()
+        return {
+            "verify": True,
+            "workspace": result["workspace"],
+            "manifestDigest": result["manifest_sha256"],
+        }
+
+    def test_resume_existing_proposal_read_only(self):
+        request = self.saved_receipt()
+        root = Path(request["workspace"])
+        self.code.unlink()  # Recovery uses the frozen copies, not ambient project data.
+        before = {f: f.stat().st_mtime_ns for f in root.rglob("*")}
+        with patch("sandbox_run.run_experiment") as runner:
+            result = adapter.run(request)
+            runner.assert_not_called()
+        self.model.assert_not_called()
+        self.assertEqual(set(result), {"valid", "changed", "checkedAt"})
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["changed"], ["main.py", "tests/test.py"])
+        self.assertGreater(result["checkedAt"], 1_000_000_000_000)
+        reply = subprocess.run(
+            [sys.executable, "-I", "-B", adapter.__file__],
+            input=json.dumps(request),
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        self.assertTrue(json.loads(reply.stdout)["valid"])
+        self.assertNotIn(str(root), reply.stdout)
+        self.assertFalse((self.home / "unsafe").exists())
+        self.assertEqual(before, {f: f.stat().st_mtime_ns for f in root.rglob("*")})
+
+    def test_resume_rejects_altered_receipt_or_files(self):
+        request = self.saved_receipt()
+        root = Path(request["workspace"])
+        for extra in [
+            {"manifestDigest": "0" * 64},
+            {"checkTests": True},
+            {"preview": True},
+            {"workspace": str(root / ".." / root.name)},
+            {"workspace": "."},
+        ]:
+            with self.subTest(extra=extra), self.assertRaises(adapter.WorkspaceError):
+                adapter.run({**request, **extra})
+        for name in [
+            "manifest.json",
+            "input/main.py",
+            "output/notes.md",
+            "output/tests/test.py",
+        ]:
+            f = root / name
+            raw = f.read_bytes()
+            with self.subTest(name=name):
+                f.write_bytes(b"X" + raw[1:])
+                with self.assertRaises(adapter.WorkspaceError):
+                    adapter.run(request)
+                f.unlink()
+                with self.assertRaises(adapter.WorkspaceError):
+                    adapter.run(request)
+                f.write_bytes(raw)
+        self.assertTrue(adapter.run(request)["valid"])
+        self.model.assert_not_called()
+
+    def test_resume_rejects_undeclared_content_and_linked_paths(self):
+        request = self.saved_receipt()
+        root = Path(request["workspace"])
+        for name in ["extra.py", "input/.hidden", "output/tests/extra.py"]:
+            with self.subTest(name=name):
+                f = root / name
+                f.write_text("added")
+                with self.assertRaises(adapter.WorkspaceError):
+                    adapter.run(request)
+                f.unlink()
+        for name in ["manifest.json", "input/main.py", "output/tests", "output", ""]:
+            with self.subTest(name=name):
+                path = root / name
+                original = self.home / "held-file"
+                path.rename(original)
+                path.symlink_to(original)
+                with self.assertRaises(adapter.WorkspaceError):
+                    adapter.run(request)
+                path.unlink()
+                original.rename(path)
+        os.link(root / "output/main.py", self.home / "alias.py")
+        with self.assertRaises(adapter.WorkspaceError):
+            adapter.run(request)
+        self.model.assert_not_called()
+
+    def test_resume_rejects_invalid_inventory_even_if_pinned(self):
+        request = self.saved_receipt()
+        path = Path(request["workspace"]) / "manifest.json"
+        manifest = json.loads(path.read_bytes())
+        for name in ["../main.py", "/tmp/main.py", "tests/../../main.py"]:
+            inventory = [
+                {**manifest["sources"][0], "name": name},
+                *manifest["sources"][1:],
+            ]
+            raw = json.dumps({**manifest, "sources": inventory}).encode()
+            path.write_bytes(raw)
+            with self.subTest(name=name), self.assertRaises(adapter.WorkspaceError):
+                adapter.run({**request, "manifestDigest": adapter.sha(raw)})
+        raw = json.dumps({**manifest, "changed": ["missing.py"]}).encode()
+        path.write_bytes(raw)
+        with self.assertRaises(adapter.WorkspaceError):
+            adapter.run({**request, "manifestDigest": adapter.sha(raw)})
+        self.model.assert_not_called()
+
     def test_rejects_stale_approval_before_or_during_turn(self):
         self.notes.write_text("different")
         with self.assertRaises(adapter.WorkspaceError):

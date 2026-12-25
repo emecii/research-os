@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import shutil
 import tempfile
+import time
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -85,6 +86,10 @@ class Client:
             return dict(linked=False, remembered=False)
         if op == "recoverTask":
             return self.recovery
+        if op == "resumeWorkspace":
+            if self.workspace is None:
+                raise RuntimeError("The proposed files changed since the original receipt.")
+            return self.workspace
         if op == "showWorkspace":
             return True
         if op == "planTasks":
@@ -95,7 +100,7 @@ class Client:
                                      criteria="Report uncertainty", dependsOn=[4] if row.get("unresolved") else row["dependsOn"], reason="Evidence needed"))
             return dict(provider=req["provider"], text=json.dumps(dict(tasks=proposed)))
         if op == "approvePlan":
-            return dict(token="test-grant")
+            return dict(token="test-grant", deadline=int(time.time()*1000) + req["minutes"]*60_000)
         if op == "endPlan":
             assert req["token"] == "test-grant"
             return True
@@ -122,7 +127,7 @@ class Client:
             assert req["provider"] == "codex" and req["notebook"] == self.notebook
             return dict(text="Synthesis updated.", sessionId=self.thread)
         if op == "checkpoint":
-            return dict(sessionId=self.thread, provider="codex", checkpoint=SENT,
+            return dict(sessionId=self.thread, provider="codex", checkpoint=SENT, prompt=SENT,
                         messageCount=5, evidence=[], history=[])
         raise AssertionError(op)
 
@@ -212,7 +217,7 @@ def workspace_recovery(browser, url, db):
                    description="Check evidence", criteria=["Report uncertainty"], dependsOn=[task["id"]])
     s["localRuns"] = [dict(context="", tasks=[task, sibling], pilot=dict(state="review", events=[]))]
     prof.reload()
-    p.click(".local-strip")
+    p.get_by_role("button", name="Resume research", exact=True).click()
     card = p.locator(".decision-card")
     expect(card).to_contain_text("Resume with project files?")
     expect(p.get_by_text("Allow this answer as input")).to_have_count(0)
@@ -272,12 +277,158 @@ def workspace_recovery(browser, url, db):
     expect(card.get_by_text("Mark draft reviewed")).to_be_visible()
     saved["answer"] = "Implemented K+V and K+P."
     prof.reload()
-    p.click(".local-strip")
+    p.get_by_role("button", name="Resume research", exact=True).click()
+    assert not prof.calls_for("resumeWorkspace")
     expect(card.get_by_text("Draft scoped replacement")).to_be_visible()
     expect(card.get_by_text("Mark draft reviewed")).to_have_count(0)
     expect(resume).to_have_count(0)
     assert not any(prof.calls_for(a) for a in ("localTask", "approvePlan", "delegations"))
     assert not prof.errors, prof.errors
+    prof.ctx.close()
+
+
+def persistent_session(browser, url, db):
+    """Reconnect a build-37 standalone draft, then continue the same conversation."""
+    prof = Client(browser, url, db, issue(db, "resume", "Professor", "lead"), professor=True)
+    p = prof.page
+    notebook = prof.vault["state"]["sessions"][0]
+    files = ["bank_paired.py", "test_bank_paired.py"]
+    private_code = "def do_not_share(): pass"
+    checks = "Sandbox reported success for 9 generated test(s)."
+    task = dict(id=str(uuid4()), title="Implement K+V", provider="codex", budget=5,
+                description="Development only.", criteria=["Test the feedback boundary."], dependsOn=[],
+                answer="Isolated proposal. " + private_code, digest="b"*64,
+                recoveries=[dict(answer="Private blocked report")],
+                review=dict(action="human", level=3, reason="Review draft."),
+                workspace=dict(workspace="/tmp/private-project", manifest="/tmp/private-project/manifest.json",
+                               manifestDigest="c"*64, changed=files, at=1750000000000,
+                               sources=[dict(name="sensitive_input.py", sha256="a"*64)],
+                               checks=dict(status=checks, stderr="Private sandbox output", exit_code=0)))
+    # An earlier scoring run may share a program under a different filename.
+    # Link by bytes and recheck the receipts, never trust the summary string.
+    digest = hashlib.sha256(private_code.encode()).hexdigest()
+    task["workspace"]["sources"][0]["sha256"] = digest
+    receipt = dict(image_id="docker-id", image_digest="pinned", platform="linux/arm64",
+                   input_sha256={"experiment.py": digest}, files=[], stdout="Private run logs",
+                   stderr="", exit_code=0, duration_ms=25)
+    notebook["experiments"] = [dict(id=str(uuid4()), name="Previous run", at=STAMP,
+                                    summary="Untrusted previous summary", result=receipt, replay=receipt,
+                                    snapshot=dict(entrypoint="experiment.py", runtime="docker",
+                                                  files=[dict(name="experiment.py", content=private_code)]))]
+    notebook.update(title="RSI research", draft="What should I do next?",
+                    decisions=[dict(text="Approve K vs K+V only", source="Prior conversation", at=STAMP)],
+                    localRuns=[dict(context="Confidential batch notes", tasks=[task],
+                                    pilot=dict(state="review", events=[]))])
+    # An older pending plan must neither take over the current task nor leak
+    # into its outgoing context, even when the notebook is opened again.
+    older = dict(id=str(uuid4()), title="Prior confidential plan", provider="codex", budget=1,
+                 description="Earlier work.", criteria=["Private"], dependsOn=[])
+    notebook["localRuns"].append(dict(context="", tasks=[older], pilot=dict(state="paused", events=[])))
+    prof.workspace = dict(valid=True, changed=files, checkedAt=int(time.time()*1000))
+    prof.reload()
+    session = p.locator("#writing .research-session")
+    resume = session.get_by_role("button", name="Resume research", exact=True)
+    expect(resume).to_be_visible()
+    assert not prof.calls_for("resumeWorkspace")
+    resume.click()
+    expect(session).to_contain_text("Workspace connected")
+    expect(session).to_contain_text(files[0])
+    expect(session).to_contain_text("Prior run · Exact replay matched")
+    expect(p.locator(".session-checkpoint")).to_contain_text("It did not run the new draft")
+    expect(session).not_to_contain_text("Untrusted previous summary")
+    expect(p.locator("#draft")).to_have_value(notebook["draft"])
+    request, = prof.calls_for("resumeWorkspace")
+    assert request == dict(action="resumeWorkspace", notebook=notebook["id"], id=task["id"])
+    prof.reload()
+    expect(session).to_contain_text("Workspace connected")
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"][0]
+    assert saved["workspace"]["integrity"]["valid"] and saved["review"] == task["review"]
+    assert saved["answer"] == task["answer"] and saved["recoveries"] == task["recoveries"]
+    assert not any(prof.calls_for(a) for a in ("native", "recoverTask", "localTask", "approvePlan", "delegations"))
+    session.get_by_role("button", name="Prepare next task").click()
+    expect(p.locator(".task-card")).to_have_count(1)
+    expect(p.get_by_label("Include shared context")).not_to_be_checked()
+    expect(p.get_by_label("Autopilot")).to_be_checked()
+    expect(p.locator(".task-card").first).to_contain_text("Plan independent verification")
+    brief = p.locator(".task-card").get_by_label("Brief").input_value()
+    assert task["title"] in brief and "K vs K+V" in brief
+    assert private_code not in brief and PRIVATE not in brief
+    p.click("#close")
+    expect(p.locator("#draft")).to_have_value(notebook["draft"])
+    assert not any(prof.calls_for(a) for a in ("native", "planTasks", "localTask", "approvePlan", "delegations"))
+    # The user controls disclosure. Even a successful file check cannot silently
+    # share code, logs, credentials, the blocked answer or the local filesystem.
+    private = (PRIVATE, private_code, digest, "Private run logs", "Untrusted previous summary", "/tmp/private-project", "Private blocked report",
+               "Private sandbox output", "Confidential batch notes", "sensitive_input.py",
+               "a"*64, "b"*64, "c"*64, prof.thread, older["title"])
+    previews = []
+    p.once("dialog", lambda d: (previews.append(d.message), d.dismiss()))
+    p.click("#agent")
+    expect(p.locator("#draft")).to_have_value(notebook["draft"])
+    assert not prof.calls_for("native") and previews
+    p.once("dialog", lambda d: d.accept())
+    p.click("#agent")
+    expect(p.locator("#messages")).to_contain_text("Synthesis updated.")
+    sent, = prof.calls_for("native")
+    assert sent["notebook"] == prof.notebook and sent["provider"] == "codex"
+    assert notebook["draft"] in sent["question"]
+    for text in (previews[0], sent["question"]):
+        assert all(value in text for value in (task["title"], *files, checks)), text
+        assert not any(value in text for value in private), text
+        assert not re.search(r"scientifically verified|experiment(?:s)? (?:passed|completed)", text, re.I)
+    prof.reload()
+    p.fill("#draft", "Follow up on that answer")
+    p.click("#agent")
+    expect(p.locator("#draft")).to_have_value("")
+    assert prof.calls_for("native")[-1]["question"] == "Follow up on that answer"
+    # A provider switch receives a fresh, editable local preview. Opening this
+    # view cannot call the target provider or expose private workspace files.
+    p.select_option("#route", "claude")
+    p.fill("#draft", "Check this approach.")
+    p.click("#agent")
+    expect(p.locator(".handoff-preview")).to_contain_text(files[0])
+    preview = p.locator(".handoff-preview").inner_text()
+    assert not any(value in preview for value in private)
+    assert len(prof.calls_for("native")) == 2
+    p.click("#close")
+    p.select_option("#route", "codex")
+    # A new integrity failure must invalidate the good receipt, persist the
+    # failure and preserve the earlier answer. It cannot consume a new turn.
+    prof.workspace = None
+    resume.click()
+    expect(session).to_contain_text("Workspace unavailable")
+    prof.reload()
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"][0]
+    assert not (saved["workspace"].get("integrity") or {}).get("valid")
+    assert saved["answer"] == task["answer"] and saved["review"] == task["review"]
+    assert len(prof.calls_for("native")) == 2
+    assert not any(prof.calls_for(a) for a in ("recoverTask", "localTask", "approvePlan", "delegations"))
+    assert not prof.errors, prof.errors
+    prof.ctx.close()
+
+
+def resume_pending(browser, url, db):
+    # Running a paused queue still needs a native grant for the remaining work.
+    prof = Client(browser, url, db, issue(db, "pending", "Professor", "lead"), professor=True)
+    p = prof.page
+    s = prof.vault["state"]["sessions"][0]
+    first = dict(id=str(uuid4()), title="Audit", provider="codex", description="Count observations.",
+                 criteria=["Show counts."], dependsOn=[], budget=3, answer=FINDING, review=dict(action="continue"))
+    second = dict(id=str(uuid4()), title="Report", provider="codex", description="Summarize results.",
+                  criteria=["State limitations."], dependsOn=[first["id"]], budget=2)
+    s["localRuns"] = [dict(context="", tasks=[first, second], pilot=dict(state="paused", events=[], council=False))]
+    prof.reload()
+    assert not prof.calls_for("approvePlan")
+    p.get_by_role("button", name="Resume research", exact=True).click()
+    expect(p.locator(".local-result").last).to_contain_text("Synthesis completed.")
+    grant, = prof.calls_for("approvePlan")
+    assert grant["remaining"] == [second["id"]] and grant["minutes"] == second["budget"]
+    assert grant["autopilot"] and not grant["recover"]
+    request, = prof.calls_for("localTask")
+    assert request["id"] == second["id"] and FINDING in request["prompt"] and PRIVATE not in request["prompt"]
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Autopilot · Complete")
+    assert len(prof.calls_for("localTask")) == 1 and not prof.errors, prof.errors
     prof.ctx.close()
 
 
@@ -753,6 +904,8 @@ def exercise(browser, folder):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
     workspace_recovery(browser, url, folder / "workspace.db")
+    persistent_session(browser, url, folder / "session.db")
+    resume_pending(browser, url, folder / "pending.db")
     decision_recall(browser, url, folder / "recall.db")
     autopilot(browser, url, folder / "autopilot.db")
     live_progress(browser, url, folder / "live.db")
@@ -874,4 +1027,4 @@ if __name__ == "__main__":
             exercise(browser, Path(folder))
         finally:
             browser.close()
-    print("Local restart, cloud agents, two-client delegation, revision, acceptance and private return passed.")
+    print("Resume research, private workspace continuity, local restart, cloud agents, delegation and private return passed.")

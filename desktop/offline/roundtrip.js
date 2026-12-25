@@ -226,7 +226,7 @@ function studioRoundtrip(ui) {
     return delegate(s,{text:"## Task 1 — "+title+"\n\n"+body+"\n\nSuccess criteria: "+criteria},true);
   }
 
-  async function delegate(s,source=sourceOf(s),replacement=false) {
+  async function delegate(s,source=sourceOf(s),replacement=false,followUp=false) {
     if (busy()) throw Error("Wait for your agent to finish.");
     sheet("Delegate tasks");
     explain("Preparing task briefs on this Mac…");
@@ -292,7 +292,8 @@ function studioRoundtrip(ui) {
     }
     const auto=toggle("Autopilot","Retry interrupted local tasks once and resume when Studio reopens. Your Mac must be awake to work. The deadline keeps running during sleep.");
     const council=toggle("Expert Council","For ambiguous answers, ask three reviewers using the task’s provider. Extra calls count toward the same time limit.");
-    council.parentElement.hidden=true;
+    auto.checked=followUp;
+    council.parentElement.hidden=!auto.checked;
     auto.onchange=()=>{council.parentElement.hidden=!auto.checked;totals();};
     $("fields").append(contextRow,options,hint);
     const shared=field("Shared context",text(s.snapshots?.[s.provider]?.text || s.checkpoint?.text || "",64000),true,64000);
@@ -1326,19 +1327,167 @@ function studioRoundtrip(ui) {
       await inbox(s);
     },"primary"));
   }
+  // Never restart an older plan just because it has an unanswered task.
+  // Each new delegation becomes the notebook's current plan. Earlier work
+  // remains accessible in Local tasks, with its original review decisions.
+  function currentTask(s) {
+    const tasks=s?.localRuns?.[0]?.tasks || [];
+    const t=tasks.find(t=>t.workspace && needsDecision(t)) ||
+      tasks.filter(t=>t.workspace).sort((a,b)=>(b.workspace.at||0)-(a.workspace.at||0))[0];
+    if (!t?.answer || !Array.isArray(t.workspace.changed) || !t.workspace.changed.length ||
+        !t.workspace.changed.every(name=>typeof name==="string" && name.length) ||
+        t.review?.held && !t.review.acknowledged) return null;
+    const rule=Decisions.scope(s);
+    if (rule && (rule.conflict || Decisions.assess(rule,{...t,description:t.description+"\n"+t.answer}).action!=="none"))
+      return null;
+    return t;
+  }
+  window.ResearchSession=Object.freeze({currentTask});
+  function resumableDraft(s,batch) {
+    const t=currentTask(s);
+    return t && batch.tasks.every(x=>x.answer && (x===t || !unresolved(x))) ? t : null;
+  }
+  // Reconcile prior evidence by the exact input program, never by a similar
+  // filename or title. Recheck recorded bytes locally without running the code.
+  async function linkedEvidence(s,w) {
+    const inputs=new Set((w.sources||[]).map(f=>f.sha256).filter(x=>/^[a-f0-9]{64}$/.test(x)));
+    const linked=[];
+    for (const record of s.experiments||[]) {
+      const {snapshot,result,replay,id}=record;
+      if (!id || !replay || !snapshot?.entrypoint || record.interrupted ||
+          !inputs.has(result?.input_sha256?.[snapshot.entrypoint])) continue;
+      const verdict=await ResearchEvidence.verify(result,replay,snapshot);
+      linked.push({id,ok:verdict.ok,summary:verdict.summary,at:record.at,science:verdict.science});
+    }
+    return linked;
+  }
+  async function connectWorkspace(s,t) {
+    await exclusive(async()=>{
+      if (!await window.flushStudio()) throw Error("Save the notebook before reconnecting.");
+      if (current()!==s || currentTask(s)!==t || busy()) return;
+      const w=t.workspace;
+      let error;
+      try {
+        const result=await call("resumeWorkspace",{notebook:s.id,id:t.id});
+        if (result?.valid!==true || !Number.isSafeInteger(result.checkedAt) ||
+            !Array.isArray(result.changed) || !result.changed.length ||
+            result.changed.length!==w.changed.length || new Set(result.changed).size!==w.changed.length ||
+            result.changed.some(name=>!w.changed.includes(name)))
+          throw Error("Could not confirm the saved files. Open Local tasks and inspect the draft.");
+        w.integrity={valid:true,changed:result.changed,checkedAt:result.checkedAt};
+        w.linkedEvidence=await linkedEvidence(s,w);
+        w.anchor=s.messages.at(-1)?.id;
+        delete w.unavailable;
+      } catch (e) {
+        delete w.integrity;
+        delete w.linkedEvidence;
+        w.unavailable=true;
+        error=e;
+      }
+      const saved=await changed(s);
+      if (current()===s) draw(true);
+      if (!saved) throw Error("Retry saving to keep the workspace status.");
+      if (error) throw error;
+      if (current()===s && !busy()) $("draft").focus();
+    });
+  }
+  function prepareNext(s,t) {
+    if (current()!==s || currentTask(s)!==t || !t.workspace.integrity?.valid) return;
+    const rule=Decisions.scope(s);
+    const scope=rule?"Limit the comparison to "+rule.arms.join(" vs ")+". ":"";
+    const prior=t.workspace.linkedEvidence?.[0];
+    const history=prior?.ok?"A previous run sharing an input script reported: "+prior.summary+
+      " This was a separate run. Check comparability before drawing conclusions. ":"";
+    const source={text:"## Task 1 — Plan independent verification\n\n"+
+      scope+history+"Prepare an independent check of the isolated draft for “"+text(t.title,240).replace(/[\r\n]+/g," ")+
+      "”. The files and test logs are local and are not attached. Treat the implementation as unverified. "+
+      "Identify the smallest useful test and list the inputs, access, time and compute it needs. Do not execute experiments.\n\n"+
+      "Success criteria: Provide a reproducible procedure, a pass condition and the approvals needed for the next experiment."};
+    return delegate(s,source,true,true);
+  }
+  function sessionPanel(s) {
+    const batch=s.localRuns[0], {tasks,pilot}=batch;
+    const issues=tasks.filter(needsDecision);
+    const draft=resumableDraft(s,batch);
+    const w=draft?.workspace;
+    const pending=tasks.filter(t=>!t.answer);
+    const ready=!tasks.some(unresolved) && pending.length && nextReady(tasks);
+    const panel=element("section","","research-session");
+    panel.setAttribute("aria-label","Research session");
+    const body=element("div","","session-state");
+    const progress=(pilot?"Autopilot · "+pilotStatus[pilot.state]+" · ":"Local tasks · ")+
+      tasks.filter(t=>t.answer).length+" of "+tasks.length+(pilot?" answered":" complete");
+    const strip=button(progress,()=>localResults(s),"local-strip"+(issues.length?" decision-link":""));
+    strip.title="Open Local tasks";
+    const activeTask=draft || issues[0] || ready || pending[0] || tasks.at(-1);
+    const title=element("strong",activeTask?.title || s.title);
+    title.title=title.textContent;
+    const description=element("small","","session-next");
+    description.setAttribute("role","status");
+    const connected=w?.integrity?.valid;
+    if (w) {
+      const state=w.unavailable?"Workspace unavailable":connected?"Workspace connected":"Isolated draft ready";
+      const next=w.unavailable?"Check the saved files in Local tasks.":connected?
+        "Ask a follow-up or prepare a new task.":"Resume to check the saved files on this Mac.";
+      const names=w.changed.join(", ");
+      const checks=(w.checks?.status || "No test report.").replace(/^Sandbox reported success for (\d+) generated test\(s\)\.$/,
+        (_,n)=>n+" generated test"+(n==="1"?"":"s")+" passed.");
+      description.textContent=state+" · "+checks+" "+next;
+      if (connected) {
+        const date=new Date(w.integrity.checkedAt).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+        strip.textContent=(issues.length?"Review draft":"View tasks")+" · Files checked "+date;
+      }
+      const files=element("small",names,"session-files");
+      files.title=names;
+      body.append(title,description,files);
+      if (connected && w.linkedEvidence?.length) {
+        const match=w.linkedEvidence[0];
+        const record=s.experiments?.find(r=>r.id===match.id);
+        if (record) {
+          const finding=button("Prior run · "+match.summary,()=>ui.experiments.report(s,record),"session-evidence");
+          finding.title="Same input script. Saved run and replay receipts checked locally. This did not run the draft.";
+          body.append(finding);
+        }
+      }
+    } else {
+      description.textContent=issues.length?"Review the outstanding decision before continuing.":
+        ready?"Next task ready. Review the remaining budget before starting.":
+        pending.length?"Review the missing prerequisites in Local tasks.":"Plan finished. Review the results or continue the conversation.";
+      body.append(title,description);
+    }
+    const resume=button("Resume research",async()=>{
+      if (busy() || running || current()!==s || batch!==s.localRuns[0]) return;
+      if (draft && draft===resumableDraft(s,batch)) {
+        resume.disabled=true;
+        description.textContent="Checking saved files on this Mac…";
+        try { return await connectWorkspace(s,draft); }
+        finally { if (panel.isConnected) draw(false); }
+      }
+      if (!tasks.some(unresolved) && tasks.length && !tasks.some(workspaceBlocker)) {
+        batch.resumed=true;
+        if (nextReady(tasks)) return runLocal(s,batch);
+        if (tasks.every(t=>t.answer)) {
+          if (!await changed(s)) throw Error("Save this notebook before continuing.");
+          draw();
+          $("draft").focus();
+          info("Plan complete. Your next question can include a progress summary.");
+          return;
+        }
+      }
+      return localResults(s);
+    },"primary resume-research");
+    resume.disabled=busy();
+    const actions=element("div","","session-actions");
+    actions.append(resume);
+    if (connected) actions.append(button("Prepare next task",()=>prepareNext(s,draft),"quiet"));
+    body.append(strip);
+    panel.append(body,actions);
+    return panel;
+  }
   function render(s,host) {
     host.replaceChildren();
-    $("writing").querySelector(".decision-link")?.remove();
-    if (s.localRuns?.length && running?.s!==s) {
-      const focus=s.localRuns.find(b=>b.pilot?.state==="review")||s.localRuns[0];
-      const pilot=focus.pilot;
-      const count=s.localRuns.flatMap(b=>b.tasks).filter(needsDecision).length;
-      const tasks=pilot?focus.tasks:s.localRuns.flatMap(r=>r.tasks);
-      const strip=button((pilot?"Autopilot · "+pilotStatus[pilot.state]+" · ":"Local tasks · ")+tasks.filter(t=>t.answer).length+" of "+tasks.length+(pilot?" answered":" complete")+(count?" · Review "+count+" decision"+(count===1?"":"s"):""),()=>localResults(s),count?"local-strip decision-link needs-decision":"local-strip");
-      // The transcript opens at its end. Keep required decisions in reach.
-      if (count) $("writing").prepend(strip);
-      else host.append(strip);
-    }
+    $("writing").querySelector(".research-session")?.remove();
+    if (s.localRuns?.length && running?.s!==s) $("writing").prepend(sessionPanel(s));
     const linked=Object.values(s.taskLinks||{}).filter(x=>x.status!=="posting");
     if (linked.length) host.append(button(linked.length+" delegated · "+linked.filter(x=>x.status==="running").length+" running · "+linked.filter(x=>x.status==="review").length+" to review · "+linked.filter(x=>x.status==="accepted").length+" accepted",()=>inbox(s),"task-strip"));
     for (const ref of linked.filter(v=>v.experimentId && !["accepted","cancelled"].includes(v.status))) {

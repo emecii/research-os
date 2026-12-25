@@ -13,6 +13,8 @@ import signal
 import stat
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -102,25 +104,36 @@ def check_text(text):
         )
 
 
-def read_source(path, remaining):
-    # Open every component without following symlinks. Never wait on pipes.
+@contextmanager
+def directory(path):
+    """Pin each directory without resolving symlinks, even in ancestor paths."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open("/", flags)
     try:
-        for part in path.parts[1:-1]:
+        for part in path.parts[1:]:
             nxt = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
-        raw = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
-        with os.fdopen(raw, "rb") as stream:
-            info = os.fstat(raw)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise WorkspaceError("Select regular, unlinked source files only.")
-            data = stream.read(remaining + 1)
+        yield fd
     finally:
         os.close(fd)
-    if len(data) > remaining:
-        raise WorkspaceError("Select at most 100,000 source bytes in total.")
+
+
+def read_regular(fd, name, limit):
+    raw = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+    with os.fdopen(raw, "rb") as stream:
+        info = os.fstat(raw)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise WorkspaceError("Select regular, unlinked source files only.")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise WorkspaceError("Selected files exceed the workspace size limit.")
+    return data
+
+
+def read_source(path, remaining):
+    with directory(path.parent) as fd:
+        data = read_regular(fd, path.name, remaining)
     check_text(data.decode("utf-8"))
     return data
 
@@ -257,8 +270,107 @@ raise SystemExit(0 if result.testsRun > len(result.skipped) and result.wasSucces
     }
 
 
+def check_tree(fd, tree):
+    """Walk only the directories named in the receipt, never untracked content."""
+    with os.scandir(fd) as entries:
+        seen = set()
+        for entry in entries:
+            if entry.name not in tree:
+                raise WorkspaceError(
+                    "An unexpected file appeared in the saved workspace."
+                )
+            seen.add(entry.name)
+    if seen != tree.keys():
+        raise WorkspaceError("A saved workspace file is missing.")
+    for name, expected in tree.items():
+        if isinstance(expected, dict):
+            child = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+            )
+            try:
+                check_tree(child, expected)
+            finally:
+                os.close(child)
+        else:
+            size, digest = expected
+            data = read_regular(fd, name, size)
+            if len(data) != size or sha(data) != digest:
+                raise WorkspaceError("A saved workspace file changed.")
+
+
+def receipt_tree(rows, maximum):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= maximum:
+        raise WorkspaceError("Invalid workspace inventory.")
+    tree, hashes = {}, {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise WorkspaceError("Invalid workspace entry.")
+        name, size, digest = row.get("name"), row.get("bytes"), row.get("sha256")
+        validate_name(name)
+        if (
+            type(size) is not int
+            or not 1 <= size <= LIMIT
+            or not isinstance(digest, str)
+            or not re.fullmatch("[a-f0-9]{64}", digest)
+            or name.casefold() in {n.casefold() for n in hashes}
+        ):
+            raise WorkspaceError("Invalid workspace entry.")
+        hashes[name] = digest
+        node = tree
+        *parents, leaf = name.split("/")
+        for part in parents:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                raise WorkspaceError("Conflicting workspace paths.")
+        if leaf in node:
+            raise WorkspaceError("Conflicting workspace paths.")
+        node[leaf] = (size, digest)
+    return tree, hashes
+
+
+def verify(request):
+    """Compare the proposal with its notebook-pinned receipt. Never run a provider or test."""
+    if set(request) != {"verify", "workspace", "manifestDigest"}:
+        raise WorkspaceError("Unexpected workspace verification options.")
+    root = absolute(request["workspace"])
+    try:
+        with directory(root) as fd:
+            raw = read_regular(fd, "manifest.json", 512_000)
+            if sha(raw) != request["manifestDigest"]:
+                raise WorkspaceError("The saved receipt does not match this notebook.")
+            manifest = json.loads(raw, object_pairs_hook=unique)
+            if not isinstance(manifest, dict) or manifest.get("version") != 1:
+                raise WorkspaceError("Unsupported workspace receipt.")
+            inputs, before = receipt_tree(manifest.get("sources"), 12)
+            outputs, after = receipt_tree(manifest.get("outputs"), 20)
+            changed = sorted(
+                n for n, digest in after.items() if before.get(n) != digest
+            )
+            if (
+                not before.keys() <= after.keys()
+                or not 1 <= len(changed) <= 8
+                or changed != manifest.get("changed")
+            ):
+                raise WorkspaceError("The saved change list is inconsistent.")
+            check_tree(
+                fd,
+                {
+                    "input": inputs,
+                    "output": outputs,
+                    "manifest.json": (len(raw), sha(raw)),
+                },
+            )
+    except (OSError, ValueError, RecursionError) as exc:
+        raise WorkspaceError(
+            "Cannot verify the saved workspace. Check for missing files or links."
+        ) from exc
+    return {"valid": True, "changed": changed, "checkedAt": time.time_ns() // 1_000_000}
+
+
 def run(request):
     """Run in a dedicated process so the provider cannot outlive its budget."""
+    if isinstance(request, dict) and request.get("verify") is True:
+        return verify(request)
     if not isinstance(request, dict) or request.get("preview") is True:
         return _run(request)
     seconds = request.get("seconds")

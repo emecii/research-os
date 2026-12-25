@@ -395,7 +395,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           turn.cancel()
           try revoke()
           reply(true,nil)
-        case "recoverTask", "showWorkspace":
+        case "recoverTask", "showWorkspace", "resumeWorkspace":
           reply(try await workspaceTask(action,body),nil)
         case "exportExperiment":
           guard let notebook = body["notebook"] as? String,
@@ -845,11 +845,24 @@ extension Studio {
     let fm = FileManager.default
     let base = try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
       .appendingPathComponent("Research OS/Recovery").appendingPathComponent(notebook).appendingPathComponent(id)
-    if action == "showWorkspace" {
+    if action == "showWorkspace" || action == "resumeWorkspace" {
       guard let receipt = task["workspace"] as? [String:Any], let path = receipt["workspace"] as? String,
         path.hasPrefix(base.path + "/proposal-"), !path.hasSuffix(".app"),
         URL(fileURLWithPath:path).resolvingSymlinksInPath().deletingLastPathComponent().path == base.path,
         fm.fileExists(atPath:path + "/manifest.json") else { throw StudioFailure("The saved draft folder is unavailable.") }
+      if action == "resumeWorkspace" {
+        guard !turn.running, !recoveringWorkspace, approved == nil, workflow == nil,
+          let digest = receipt["manifestDigest"] as? String,
+          URL(fileURLWithPath:path).resolvingSymlinksInPath().path == path,
+          URL(fileURLWithPath:path).deletingLastPathComponent().path == base.path
+        else { throw StudioFailure("Wait for active work to finish and check the original workspace receipt.") }
+        recoveringWorkspace = true
+        defer { recoveringWorkspace = false }
+        let result = try await turn.adapter("workspace_turn",["verify":true,"workspace":path,"manifestDigest":digest])
+        guard result["valid"] as? Bool == true, let files = result["changed"] as? [String],
+          files == receipt["changed"] as? [String] else { throw StudioFailure("The workspace no longer matches this task.") }
+        return result
+      }
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path + "/manifest.json")])
       return true
     }
