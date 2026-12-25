@@ -37,6 +37,64 @@ import Foundation
     try short.finish(id:ids[1],text:"OK")
     short.approve(now:150)
     reject { try short.start(id:ids[2],now:150) }
-    print("Saved answer reuse, ordering, grant expiry, single use and task caps passed.")
+    let snapshot:[String:Any] = ["tasks":jobs,"context":"Shared"]
+    var pilot = try grant(20,pending)
+    pilot.enableAutopilot(notebook:"lab",council:true)
+    pilot.approve(now:10)
+    var siblings = jobs
+    siblings[2]["dependsOn"] = [ids[0]]
+    let independent:[String:Any] = ["tasks":siblings,"context":"Shared"]
+    var branch = try ApprovedPlan(snapshot:independent,remaining:pending,minutes:20)
+    branch.enableAutopilot(notebook:"lab",council:false)
+    branch.approve(now:10)
+    reject { try branch.start(id:ids[3],now:11) }
+    _ = try branch.start(id:ids[2],now:12)
+    var reopened = try restore(branch)
+    try reopened.recover(snapshot:independent,notebook:"lab",remaining:pending,now:13)
+    _ = try reopened.start(id:ids[2],now:14)
+    try reopened.finish(id:ids[2],text:"Sibling result")
+    reject { try reopened.start(id:ids[2],now:15) }
+    reject { try reopened.start(id:ids[3],now:16) }
+    _ = try reopened.start(id:ids[1],now:17)
+    try reopened.finish(id:ids[1],text:"First result")
+    let (_,combined,_) = try reopened.start(id:ids[3],now:18)
+    precondition(combined.contains("Sibling result") && combined.contains("First result"))
+    let originalToken = pilot.token
+    _ = try pilot.start(id:ids[1],now:11)
+    func restore(_ source:ApprovedPlan) throws -> ApprovedPlan {
+      try JSONDecoder().decode(ApprovedPlan.self,from:JSONEncoder().encode(source))
+    }
+    var resumed = try restore(pilot)
+    reject { try resumed.recover(snapshot:snapshot,notebook:"other",remaining:pending,now:12) }
+    reject { try resumed.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:1210) }
+    reject { try resumed.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:9) }
+    var altered = jobs
+    altered[1]["provider"] = "claude"
+    reject { try resumed.recover(snapshot:["tasks":altered,"context":"Shared"],notebook:"lab",remaining:pending,now:20) }
+    reject { try resumed.recover(snapshot:["tasks":jobs,"context":"Edited"],notebook:"lab",remaining:pending,now:20) }
+    try resumed.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:20)
+    precondition(resumed.token != originalToken && resumed.deadline == 1210)
+    _ = try resumed.start(id:ids[1],now:25)
+    var twice = try restore(resumed)
+    try twice.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:30)
+    reject { try twice.start(id:ids[1],now:31) }
+    try resumed.finish(id:ids[1],text:"Recovered answer")
+    var afterAnswer = try restore(resumed)
+    try afterAnswer.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:35)
+    precondition(afterAnswer.answers[ids[1]] == "Recovered answer")
+    reject { try afterAnswer.expert(id:ids[0],role:"method",now:36) }
+    reject { try afterAnswer.expert(id:ids[1],role:"unapproved",now:36) }
+    _ = try afterAnswer.expert(id:ids[1],role:"method",now:36)
+    var afterReview = try restore(afterAnswer)
+    reject { try afterReview.expert(id:ids[1],role:"method",now:37) }
+    let (_,answer,limit) = try afterReview.expert(id:ids[1],role:"challenge",now:1205)
+    precondition(answer == "Recovered answer" && limit == 5)
+    let (_,brief,left) = try afterReview.start(id:ids[2],now:1206)
+    precondition(brief.contains("Recovered answer") && left == 4)
+    var forged = jobs
+    forged[1]["answer"] = "Edited answer"
+    reject { try resumed.recover(snapshot:["tasks":forged,"context":"Shared"],notebook:"lab",remaining:Array(ids.dropFirst(2)),now:40) }
+    reject { try short.recover(snapshot:snapshot,notebook:"lab",remaining:pending,now:20) }
+    print("Approval, retry limits, interruption recovery, saved evidence, expiry and council caps passed.")
   }
 }

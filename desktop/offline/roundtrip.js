@@ -179,7 +179,21 @@ function studioRoundtrip(ui) {
     include.type="checkbox";
     include.setAttribute("aria-label","Include shared context");
     contextRow.append(include,background);
-    $("fields").append(contextRow,hint);
+    const options=element("div","","pilot-options");
+    function toggle(title,caption) {
+      const box=element("input"), row=element("label"), body=element("span",title);
+      box.type="checkbox";
+      box.setAttribute("aria-label",title);
+      body.append(element("small",caption));
+      row.append(box,body);
+      options.append(row);
+      return box;
+    }
+    const auto=toggle("Autopilot","Retry interrupted local tasks once and resume when Studio reopens. Your Mac must be awake to work. The deadline keeps running during sleep.");
+    const council=toggle("Expert Council","For ambiguous answers, ask three reviewers using the task’s provider. Extra calls count toward the same time limit.");
+    council.parentElement.hidden=true;
+    auto.onchange=()=>{council.parentElement.hidden=!auto.checked;totals();};
+    $("fields").append(contextRow,options,hint);
     const shared=field("Shared context",text(s.snapshots?.[s.provider]?.text || s.checkpoint?.text || "",64000),true,64000);
     background.append(shared.parentElement);
     shared.rows=4;
@@ -392,9 +406,10 @@ function studioRoundtrip(ui) {
         remote && "Remote tasks wait for a compatible lab runner.",
         local.length && "Local tasks use your provider account. Local results stay on this Mac."
       ].filter(Boolean).join(" ");
+      options.hidden=!local.length;
       hint.hidden=!selected.length;
       submit.disabled=!selected.length;
-      submit.textContent=lab && local.length?"Post "+lab+" & run "+local.length+" locally":lab?"Post tasks":"Run locally";
+      submit.textContent=lab && local.length?"Post "+lab+" & run "+local.length+" locally":lab?"Post tasks":auto.checked?"Start Autopilot":"Run locally";
     }
     bulk.onchange=()=>{
       if (!bulk.value) return;
@@ -449,6 +464,7 @@ function studioRoundtrip(ui) {
         if (!local.length) return inbox(s);
       }
       const batch={context:context(),tasks:local.map(({context,...task})=>task)};
+      if (auto.checked) batch.pilot={state:"draft",council:council.checked};
       s.localRuns ||= [];
       s.localRuns.unshift(batch);
       return runLocal(s,batch,posts.length);
@@ -468,10 +484,52 @@ function studioRoundtrip(ui) {
     const seconds=Math.max(0,Math.floor(ms/1000));
     return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
   };
-  async function runLocal(s,batch,posted=0) {
+  // A vault checkpoint records intent only. Only the native grant authorizes
+  // a restart. Recovery must never open a new approval or extend the deadline.
+  function reconcileReview(t) {
+    if (t.review?.action!=="pending") return;
+    const decision=window.Autopilot.classify(t.answer);
+    t.review=decision.action==="continue"?decision:{
+      action:"human",level:3,reason:"Review was interrupted. Check this answer before continuing."
+    };
+  }
+  const unresolved=t=>t.review && t.review.action!=="continue" && !t.review.acknowledged;
+  // Compute the dependency closure without trusting task order. A disputed
+  // answer cannot unlock its descendants, even across a relaunch.
+  function nextReady(tasks) {
+    const usable=new Set();
+    for (let pass=0;pass<tasks.length;pass++) {
+      const before=usable.size;
+      for (const t of tasks) if (t.answer && !unresolved(t) && t.dependsOn.every(id=>usable.has(id))) usable.add(t.id);
+      if (before===usable.size) break;
+    }
+    return tasks.find(t=>!t.answer && t.dependsOn.every(id=>usable.has(id)));
+  }
+  async function recover() {
+    for (const s of library().sessions) for (const batch of s.localRuns||[]) {
+      const pilot=batch.pilot;
+      if (pilot?.state!=="running") continue;
+      batch.tasks.forEach(reconcileReview);
+      if (nextReady(batch.tasks)) {
+        await runLocal(s,batch,0,true);
+      } else {
+        pilot.state=batch.tasks.some(unresolved)?"review":batch.tasks.some(t=>!t.answer)?"paused":"complete";
+        await changed(s);
+        draw(false);
+      }
+    }
+  }
+  const pilotStatus={draft:"Ready",running:"Running",paused:"Paused",review:"Decision needed",complete:"Complete"};
+  async function runLocal(s,batch,posted=0,recovering=false) {
     if (running || busy()) throw Error("Finish the active run first.");
     let stopping=false, task, started, last, phase="Saving your plan", failure;
-    const tasks=batch.tasks;
+    const tasks=batch.tasks, pilot=batch.pilot;
+    const decisionLog=element("small","","pilot-log");
+    const record=message=>{
+      if (!pilot) return;
+      (pilot.events ||= []).push({at:Date.now(),message});
+      decisionLog.textContent=message;
+    };
     const done=()=>tasks.filter(t=>t.answer).length;
     const pending=tasks.filter(t=>!t.answer);
     const minutes=pending.reduce((sum,t)=>sum+t.budget,0);
@@ -493,13 +551,17 @@ function studioRoundtrip(ui) {
       queue.append(row);
       return {row,state};
     });
-    const stop=button("Stop run",async()=>{
+    const stop=button(pilot?"Pause Autopilot":"Stop run",async()=>{
       stopping=true;stop.disabled=true;
       phase="Stopping…";tick();
-      if (token) await call("cancel");
+      if (pilot) {
+        pilot.state="paused";
+        changed(s);
+      }
+      if (token) await call("cancel",{token});
     },"danger");
     const show=()=>{
-      sheet("Local tasks");
+      sheet(pilot?"Autopilot · "+s.title:"Local tasks");
       $("fields").append(panel);
       controls(stop,button("Hide progress",close));
     };
@@ -507,29 +569,33 @@ function studioRoundtrip(ui) {
     $("writing").prepend(bar);
     panel.append(line(title,elapsed),meter,line(status,activity),allowance,queue,
       element("small","One approval covers this queue. Stop at any time. Agents can write answers here, but can’t edit files or run experiments. Nothing is posted to the lab."));
+    if (pilot) {
+      panel.lastChild.textContent="Local, read-only tasks. Reopen Studio to resume before the deadline. Pausing ends this approval.";
+      panel.insertBefore(decisionLog,queue);
+    }
     running={s,show};
     ui.localBusy(s.id);
-    show();
+    if (!recovering) show();
     function tick() {
       const now=Date.now();
       const time=started?clock(now-started)+" elapsed · "+clock(task.budget*60000)+" limit":"";
       elapsed.textContent=time;
-      allowance.textContent=deadline?"Plan budget · "+clock(deadline-now)+" left of "+minutes+" min":"Up to "+minutes+" minutes for "+pending.length+" remaining tasks";
+      allowance.textContent=deadline?"Plan budget · "+clock(deadline-now)+" left of "+(pilot?.minutes||minutes)+" min":"Up to "+minutes+" minutes for "+pending.length+" remaining tasks";
       status.textContent=(task?label[task.provider]+" · ":"")+phase;
       const quiet=last?Math.max(0,now-last):0;
       activity.textContent=!last?"":quiet<2000?"Updated just now":quiet<30000?"Updated "+clock(quiet)+" ago":"No runner update for "+clock(quiet);
       activity.classList.toggle("quiet-run",quiet>=30000);
-      bar.textContent=done()+"/"+tasks.length+" complete · "+phase+(time?" · "+clock(now-started):"")+" · View progress";
+      bar.textContent=(pilot?"Autopilot · "+s.title+" · ":"")+done()+"/"+tasks.length+(pilot?" answered · ":" complete · ")+phase+(time?" · "+clock(now-started):"")+" · View progress";
     }
     function update() {
       meter.value=done();
-      title.textContent=done()+" of "+tasks.length+" complete";
+      title.textContent=done()+" of "+tasks.length+(pilot?" answered":" complete");
       tasks.forEach((t,i)=>{
         const {row,state}=rows[i];
-        const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer);
-        const mode=t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
+        const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer || unresolved(tasks[j]));
+        const mode=t.review?.action==="pending"?"review":unresolved(t)?"decision":t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
         row.dataset.mode=mode;
-        state.textContent=({done:"Complete",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
+        state.textContent=({done:"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
         if (t.answer && !row.querySelector(".run-answer")) {
           const answer=element("div","","run-answer");
           answer.append(renderResearchText(t.answer));
@@ -550,16 +616,37 @@ function studioRoundtrip(ui) {
     try {
       update();
       if (!await changed(s)) throw Error("Save your notebook before running.");
-      phase="Waiting for plan approval";
+      if (stopping) return;
+      phase=recovering?"Checking saved approval":"Waiting for plan approval";
       tick();
-      const grant=await call("approvePlan",{notebook:s.id,remaining:pending.map(t=>t.id),minutes});
+      const grant=await call("approvePlan",{notebook:s.id,remaining:pending.map(t=>t.id),minutes,
+        ...(pilot?{autopilot:true,council:pilot.council,recover:recovering}:{})});
       if (!grant?.token) throw Error("No plan approval received.");
       token=grant.token;
-      deadline=Date.now()+minutes*60000;
+      if (stopping) return;
+      deadline=pilot?grant.deadline:Date.now()+minutes*60000;
+      if (pilot) {
+        if (!Number.isFinite(deadline)) throw Error("No valid Autopilot deadline. Review this plan again.");
+        Object.assign(pilot,{state:"running",deadline,minutes:recovering?pilot.minutes:minutes});
+        draw(false);
+        record(recovering?"Resumed the saved plan within its original deadline.":"Approved local plan · "+minutes+" min");
+        for (const t of pending) {
+          const saved=grant.answers?.[t.id];
+          if (!saved) continue;
+          t.answer=typeof saved==="string"?saved:saved.text;
+          if (!t.answer?.trim()) throw Error("The saved answer could not be read.");
+          t.digest=grant.digests?.[t.id];
+          t.review={action:"pending"};
+          reconcileReview(t);
+          record("Restored answer · "+t.title);
+        }
+        if (!await changed(s)) throw Error("Save this checkpoint before continuing.");
+
+      }
       while (!stopping) {
-        task=tasks.find(t=>!t.answer && t.dependsOn.every(id=>tasks.some(v=>v.id===id && v.answer)));
+        task=nextReady(tasks);
         if (!task) {
-          if (done()!==tasks.length) throw Error("No remaining task has all its prerequisites.");
+          if (done()!==tasks.length && !tasks.some(unresolved)) throw Error("No remaining task has all its prerequisites.");
           break;
         }
         started=last=null;
@@ -567,18 +654,48 @@ function studioRoundtrip(ui) {
         update();
         const prompt=localPrompt(batch,task);
         if (prompt.length>128000) throw Error("The combined evidence exceeds 128,000 characters. Delegate a smaller selection.");
-        const result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget,token});
+        let result;
+        for (let attempt=0;!stopping;attempt++) {
+          if (pilot && Date.now()>=deadline) throw Error("Plan time used up. Completed answers are saved.");
+          try {
+            result=await call("localTask",{id:task.id,provider:task.provider,prompt,budget:task.budget,token});
+            break;
+          } catch (error) {
+            if (!pilot || stopping) throw error;
+            const resolution=window.Autopilot.failure(error,attempt,deadline);
+            record(task.title+" · "+resolution.reason);
+            if (resolution.action!=="retry" || attempt>=1) throw Error(resolution.reason);
+            phase="Retrying once";tick();
+            if (!await changed(s)) throw Error("Save before retrying.");
+          }
+        }
+        if (stopping && !result) break;
         if (!result?.text?.trim() || result.provider!==task.provider) throw Error("No matching agent answer was returned.");
         task.answer=result.text;
         task.digest=result.digest;
-        phase="Saving answer";last=null;
+        if (pilot) task.review={action:"pending"};
+        phase="Saving answer";started=last=null;
         update();
         if (!await changed(s)) throw Error("The answer is in memory. Retry saving before you quit.");
+        if (pilot && !stopping) {
+          task.review=await window.Autopilot.review({task,call,token,deadline,council:pilot.council,
+            stopping:()=>stopping,onStatus:message=>{phase=message;tick();}});
+          record(task.title+" · "+task.review.reason);
+          if (!await changed(s)) throw Error("Save this review before continuing.");
+          if (unresolved(task) && nextReady(tasks)) record("Decision needed · Continuing independent tasks.");
+        }
       }
     } catch (e) { failure=e; }
     finally {
       clearInterval(timer);
       if (token) await call("endPlan",{token}).catch(()=>{});
+      if (pilot) {
+        tasks.forEach(reconcileReview);
+        pilot.state=tasks.some(unresolved)?"review":done()===tasks.length?"complete":"paused";
+        if (failure && !stopping) record(String(failure.message||failure).slice(0,512));
+        if (stopping) record("Paused by you. Remaining tasks need a new approval.");
+        await changed(s);
+      }
       delete window.studioTaskActivity;
       const visible=panel.isConnected && $("sheet").open;
       bar.remove();running=null;
@@ -589,20 +706,43 @@ function studioRoundtrip(ui) {
       }
       const message=stopping?"Stopped. Completed answers are kept.":failure?.message||String(failure||"");
       if (visible && message) notify(message);
-      if (!visible) info(message||"Local tasks complete · "+s.title);
+      if (!visible) info(message||(pilot?"Autopilot · "+pilotStatus[pilot.state]:"Local tasks complete")+" · "+s.title);
     }
   }
   function localResults(s) {
     if (running?.s===s) return running.show();
     sheet("Local tasks");
     explain("Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
-    for (const batch of s.localRuns) {
-      const group=element("div","","local-batch");
+    for (const batch of [...s.localRuns].sort((a,b)=>Number(b.pilot?.state==="review")-Number(a.pilot?.state==="review"))) {
+      const group=element("div","","local-batch"), pilot=batch.pilot;
+      if (pilot) {
+        const header=element("div","","pilot-history");
+        header.append(element("strong","Autopilot · "+pilotStatus[pilot.state]));
+        if (pilot.events?.length) {
+          header.append(element("small",pilot.events.at(-1).message),
+            details("Decision history",pilot.events.map(e=>new Date(e.at).toLocaleString()+" · "+e.message).join("\n")));
+        }
+        group.append(header);
+      }
       for (const t of batch.tasks) {
         const card=element("article","","local-result");
         card.append(element("small",label[t.provider]+" · "+(t.answer?"Reported":"Waiting")),
           element("h3",t.title));
         if (t.answer) {
+          if (t.review) {
+            const report=element("div","","pilot-history");
+            report.append(element("strong",unresolved(t)?"Your decision needed":t.review.acknowledged?"Reviewed by you":"Supervisor review"),
+              element("span",t.review.reason));
+            for (const review of t.review.reviews||[]) report.append(details(review.role+" · "+review.verdict,review.reason));
+            if (unresolved(t)) report.append(button("Allow this answer as input",async()=>{
+              t.review.acknowledged=Date.now();
+              pilot.state=batch.tasks.some(unresolved)?"review":batch.tasks.some(v=>!v.answer)?"paused":"complete";
+              (pilot.events ||= []).push({at:Date.now(),message:"You allowed this answer as input · "+t.title});
+              if (!await changed(s)) throw Error("Retry saving your decision.");
+              draw(false);localResults(s);
+            }));
+            card.append(report);
+          }
           ui.experiments.offer(s,card,t.answer,t.title);
           card.append(renderResearchText(t.answer));
         }
@@ -617,12 +757,15 @@ function studioRoundtrip(ui) {
             await changed(s);draw(false);localResults(s);
           }));
         }
+        if (unresolved(t)) {
+          group.children[0].append(button("Review decision",()=>card.scrollIntoView({block:"start"})));
+        }
         group.append(card);
       }
       const pending=batch.tasks.filter(t=>!t.answer);
-      if (pending.length) group.prepend(line(
+      if (pending.length && !batch.tasks.some(unresolved)) group.prepend(line(
         element("strong",pending.length+" remaining · "+pending.reduce((n,t)=>n+t.budget,0)+" min max"),
-        button("Run remaining tasks",()=>runLocal(s,batch),"primary")));
+        button(pilot?"Resume Autopilot":"Run remaining tasks",()=>runLocal(s,batch),"primary")));
       $("fields").append(group);
     }
   }
@@ -817,8 +960,10 @@ function studioRoundtrip(ui) {
   function render(s,host) {
     host.replaceChildren();
     if (s.localRuns?.length && running?.s!==s) {
-      const tasks=s.localRuns.flatMap(r=>r.tasks);
-      host.append(button("Local tasks · "+tasks.filter(t=>t.answer).length+" of "+tasks.length+" complete",()=>localResults(s),"local-strip"));
+      const focus=s.localRuns.find(b=>b.pilot?.state==="review")||s.localRuns[0];
+      const pilot=focus.pilot;
+      const tasks=pilot?focus.tasks:s.localRuns.flatMap(r=>r.tasks);
+      host.append(button((pilot?"Autopilot · "+pilotStatus[pilot.state]+" · ":"Local tasks · ")+tasks.filter(t=>t.answer).length+" of "+tasks.length+(pilot?" answered":" complete"),()=>localResults(s),"local-strip"));
     }
     const linked=Object.values(s.taskLinks||{}).filter(x=>x.status!=="posting");
     if (linked.length) host.append(button(linked.length+" delegated · "+linked.filter(x=>x.status==="running").length+" running · "+linked.filter(x=>x.status==="review").length+" to review · "+linked.filter(x=>x.status==="accepted").length+" accepted",()=>inbox(s),"task-strip"));
@@ -855,5 +1000,5 @@ function studioRoundtrip(ui) {
     } catch { /* explicit refresh shows connection errors */ }
     finally { refreshing=false; }
   },30000);
-  return {render,delegate,liveReview:live.dispatch};
+  return {render,delegate,recover,liveReview:live.dispatch};
 }

@@ -10,7 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Research OS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runner"
 mkdir "$app/Contents/Resources/offline"
-cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,experiments.js,auto-lab.js,live-review.js,workflow.js,evidence.js,planner.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
+cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,experiments.js,auto-lab.js,live-review.js,workflow.js,evidence.js,planner.js,autopilot.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
 cp desktop/{local_turn,native_turn,autonomous,experiment_turn,monty_run,compute_profiles,metal_run,research_memory}.py "$app/Contents/Resources/runner/"
 mkdir "$app/Contents/Resources/recent"
 cp desktop/continuation.js desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"
@@ -37,7 +37,7 @@ if [[ "${1:-}" != --distribution && ( -f "$HOME/.config/research-os/local-signin
 fi
 for arch in arm64 x86_64; do
   swiftc -swift-version 5 -target "$arch-apple-macosx13.0" -O desktop/MetalCompute.swift -o "$stage/metal-$arch"
-  swiftc "${flags[@]}" -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn,ApprovedPlan}.swift -o "$stage/$arch"
+  swiftc "${flags[@]}" -target "$arch-apple-macosx13.0" -O desktop/main.swift desktop/Recent.swift desktop/RecentCheck.swift desktop/{Studio,StudioSync,StudioCheck,Vault,LocalTurn,ApprovedPlan,Council}.swift -o "$stage/$arch"
 done
 lipo -create "$stage/metal-arm64" "$stage/metal-x86_64" -output "$app/Contents/Helpers/metal-compute"
 codesign --force --sign - --options runtime "$app/Contents/Helpers/metal-compute"

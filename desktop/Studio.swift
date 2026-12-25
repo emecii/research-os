@@ -22,7 +22,60 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     NSApp.stopModal(withCode:.alertFirstButtonReturn)
   }
   private let turn = LocalTurn()
-  private var approved: ApprovedPlan?
+  private var backgroundActivity: NSObjectProtocol?
+  private var approved: ApprovedPlan? {
+    didSet {
+      if approved?.persistent == true, backgroundActivity == nil {
+        // Prevent App Nap and WebKit suspension while the queue is hidden.
+        // A user closing the lid can still put the Mac to sleep.
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+          options:.userInitiatedAllowingIdleSystemSleep,reason:"Run approved local research tasks")
+      } else if approved?.persistent != true, let activity = backgroundActivity {
+        ProcessInfo.processInfo.endActivity(activity)
+        backgroundActivity = nil
+      }
+    }
+  }
+  // Never accept serialized authority from JavaScript. Only this native
+  // envelope, authenticated together with the notebook, can resume a run.
+  private var savedGrant: ApprovedPlan?
+  private var sleeping = false
+  private var sleepCount = 0
+  @objc private func willSleep(_ notification:Notification) {
+    sleeping = true
+    sleepCount += 1
+    // A stalled network connection may survive sleep but never return a
+    // result. Only interrupt an opted-in, retryable read-only local task.
+    if approved?.retryableTurn == true && turn.running { turn.cancel() }
+  }
+  @objc private func didWake(_ notification:Notification) { sleeping = false }
+  private func waitForWake(_ token:String) async throws {
+    while sleeping && approved?.token == token {
+      try await Task.sleep(for:.milliseconds(250))
+    }
+    guard approved?.token == token else { throw StudioFailure("Plan stopped.") }
+  }
+  private func persist(_ grant: ApprovedPlan?) throws {
+    let old = savedGrant
+    savedGrant = grant
+    do { try write(state,revision,owner) }
+    catch { savedGrant = old; throw error }
+  }
+  private func revoke() throws {
+    approved = nil
+    if savedGrant != nil { try persist(nil) }
+  }
+  private func planReply(_ grant:ApprovedPlan) -> [String:Any] {
+    var result:[String:Any] = ["token":grant.token]
+    if grant.persistent, let deadline = grant.deadline {
+      result["deadline"] = Int(deadline * 1000)
+      result["answers"] = grant.answers
+      result["digests"] = grant.answers.mapValues { text in
+        SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
+      }
+    }
+    return result
+  }
   // Keep the exact approved inputs on the native side. Subsequent requests
   // carry only the random capability, never replacement code or permissions.
   private struct LocalWorkflow {
@@ -45,13 +98,15 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   func reopenTestFixture() {
     precondition(fixture != nil)
     vault = nil
+    approved = nil
+    savedGrant = nil
     revision = -1
     state = NSNull()
     owner = nil
     view.reload()
   }
   func reloadIfIdle() {
-    guard !syncing && !turn.running else { NSSound.beep(); return }
+    guard !syncing && !turn.running && approved == nil else { NSSound.beep(); return }
     flush { [weak self] ok in if ok { self?.view.reload() } }
   }
   private var flushing = false
@@ -64,10 +119,16 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    // Configure before WebKit copies preferences. The offline coordinator must
+    // drain replies and save its final state even after the window is hidden.
+    if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
     view = WKWebView(frame:.zero,configuration:config)
     window = NSWindow(contentRect:NSRect(x:0,y:0,width:1160,height:800),
       styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     super.init()
+    let center = NSWorkspace.shared.notificationCenter
+    center.addObserver(self,selector:#selector(willSleep(_:)),name:NSWorkspace.willSleepNotification,object:nil)
+    center.addObserver(self,selector:#selector(didWake(_:)),name:NSWorkspace.didWakeNotification,object:nil)
     view.configuration.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"studio")
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -82,7 +143,17 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
   }
 
   func show() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true) }
-  func stop() { workflow = nil; approved = nil; picker?.close(nil); turn.cancel(); sync.unlink() }
+  func stop(revoking:Bool = false) {
+    workflow = nil
+    approved = nil
+    picker?.close(nil)
+    turn.cancel()
+    sync.unlink()
+    if revoking {
+      do { try revoke() }
+      catch { NSAlert(error:error).runModal() }
+    }
+  }
   func forget() { picker?.close(nil) }
   func flush(_ completion: @escaping (Bool) -> Void) {
     guard !flushing else { return completion(false) }
@@ -101,7 +172,9 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     }
   }
   func windowShouldClose(_ sender:NSWindow) -> Bool {
-    if NSApp.windows.contains(where:{ $0 !== sender && $0.isVisible && $0.canBecomeMain }) {
+    // Closing an Autopilot window should not end the approved run. The Dock
+    // restores it. Explicit Quit still ends the process and leaves a checkpoint.
+    if approved?.persistent == true || NSApp.windows.contains(where:{ $0 !== sender && $0.isVisible && $0.canBecomeMain }) {
       flush { ok in if ok { sender.orderOut(nil) } }
     } else { NSApp.terminate(nil) }
     return false
@@ -172,6 +245,9 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
         if let account = box["owner"] {
           owner = try JSONDecoder().decode(LabMember.self,from:JSONSerialization.data(withJSONObject:account))
         }
+        if let stored = box["autopilot"] {
+          savedGrant = try JSONDecoder().decode(ApprovedPlan.self,from:JSONSerialization.data(withJSONObject:stored))
+        }
         state = saved
         revision = rev
       } else { revision = 0 }
@@ -184,6 +260,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     guard let vault else { throw StudioVault.Failure.integrity }
     var box:[String:Any] = ["state":value,"revision":rev]
     if let account { box["owner"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(account)) }
+    if let savedGrant { box["autopilot"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(savedGrant)) }
     try vault.save(JSONSerialization.data(withJSONObject:box))
     state = value
     revision = rev
@@ -287,6 +364,13 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
       message.frameInfo.request.url == page, let body = message.body as? [String:Any], let action = body["action"] as? String
     else { return reply(nil,"Untrusted Studio request") }
     Task {
+      // Wake the hidden WebKit event loop after a long native call, including
+      // errors. Otherwise a completed turn can wait until the window reopens.
+      defer {
+        if !window.isVisible && ["localTask","planExpert"].contains(action) {
+          view.callAsyncJavaScript("return true",arguments:[:],in:nil,in:.page,completionHandler:nil)
+        }
+      }
       do {
         switch action {
         case "load": reply(try load(),nil)
@@ -301,7 +385,15 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             "claude":!Tools.paths("claude").isEmpty,"apple":turn.appleAvailable,
             "appleReason":"Requires macOS 26 and Apple Intelligence enabled with its model ready.",
             "linked":sync.linked,"remembered":login.remembered],nil)
-        case "cancel": workflow = nil; approved = nil; turn.cancel(); reply(true,nil)
+        case "cancel":
+          if let token = body["token"] as? String, approved?.token != token {
+            reply(false,nil)
+            return
+          }
+          workflow = nil
+          turn.cancel()
+          try revoke()
+          reply(true,nil)
         case "exportExperiment":
           guard let notebook = body["notebook"] as? String,
             let id = body["id"] as? String, UUID(uuidString:id) != nil,
@@ -432,6 +524,14 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             throw error
           }
         case "approvePlan":
+          // WebKit may reopen before a cancelled helper has finished tearing
+          // down its process group. Do not overlap it or charge a retry yet.
+          if body["recover"] as? Bool == true, approved == nil, savedGrant != nil {
+            for _ in 0..<40 {
+              if !turn.running || approved != nil || savedGrant == nil { break }
+              try await Task.sleep(for:.milliseconds(100))
+            }
+          }
           guard approved == nil, !turn.running,
                 let notebook = body["notebook"] as? String,
                 let remaining = body["remaining"] as? [String], let first = remaining.first,
@@ -442,20 +542,49 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
                 let batch = batches.first(where:{ batch in
                   (batch["tasks"] as? [[String:Any]])?.contains(where:{ $0["id"] as? String == first }) == true
                 }) else { throw StudioFailure("Reopen the saved queue and try again.") }
+          let autopilot = body["autopilot"] as? Bool == true
+          if body["recover"] as? Bool == true {
+            guard autopilot, var grant = savedGrant else { throw StudioFailure("No active Autopilot approval. Review the remaining tasks.") }
+            try grant.recover(snapshot:batch,notebook:notebook,remaining:remaining,now:Date().timeIntervalSince1970)
+            try persist(grant)
+            approved = grant
+            reply(planReply(grant),nil)
+            return
+          }
           var grant = try ApprovedPlan(snapshot:batch,remaining:remaining,minutes:minutes)
           let outline = grant.jobs.map { job in
             let title = job.title.components(separatedBy:.newlines).joined(separator:" ")
             return "• "+String(title.prefix(72))+" · "+job.provider+" · "+String(job.budget)+" min"
           }.joined(separator:"\n")
           let count = grant.jobs.count
-          let summary = "Up to \(count) read-only turns in sequence, \(minutes) min total. No automatic retries.\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts. Stopping or quitting ends approval."
-          guard confirm("Approve this local plan?",summary,"Approve and run")
+          let council = autopilot && body["council"] as? Bool == true
+          let reviews = council ? " Up to three independent reviews per answer using that same provider." : ""
+          let scope = autopilot
+            ? "Up to \(count) read-only tasks with one retry each.\(reviews) All calls share \(minutes) minutes total, including sleep. If interrupted, Studio can retry incomplete work when reopened before expiry. Closing the window keeps work running while awake. Pause to revoke."
+            : "Up to \(count) read-only turns in sequence, \(minutes) min total. No automatic retries. Stopping or quitting ends approval."
+          let summary = scope+"\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts."
+          guard confirm(autopilot ? "Start Autopilot on this Mac?" : "Approve this local plan?",summary,"Approve and run")
             else { throw StudioFailure("Plan paused. Completed answers are saved.") }
-          grant.approve(now:ProcessInfo.processInfo.systemUptime)
+          if autopilot { grant.enableAutopilot(notebook:notebook,council:council) }
+          grant.approve(now:Date().timeIntervalSince1970)
+          if autopilot || savedGrant != nil { try persist(autopilot ? grant : nil) }
           approved = grant
-          reply(["token":grant.token],nil)
+          reply(planReply(grant),nil)
+        case "planExpert":
+          guard let token = body["token"] as? String, var grant = approved, grant.token == token,
+                let id = body["id"] as? String, let role = body["role"] as? String, !turn.running
+          else { throw StudioFailure("Council review is unavailable.") }
+          let (job,answer,seconds) = try grant.expert(id:id,role:role,now:Date().timeIntervalSince1970)
+          let question = try Council.prompt(job:job,answer:answer,role:role)
+          guard question.utf16.count <= 128000, let executable = Tools.paths(job.provider).first
+          else { throw StudioFailure("Check agent availability and review length.") }
+          try persist(grant)
+          approved = grant
+          let result = try await isolated(question,job.provider,executable,seconds)
+          guard approved?.token == token else { throw StudioFailure("Plan stopped.") }
+          reply(result,nil)
         case "endPlan":
-          if let token = body["token"] as? String, approved?.token == token { approved = nil }
+          if let token = body["token"] as? String, approved?.token == token { try revoke() }
           reply(true,nil)
         case "run":
           guard let h = body["harness"] as? String, ["codex","claude","apple"].contains(h),
@@ -506,11 +635,18 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard let token = body["token"] as? String, var grant = approved, grant.token == token else {
             throw StudioFailure("Approve the remaining plan before running.")
           }
-          let (job,prepared,seconds) = try grant.start(id:id,now:ProcessInfo.processInfo.systemUptime)
+          if grant.persistent && sleeping {
+            try await waitForWake(token)
+            guard let resumed = approved, !turn.running else { throw StudioFailure("Runner busy.") }
+            grant = resumed
+          }
+          let cycle = sleepCount
+          let (job,prepared,seconds) = try grant.start(id:id,now:Date().timeIntervalSince1970)
           guard job.provider == provider, prepared == question else {
-            approved = nil
+            try revoke()
             throw StudioFailure("The approved brief changed. Review the remaining plan.")
           }
+          if grant.persistent { try persist(grant) }
           approved = grant
           let progress: LocalTurn.Progress = { [weak self] stage in
             guard let self, self.view.url == self.page else { return }
@@ -519,12 +655,26 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }
           progress("approved")
           do {
-            let out = try await isolated(prepared,provider,executable,seconds,progress:progress)
+            let request = (grant.persistent ? Council.statusInstruction : "") + prepared
+            let out = try await isolated(request,provider,executable,seconds,progress:progress)
             guard approved?.token == token, let text = out["text"] as? String else { throw StudioFailure("Plan stopped.") }
-            try approved?.finish(id:id,text:text)
+            var finished = grant
+            try finished.finish(id:id,text:text)
+            if finished.persistent { try persist(finished) }
+            approved = finished
             reply(out,nil)
           } catch {
-            if approved?.token == token { approved = nil }
+            if approved?.token == token {
+              if grant.persistent {
+                try grant.interrupted(id:id)
+                try persist(grant)
+                approved = grant
+                if cycle != sleepCount {
+                  try await waitForWake(token)
+                  throw StudioFailure("Turn interrupted while this Mac slept.")
+                }
+              } else { approved = nil }
+            }
             throw error
           }
         case "contribute":
@@ -667,7 +817,7 @@ extension Studio {
     try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
     defer { try? fm.removeItem(at:dir) }
     let stop = Task { @MainActor in
-      try await Task.sleep(nanoseconds:UInt64(limit)*1_000_000_000)
+      try await Task.sleep(for:.seconds(limit),clock:.continuous)
       if !Task.isCancelled { turn.cancel() }
     }
     defer { stop.cancel() }

@@ -217,6 +217,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
   func application(_ application:NSApplication, open urls:[URL]) {
     if urls.count == 1, let url = urls.first { studio?.receiveLink(url) }
   }
+  func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows visible:Bool) -> Bool {
+    if !visible { localWindow() }
+    return true
+  }
   func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
     guard let studio else { return .terminateNow }
     DispatchQueue.main.async { studio.flush { ok in sender.reply(toApplicationShouldTerminate:ok) } }
@@ -228,9 +232,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
       if let studio { studio.show() }
     }
   }
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  // Studio decides whether to quit or hide in windowShouldClose. AppKit
+  // must not terminate a hidden, still-running local plan.
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ notification: Notification) { studio?.stop(); stopAll() }
-  @objc func stopEveryRunner() { studio?.stop(); stopAll() }
+  @objc func stopEveryRunner() { studio?.stop(revoking:true); stopAll() }
   @objc func stopAll() {
     picker?.close(nil)
     for job in jobs.values { job.stop() }

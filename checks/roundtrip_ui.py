@@ -192,6 +192,118 @@ def live_progress(browser, url, db):
     prof.ctx.close()
 
 
+def autopilot(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "pilot", "Professor", "lead"), professor=True)
+    p = prof.page
+    # Pause at the second task, then destroy the whole page. The vault must hold
+    # the first answer and the native bridge must authorize a recovery, not a reset.
+    p.evaluate("""() => {
+        const bridge=window.webkit.messageHandlers.studio, original=bridge.postMessage;
+        window.turns=0;
+        window.roles=[];
+        bridge.postMessage=async req=>{
+            if (req.action==="approvePlan") {
+                window.grant=req;
+                return {token:"temporary-grant",deadline:Date.now()+600000};
+            }
+            if (req.action==="localTask") {
+                window.turns++;
+                if (window.turns===1) throw Error("network interrupted");
+                if (window.turns===2) return {text:"Conflicting evidence. Check the two observations.",provider:req.provider};
+                return new Promise(()=>{});
+            }
+            if (req.action==="planExpert") {
+                window.roles.push(req.role);
+                return {text:JSON.stringify({verdict:"continue",reason:"Proceed with caution."})};
+            }
+            return original(req);
+        };
+    }""")
+    p.click("#delegate")
+    expect(p.get_by_label("Expert Council")).not_to_be_visible()
+    p.get_by_label("Autopilot").check()
+    p.get_by_label("Expert Council").check()
+    prof.control("Start Autopilot")
+    p.wait_for_function("() => window.turns===3")
+    expect(p.locator(".run-panel")).to_contain_text("1 of 2 answered")
+    grant = p.evaluate("window.grant")
+    assert grant["autopilot"] and grant["council"] and not grant["recover"]
+    assert p.evaluate("window.roles") == ["method", "evidence", "challenge"]
+    assert "temporary-grant" not in json.dumps(prof.vault)
+    batch = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    assert batch["pilot"]["state"] == "running"
+    assert len(batch["tasks"][0]["review"]["reviews"]) == 3
+    assert "Retrying once" in str(batch["pilot"]["events"])
+    p.add_init_script("""{
+        const install=()=>{
+            const bridge=window.webkit.messageHandlers.studio, original=bridge.postMessage;
+            window.inputs=[];
+            bridge.postMessage=async req=>{
+                if (req.action==="approvePlan") {
+                    window.recovery=req;
+                    return {token:"test-grant",deadline:window.initialDeadline};
+                }
+                if (req.action==="load") {
+                    const vault=await original(req);
+                    window.initialDeadline=vault.state.sessions[0].localRuns[0].pilot.deadline;
+                    return vault;
+                }
+                if (req.action==="localTask") {
+                    window.inputs.push(req);
+                    return {text:"I need your approval to expand the budget.",provider:req.provider};
+                }
+                return original(req);
+            };
+        };
+        document.addEventListener("readystatechange",()=>{if(document.readyState==="interactive") install()});
+    }""")
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Decision needed")
+    recovery = p.evaluate("window.recovery")
+    assert recovery["recover"] and recovery["remaining"] == grant["remaining"][1:]
+    resumed, = p.evaluate("window.inputs")
+    assert resumed["id"] == grant["remaining"][1] and "Conflicting evidence" in resumed["prompt"]
+    assert PRIVATE not in resumed["prompt"]
+    p.click(".local-strip")
+    expect(p.locator(".local-result").last).to_contain_text("Your decision needed")
+    p.get_by_role("button", name="Allow this answer as input").click()
+    expect(p.locator(".pilot-history").first).to_contain_text("Autopilot · Complete")
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Autopilot · Complete")
+    assert not p.evaluate("window.inputs") and not prof.calls_for("delegations")
+    # No provider calls when an interrupted review needs human attention.
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    saved["pilot"]["state"] = "running"
+    saved["tasks"][0]["review"] = {"action": "pending"}
+    del saved["tasks"][1]["answer"], saved["tasks"][1]["review"]
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Decision needed")
+    assert not p.evaluate("window.inputs") and not p.evaluate("window.recovery")
+    # A sibling may proceed without inheriting a disputed result.
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    saved["pilot"]["state"] = "running"
+    independent = dict(saved["tasks"][1],id=str(uuid4()),dependsOn=[],title="Independent check")
+    saved["tasks"].append(independent)
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Decision needed")
+    sent, = p.evaluate("window.inputs")
+    assert sent["id"] == independent["id"] and "Conflicting evidence" not in sent["prompt"]
+    prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"].pop()
+    # An expired native response cannot produce a task, even if the UI has
+    # a forged 'running' checkpoint. Reopening again must leave it paused.
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    saved["pilot"].update(state="running", deadline=1)
+    saved["tasks"][0]["review"] = {"action": "continue"}
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Paused")
+    assert not p.evaluate("window.inputs") and p.evaluate("window.recovery.recover")
+    prof.reload()
+    expect(p.locator(".local-strip")).to_contain_text("Paused")
+    assert not p.evaluate("window.recovery")
+    assert not prof.errors, prof.errors
+    prof.ctx.close()
+
+
 def local_routes(browser, url, db):
     prof = Client(browser, url, db, issue(db, "routes", "Professor", "lead"), professor=True)
     student = Client(browser, url, db, issue(db, "routes", "Researcher", "researcher"))
@@ -458,6 +570,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    autopilot(browser, url, folder / "autopilot.db")
     live_progress(browser, url, folder / "live.db")
     extract_plan(browser, url, folder / "extract.db")
     mixed_routes(browser, url, folder / "mixed.db")

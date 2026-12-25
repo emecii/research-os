@@ -29,7 +29,7 @@ def compete(base, name, arm):
     deadline = start + 1800
     save(root / "clock.json", {"start": start, "deadline": deadline})
     try:
-        if arm not in ("studio", "fast", "balanced"):
+        if arm not in ("studio", "fast", "balanced", "autopilot"):
             usage = native(data, root, arm == "claude", deadline)
             if usage["tokens"] > 100000:
                 raise ValueError("over budget")
@@ -57,7 +57,9 @@ def compete(base, name, arm):
                 if feedback:
                     prompt += json.dumps(feedback)
                 (root / (role + ".txt")).write_text(prompt)
-                text, cost = ask(prompt, False, left)
+                text, cost = ask(
+                    prompt, arm == "autopilot" and role == "challenge", left
+                )
                 save(root / (role + ".json"), cost)
                 return {"role": role, "code": program(text)}, cost
 
@@ -81,6 +83,18 @@ def compete(base, name, arm):
                 "model": "gpt-6.3-astra" if result["tokens"] else "local recipes",
             }
             chosen = result["best_role"]
+            if arm == "autopilot":
+                from .autopilot import select
+
+                chosen = select(result["trials"])
+                if chosen != result["best_role"]:
+                    raise ValueError("Studio and lab disagree on validated winner")
+                usage["model"] = " + ".join(
+                    dict.fromkeys(
+                        json.loads((root / (t["role"] + ".json")).read_text())["model"]
+                        for t in result["trials"]
+                    )
+                )
             score = result["score"]
         code = (root / chosen / "candidate.py").read_text()
         lock = {

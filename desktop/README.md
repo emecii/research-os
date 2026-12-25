@@ -1,5 +1,7 @@
 # Research OS for Mac · 0.18.0
 
+[Autopilot, Expert Council and recovery after sleep](../docs/autopilot-council.md)
+
 ## On this Mac
 
 Open the bundled notebook with **Research → On this Mac** (⌘1). It works without a login or network. The local page cannot connect to external websites. Its dedicated native bridge handles storage, user-initiated model requests and approved publications. The remote lab page has a different bridge with no vault access.
@@ -34,7 +36,9 @@ Keep a recoverable backup of the Mac and login Keychain. A vault file alone cann
 
 Choose **Delegate** and set a destination beside each task. **Local agent** runs on your Mac without lab sign-in. **Post to lab** creates an open call unless you expand the task and choose a member. **Remote agent** queues work for an opted-in lab runner. Uncheck **Shared context** to omit the checkpoint from every task. See [delegation](../docs/studio-delegation.md) and [managed sign-in](../docs/managed-auth.md).
 
-For local work, **Approve and run** covers the displayed tasks once, within the combined time budget. **Stop run** ends approval and keeps saved answers. Open **Local tasks → Run remaining tasks** to resume without repeating completed work. The agent can prepare answers and code drafts. Executing experiments requires a separate runner.
+For an approved local plan, **Autopilot** saves an encrypted checkpoint, retries an interrupted read-only task once and keeps independent branches moving when one answer needs review. The red window button hides an active plan. Click the Dock icon to reopen it. Sleep and Quit stop local processing. Wake or reopen before the original deadline to resume eligible tasks. **Pause Autopilot** revokes approval. See [the council and recovery guide](../docs/autopilot-council.md).
+
+For ordinary local work, **Approve and run** covers the displayed tasks once, within the combined time budget. **Stop run** ends approval and keeps saved answers. Open **Local tasks → Run remaining tasks** to resume without repeating completed work. The agent can prepare answers and code drafts. Executing experiments requires a separate runner.
 
 ## Selective sync
 

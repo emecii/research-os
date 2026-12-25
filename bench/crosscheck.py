@@ -57,6 +57,10 @@ def _reference(data_dir):
     }
     if name in NEW_TASKS:
         ids = random.Random(371226).sample(sorted(histories), 192)
+        if info.get("cohort") == "autopilot04":
+            pool = set(histories).difference(ids)
+            pool.difference_update(random.Random(381226).sample(sorted(pool), 64))
+            ids = random.Random(401226).sample(sorted(pool), 192)
         histories = {key: histories[key] for key in ids}
     if name == "Daily":
         sample = random.Random(241226).sample(sorted(histories), 256)

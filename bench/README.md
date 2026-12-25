@@ -1,5 +1,7 @@
 # Research Bench
 
+[Autopilot and native agents on fresh M4 histories](study04/README.md)
+
 [Fast forecasts, balanced teams and the stopping rule](FAST.md)
 
 [Extended tasks, native runners and release results](EXTENDED.md)

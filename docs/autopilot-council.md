@@ -1,0 +1,37 @@
+# When Autopilot asks for a decision
+
+In Studio, choose **Delegate**, select local tasks, and turn on **Autopilot**. Optionally enable **Expert Council** before starting. Review the providers and total time once. Keep the Mac awake for continuous local work. Closing the window leaves the app running. Sleep suspends local work and the approved deadline keeps advancing. After an interruption, reopen Studio before expiry to recover eligible unfinished work. **Pause Autopilot** ends the approval.
+
+## What happens next
+
+| Observation | Studio response |
+| --- | --- |
+| Routine answer or usable negative result | Save it as reported and advance the approved queue. |
+| Recognized transient failure | Retry the interrupted read-only task once within the remaining time. |
+| Conflicting evidence or a blocking methodological concern | Request optional expert review. With the council off, ask you. |
+| Decision about access, scope, or cost | Hold dependent tasks for you and continue independent work. An expert cannot extend the grant. |
+| Malformed review, unresolved challenge, or interrupted review | Keep the answer and require your judgment before reuse. |
+
+The provider is asked to mark each answer READY, REVIEW, or HUMAN. Local rules also recognize common blockers in plain text. This routing is heuristic. Actual authority comes from the Mac's saved approval for the exact plan, provider, prerequisites, turn limits and deadline. A model's output cannot grant tool permissions, run an experiment, publish anything or introduce another provider.
+
+## What the council sees
+
+Studio requests up to three fresh read-only turns with the **same provider you approved for that task**. Method checks controls and criteria, evidence checks support for claims, and challenge looks for alternative explanations. Each receives the task title, brief, success criteria and reported answer. The app excludes unrelated notes, session IDs and other reviewers' responses. Content quoted in the answer itself is visible. Calls run sequentially within the same deadline and use the provider account.
+
+All three must support proceeding for Studio to continue automatically. A request for additional authority ends review early. Agreement permits provisional reuse only. The finding remains unverified. Open **Local tasks** to inspect the saved reasons. **Allow this answer as input** permits reuse of that answer. It grants no additional resources.
+
+## Reproduce the checks
+
+Run the offline suite with `node checks/autopilot_test.js`. The separate opt-in smoke check uses Swift, Node, Python 3.11 or later and three signed-in Codex turns on macOS. From the repository root run
+
+```sh
+BENCH_LIVE_COUNCIL=1 PYTHON=.venv/bin/python node checks/council_live.js
+```
+
+The fixture uses [Study 03](../bench/study03/results.json) Weekly scores. Research OS had lower sMAPE and slightly higher MASE than Codex. The first smoke run used three distinct Codex sessions and took 11.92 seconds for the reviews. All three recommended provisional use subject to confirming matched series and horizon. This exercises the native grant and prompts, CLI adapter, and JavaScript decision resolver outside the GUI. It is separate from the mixed-provider [Study 04 benchmark](../bench/PROTOCOL-04.md) and contributes no scores to it.
+
+## Check recovery
+
+After building the app locally, run `bash checks/autopilot_live.sh --simulate-wake` on macOS to exercise sleep notifications, a synthetic interrupted child, wake and one bounded retry. The default `bash checks/autopilot_live.sh` uses a real signed-in Claude Code turn with an illustrative forecasting exercise. Both checks run a disposable build with an isolated encrypted fixture. Neither opens your notebook. The second check starts from a saved mid-dispatch state. It checks preservation of the first answer, completion of the second while hidden, and removal of the grant.
+
+A plan protects work managed inside Studio. Existing terminal sessions remain under their own CLI's control. For continuous execution with the lid closed, use an already connected always-on worker via explicit remote delegation. No private notebook, provider login or local job automatically moves to that machine.

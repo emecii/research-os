@@ -160,7 +160,9 @@
         draw();
       });
       item.setAttribute("aria-current",String(s.id === state.current));
-      item.append(element("span",s.title), element("small",date(s.updated) + (s.draft ? " · Draft" : "")));
+      const pilot=s.localRuns?.find(b=>b.pilot?.state==="review")?.pilot||s.localRuns?.[0]?.pilot;
+      const activity=pilot?.state==="review"?"Decision needed":pilot?.state==="running"?"Autopilot running":pilot?.state==="paused"?"Autopilot paused":"";
+      item.append(element("span",s.title), element("small",[activity,date(s.updated),s.draft?"Draft":""].filter(Boolean).join(" · ")));
       items.append(item);
     }
     if (!items.childElementCount) items.append(element("p","No matches in this library."));
@@ -802,6 +804,7 @@
       $("loading").hidden = true;
       $("studio").hidden = false;
       window.studioReady = true;
+      collaboration.recover().catch(notify);
     } catch (e) {
       $("opening").textContent = errorText(e);
       $("retry").hidden = false;

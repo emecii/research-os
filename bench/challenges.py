@@ -68,7 +68,7 @@ def write(path, rows):
             w.writerow([k, *v, *([""] * (n - len(v)))])
 
 
-def prepare(root, names=("Hourly", "Daily")):
+def prepare(root, names=("Hourly", "Daily"), *, fresh=False):
     root.mkdir(exist_ok=True, parents=True)
     for name in names:
         h, s, a, b = SPECS[name]
@@ -77,10 +77,14 @@ def prepare(root, names=("Hourly", "Daily")):
             k: v[-960:] for k, v in source(root, name, "Train", a) if len(v) >= minimum
         }
         if name in NEW_TASKS:
-            rows = {
-                k: rows[k]
-                for k in sorted(random.Random(371226).sample(sorted(rows), 192))
-            }
+            ids = random.Random(371226).sample(sorted(rows), 192)
+            if fresh:
+                remaining = sorted(set(rows) - set(ids))
+                transfer = random.Random(381226).sample(remaining, 64)
+                ids = random.Random(401226).sample(
+                    sorted(set(remaining) - set(transfer)), 192
+                )
+            rows = {k: rows[k] for k in sorted(ids)}
         if name == "Daily":
             rows = {
                 k: rows[k]
@@ -108,6 +112,8 @@ def prepare(root, names=("Hourly", "Daily")):
             "minimum": min(map(len, rows.values())) - h * 7 // 2,
             "max": max(map(len, rows.values())) - h // 2,
         }
+        if fresh:
+            summary["cohort"] = "autopilot04"
         (dest / "info.json").write_text(json.dumps(summary))
         print(summary)
 

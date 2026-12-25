@@ -1,0 +1,26 @@
+{
+  "Codex": {
+    "verified": 2,
+    "tokens": 133588,
+    "mean_seconds": 81.95550906658173,
+    "unattended_verified": 2,
+    "smape": 10.533510751426313,
+    "mase": 1.8188642115098979
+  },
+  "Claude Code": {
+    "verified": 2,
+    "tokens": 83970,
+    "mean_seconds": 131.73422503471375,
+    "unattended_verified": 2,
+    "smape": 10.272470862538139,
+    "mase": 1.7849919067607944
+  },
+  "Autopilot": {
+    "verified": 2,
+    "tokens": 74014,
+    "mean_seconds": 149.81500959396362,
+    "unattended_verified": 2,
+    "smape": 9.996890876686658,
+    "mase": 1.7806438767458581
+  }
+}
