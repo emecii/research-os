@@ -29,6 +29,7 @@ jobs:
       - run: python -m pip install playwright
       - run: PYTHONPATH=. python checks/offline_ui.py
       - run: node checks/autopilot_test.js
+      - run: node checks/decisions_test.js
       - run: PYTHONPATH=. python checks/roundtrip_ui.py
       - run: PYTHONPATH=. python checks/recent_bridge.py
       - run: PYTHONPATH=. python checks/managed_ui.py

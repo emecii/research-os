@@ -192,6 +192,65 @@ def live_progress(browser, url, db):
     prof.ctx.close()
 
 
+def decision_recall(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "recall", "Professor", "lead"), professor=True)
+    p = prof.page
+    s = prof.vault["state"]["sessions"][0]
+    s["title"] = "RSI research"
+    s["messages"][-1]["text"] = """## Task 1 — Implement K+P, K+V and K+C
+
+Development only. No held-out evaluation.
+
+Success criteria: Compare paired failures.
+
+## Task 2 — Draft an audit
+Depends on: 1
+
+Check denominators."""
+    prof.reload()
+    p.click("#manage")
+    p.get_by_text("Research decisions", exact=True).click()
+    p.get_by_label("Comparison decision").fill("Approve K vs K+V only")
+    p.get_by_label("Source", exact=True).select_option("Prior conversation")
+    p.get_by_text("Save decision", exact=True).click()
+    expect(p.locator("#fields")).to_contain_text("Current scope · K vs K+V")
+    prof.reload()
+    p.click("#delegate")
+    expect(p.locator(".scope-summary")).to_contain_text("Remembered scope · K vs K+V only")
+    expect(p.locator(".task-card").first).to_contain_text("Implement K+V")
+    expect(p.locator(".scope-change")).to_contain_text("Removed K+P, K+C")
+    expect(p.locator(".task-card").first.locator("textarea").first).to_have_value(re.compile("No held-out evaluation"))
+    p.locator(".task-card summary").first.click()
+    p.locator(".task-card").first.get_by_label("Title", exact=True).fill("Run K+P")
+    prof.control("Run locally")
+    expect(p.locator("#problem")).to_contain_text("different comparison")
+    assert not prof.calls_for("approvePlan")
+    task = dict(id=str(uuid4()), title="Implement K+P, K+V and K+C", provider="codex",
+                budget=3, description="Development only. No held-out evaluation.", criteria=["Check each pair."],
+                dependsOn=[], answer="Synthetic checks only. K+P, K+V and K+C.",
+                review=dict(action="human", reason="Check scope", reviews=[
+                    dict(role="method", verdict="challenge", reason="Intervention definitions are provisional.")]))
+    sibling = dict(id=str(uuid4()), title="Run development tests", provider="claude", budget=3,
+                   description="Draft protocol",criteria=["Report uncertainty"],dependsOn=[task["id"]])
+    s = prof.vault["state"]["sessions"][0]
+    s["localRuns"] = [dict(context="",tasks=[task,sibling],pilot=dict(state="review",events=[]))]
+    prof.reload()
+    p.click(".local-strip")
+    card = p.locator(".decision-card")
+    for phrase in ("Drafted by Codex", "Intervention definitions are provisional", "Task 2 waiting",
+                   "Approve K vs K+V only", "Prior conversation"):
+        expect(card).to_contain_text(phrase)
+    expect(card.get_by_text("Allow this answer as input")).to_have_count(0)
+    card.get_by_text("Draft scoped replacement").click()
+    expect(p.locator(".task-card")).to_have_count(1)
+    expect(p.get_by_label("Include shared context")).not_to_be_checked()
+    expect(p.locator(".task-card").first).to_contain_text("Implement K+V")
+    assert not any(prof.calls_for(a) for a in ("localTask","planExpert","planTasks","delegations","approvePlan"))
+    assert "acknowledged" not in s["localRuns"][0]["tasks"][0]["review"]
+    assert not prof.errors, prof.errors
+    prof.ctx.close()
+
+
 def autopilot(browser, url, db):
     prof = Client(browser, url, db, issue(db, "pilot", "Professor", "lead"), professor=True)
     p = prof.page
@@ -604,6 +663,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    decision_recall(browser, url, folder / "recall.db")
     autopilot(browser, url, folder / "autopilot.db")
     live_progress(browser, url, folder / "live.db")
     extract_plan(browser, url, folder / "extract.db")

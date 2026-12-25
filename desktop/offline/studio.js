@@ -281,6 +281,11 @@
       close();
       draw(false);
     },"primary");
+    if (s) {
+      const scope=Decisions.scope(s);
+      const entry=button("Research decisions",()=>collaboration.editScope(s));
+      $("fields").append(line(entry,element("small",scope?(scope.conflict?"Review conflicting instructions":scope.arms.join(" vs ")+" only"):"Remember a comparison on this Mac")));
+    }
     if (s) controls(button("Delete research", () => {
       if (active?.id === s.id) throw Error("Stop the agent before deleting this session.");
       sheet("Delete this local session?");

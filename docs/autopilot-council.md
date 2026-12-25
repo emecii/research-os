@@ -2,9 +2,17 @@
 
 In Studio, choose **Delegate**, select local tasks, and turn on **Autopilot**. Optionally enable **Expert Council** before starting. Review the providers and total time once. Keep the Mac awake for continuous local work. Closing the window leaves the app running. Sleep suspends local work and the approved deadline keeps advancing. After an interruption, reopen Studio before expiry to recover eligible unfinished work. **Pause Autopilot** ends the approval.
 
+## Remember the comparison
+
+Open **Research settings → Research decisions**. A short instruction such as “Approve K vs K+V only” records the comparison for this notebook. Select **Prior conversation** when carrying over an instruction from another conversation. The date shown is when you recorded it. Studio can also recognize explicit comparison instructions in your own local user turns. It ignores imported conversations, agent output, private notes and provisional reuse decisions. It does not search other chats or notebooks.
+
+When you delegate, Studio checks drafts against this scope. A simple list such as “Implement K+P, K+V and K+C” becomes “Implement K+V”. Review the change beside the task. More complex mismatches need an edit or a separate draft. Conflicting shared context is deselected. A saved comparison never grants a new budget or automatically starts a run. To change it deliberately, use “Replace previous scope with K vs K+P only”. Keep experiment limits in the brief and review the native approval.
+
+The comparison check recognizes common English phrases and named variants. It cannot determine whether code really implements the intended intervention. It is a planning aid. Existing answers stay unchanged. Open Research decisions to review earlier differences and draft a scoped replacement. A replacement is a standalone draft with the old answer excluded. Check its prerequisites before dispatch.
+
 ## Respond to a flagged answer
 
-In build 33 a decision card appears above the live queue. If you hide progress, the bar above the composer shows the decision count. Select it to see the concern, affected tasks, answer and reviews. When the run stops, the same decisions appear at the top of Local tasks.
+A decision brief appears above the live queue. If you hide progress, the bar above the composer shows the decision count. Select it to see the concern, affected tasks, answer and reviews. When the run stops, the same decisions appear at the top of Local tasks.
 
 **Keep on hold** excludes the answer from downstream tasks. Choose **Reconsider** to revisit it. **Allow this answer as input** permits provisional use within the plan. Independent work may already be running. If the previous approval has ended, choose **Resume Autopilot** to approve the remaining queue. Decision history records your choice separately from the council recommendation.
 
@@ -24,11 +32,11 @@ The provider is asked to mark each answer READY, REVIEW, or HUMAN. Local rules a
 
 Studio requests up to three fresh read-only turns with the **same provider you approved for that task**. Method checks controls and criteria, evidence checks support for claims, and challenge looks for alternative explanations. Each receives the task title, brief, success criteria and reported answer. The app excludes unrelated notes, session IDs and other reviewers' responses. Content quoted in the answer itself is visible. Calls run sequentially within the same deadline and use the provider account.
 
-All three must support proceeding for Studio to continue automatically. A request for additional authority ends review early. Agreement permits provisional reuse only. The finding remains unverified. Open **Local tasks** to inspect the saved reasons. **Allow this answer as input** permits reuse of that answer. It grants no additional resources.
+Ordinarily all three must support proceeding. If every objection asks only to recalculate percentages, Studio can check matching labeled counts against the approved brief using integer arithmetic. Missing or inconsistent rows stay on hold. A successful check establishes only arithmetic consistency. A request for additional authority ends review early. Agreement permits provisional reuse only. The finding remains unverified. Open **Local tasks** to inspect the saved reasons. **Allow this answer as input** permits reuse of that answer. It grants no additional resources.
 
 ## Reproduce the checks
 
-Run the offline suite with `node checks/autopilot_test.js`. The separate opt-in smoke check uses Swift, Node, Python 3.11 or later and three signed-in Codex turns on macOS. From the repository root run
+Run `node checks/autopilot_test.js`, `node checks/decisions_test.js` and `PYTHONPATH=. python checks/roundtrip_ui.py` to check routing, scope memory and the review UI. The separate opt-in smoke check uses Swift, Node, Python 3.11 or later and three signed-in Codex turns on macOS. From the repository root run
 
 ```sh
 BENCH_LIVE_COUNCIL=1 PYTHON=.venv/bin/python node checks/council_live.js

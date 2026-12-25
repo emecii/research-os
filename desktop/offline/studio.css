@@ -266,3 +266,17 @@ details pre { white-space:pre-wrap; margin:6px 0; font:13px/1.55 -apple-system,s
 .run-panel .decision-card .actions {justify-content:flex-start;flex-wrap:wrap}
 .run-queue [data-mode=decision] summary,.run-queue [data-mode=decision] small,button.needs-decision {background:#fff4da;color:#714000;border-color:#e6c487}
 .decision-link {width:100%;margin:0 0 6px;white-space:normal}
+.decision-card .brief-title {font-size:12px;font-weight:650;color:#86531d}
+.decision-card h3 {font-size:17px;line-height:1.32;color:#223632;letter-spacing:-.015em}
+.decision-card .brief-author {margin-top:-4px}
+.decision-card .brief-scope,.decision-card .brief-concern,.decision-card .brief-recommendation {display:grid;gap:3px}
+.decision-card .brief-scope {padding:8px 12px;border-left:3px solid #c79146;background:#fff5db}
+.decision-card .brief-recommendation {padding:11px 13px;background:#f0f7f2;border:1px solid #d3e3d9;border-radius:9px;color:#1f4e42}
+.decision-card .brief-recommendation strong {color:var(--green)}
+.decision-card details>strong {display:block;margin:10px 0 2px}
+.decision-card details[open] {padding:10px 12px;border:1px solid var(--edge);background:white;border-radius:9px;color:#192f30}
+.decision-card .actions {gap:8px;flex-wrap:wrap}
+.decision-card .actions button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+
+.scope-change {display:block;color:var(--green);margin:8px 0 0 29px;overflow-wrap:anywhere}
+.scope-summary button {justify-self:start}

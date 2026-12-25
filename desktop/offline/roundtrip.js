@@ -134,12 +134,105 @@ function studioRoundtrip(ui) {
     return {drafts,warning:deps?.warning,origin:parsed.origin};
   }
   // Drafts are entirely local. Only the two cloud routes ask the bridge for lab data.
-  async function delegate(s,source=sourceOf(s)) {
+  function editScope(s) {
+    if (busy()) throw Error("Finish or pause the active plan before changing scope.");
+    const prior=Decisions.scope(s);
+    sheet("Research decisions");
+    explain("Save a comparison for this notebook. Studio checks future plans locally. This never approves a run, shares your notes or changes past results.");
+    if (prior) explain(prior.conflict?"The recorded instructions conflict. Explicitly replace the scope to resolve them.":"Current scope · "+prior.arms.join(" vs "));
+    const value=field("Comparison decision","",false,240);
+    value.placeholder="Approve A vs B only";
+    explain("Use “Approve A vs B only” or “Replace previous scope with A vs B only”.");
+    const source=select($("fields"),"Source",[["Studio","Recorded here"],["Prior conversation","Prior conversation"]],"Studio");
+    const history=element("div","","pilot-history");
+    const rows=[...(s.decisions||[])].reverse();
+    if (prior && !rows.some(r=>r.text===prior.text)) rows.unshift(prior);
+    if (rows.length) {
+      history.append(element("strong","Decision history"));
+      for (const row of rows) history.append(element("span",row.text),element("small",[row.source,row.at && new Date(row.at).toLocaleString()].filter(Boolean).join(" · ")));
+      $("fields").append(history);
+    }
+    if (prior) {
+      const matches=[];
+      for (const batch of s.localRuns||[]) for (const task of batch.tasks) {
+        // Historical comparisons describe the original brief. The report
+        // may legitimately discuss rejected alternatives and baselines.
+        const check=Decisions.assess(prior,{...task,answer:undefined});
+        if (check.action!=="none" && !matches.some(x=>x.task.title===task.title)) matches.push({batch,task,check});
+      }
+      if (matches.length) {
+        explain("Earlier plans · Existing answers are unchanged. Review these differences before reuse.");
+        for (const {task,batch,check} of matches) {
+          const row=element("div","","pilot-history");
+          row.append(element("strong",task.title),element("span",check.reason));
+          if (check.action==="narrow") row.append(button("Draft scoped replacement",()=>replan(s,batch,task)));
+          $("fields").append(row);
+        }
+      }
+    }
+    const saveDecision=button("Save decision",async()=>{
+      if (busy() || current()!==s) throw Error("Reopen this notebook to save a decision.");
+      const row={text:value.value.trim(),source:source.value,at:new Date().toISOString()};
+      const parsed=Decisions.scope({decisions:[row]});
+      if (!parsed || parsed.conflict || parsed.arms.length<2) throw Error("Specify the comparison, for example “Approve A vs B only”.");
+      const updated=[...(s.decisions||[]),row];
+      if (Decisions.scope({...s,decisions:updated})?.conflict) throw Error("This conflicts with the previous decision. Use “Replace previous scope with … only” to change it.");
+      saveDecision.disabled=true;
+      const old=s.decisions;
+      s.decisions=updated;
+      if (!await changed(s)) {
+        s.decisions=old; saveDecision.disabled=false;
+        throw Error("Scope could not be saved. Retry after saving your notebook.");
+      }
+      draw(false);
+      editScope(s);
+    },"primary");
+    controls(button("Done",close),saveDecision);
+  }
+
+  // Change only a positive enumeration of variants. Free-form constraints,
+  // negation and per-arm definitions need review, never global substitution.
+  function narrowDraft(rule,draft) {
+    const match=Decisions.assess(rule,draft);
+    if (match.action!=="narrow") return draft;
+    const variants=[...new Set([...rule.arms,...match.excluded])].filter(a=>a.includes("+"));
+    if (!variants.length) return draft;
+    const escaped=variants.map(a=>a.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|");
+    const term="(?:"+escaped+")";
+    const pattern=new RegExp("(?<![\\w+])"+term+"(?:(?:,\\s*(?:and\\s+)?|\\s+and\\s+)"+term+")+(?![\\w+])","gi");
+    const rewrite=str=>str.replace(pattern,(span,at)=>{
+      const prefix=str.slice(0,at).trim();
+      if (!/^[.!]?$/.test(str.slice(at+span.length).trim())) return span;
+      if (!/^(?:implement|build|compare|evaluate|test|run|design|prepare|draft|report|analyze|analyse|check|support)?$/i.test(prefix)) return span;
+      const items=span.split(/,\s*(?:and\s+)?|\s+and\s+/i);
+      const keep=items.filter(item=>rule.arms.some(a=>a.toUpperCase()===item.toUpperCase()));
+      return keep.length?keep.join(" and "):span;
+    });
+    const revised={...draft,title:rewrite(draft.title),description:rewrite(draft.description),criteria:rewrite(draft.criteria)};
+    if (Decisions.assess(rule,revised).action!=="none" || revised.title===draft.title && revised.description===draft.description && revised.criteria===draft.criteria) return draft;
+    return {...revised,scopeChange:"Applied "+rule.arms.join(" vs ")+" only · Removed "+match.excluded.join(", ")+" from the draft."};
+  }
+
+  function replan(s,batch,t) {
+    if (busy()) throw Error("This answer stays on hold. Finish or pause the active plan before drafting a replacement.");
+    const rule=Decisions.scope(s);
+    if (!rule || rule.conflict || Decisions.assess(rule,t).action!=="narrow") return editScope(s);
+    const comparison=rule.arms.join(" vs ");
+    const draft=narrowDraft(rule,{title:t.title,description:t.description,criteria:t.criteria.join("\n")});
+    const title=draft.scopeChange?draft.title:"Review "+comparison+" only";
+    const body="Development only. Limit the comparison to "+comparison+". Do not run experiments or use held-out data.\n"+
+      (draft.scopeChange?draft.description:"Prepare a revised development plan. Identify missing definitions and evidence before implementation.");
+    const criteria=draft.scopeChange?draft.criteria:"Report the proposed controls, limitations and any unresolved decisions.";
+    return delegate(s,{text:"## Task 1 — "+title+"\n\n"+body+"\n\nSuccess criteria: "+criteria},true);
+  }
+
+  async function delegate(s,source=sourceOf(s),replacement=false) {
     if (busy()) throw Error("Wait for your agent to finish.");
     sheet("Delegate tasks");
     explain("Preparing task briefs on this Mac…");
     await indexing.get(s.id);
     if (!$("sheet").open || current()!==s) return;
+    const rule=Decisions.scope(s);
     const primary=buildDrafts(s,source);
     const {drafts,origin}=primary;
     const plans=[primary];
@@ -161,6 +254,14 @@ function studioRoundtrip(ui) {
 
     if (!drafts.length) { explain("This checklist has no unfinished tasks."); return; }
     const planBar=element("div","","plan-bar");
+    if (rule) {
+      const memory=element("div","","pilot-history scope-summary");
+      memory.append(element("strong",rule.conflict?"Scope conflict":"Remembered scope · "+rule.arms.join(" vs ")+" only"),
+        element("small",rule.source+" · Checked on this Mac. A fresh approval is still required."),
+        button("Research decisions",()=>editScope(s)));
+      if (replacement) memory.append(element("span","New draft only. Earlier answers and shared context are excluded."));
+      $("fields").append(memory);
+    }
     $("fields").append(planBar);
     const defaultAgent=[s.destination,s.provider].find(a=>agents.includes(a)) || "codex";
     const scope=select(planBar,"Use tasks from",plans.map((p,i)=>[String(i),(p.origin||"Current reply")+" ("+p.drafts.length+")"]),"0");
@@ -197,7 +298,9 @@ function studioRoundtrip(ui) {
     const shared=field("Shared context",text(s.snapshots?.[s.provider]?.text || s.checkpoint?.text || "",64000),true,64000);
     background.append(shared.parentElement);
     shared.rows=4;
-    include.checked=!!shared.value.trim();
+    const broadContext=rule && Decisions.assess(rule,shared.value).action!=="none";
+    include.checked=!replacement && !broadContext && !!shared.value.trim();
+    if (broadContext && !replacement) explain("The checkpoint mentions alternatives outside your saved scope. Shared context is off. Edit it before including it.");
     const context=()=>include.checked?shared.value.trim():"";
     function showContext() {
       include.disabled=!shared.value.trim();
@@ -242,6 +345,11 @@ function studioRoundtrip(ui) {
       const title=input(card,"Title",draft.title,300),description=input(card,"Brief",draft.description,16000,4);
       const criteria=input(card,"Success criteria · one per line",draft.criteria,4096,2);
       const row=element("div","","task-grid");card.append(row);
+      if (draft.scopeChange) {
+        const change=element("small",draft.scopeChange,"scope-change");
+        item.append(change);
+        card.addEventListener("input",()=>{change.hidden=true;});
+      }
       const who=select(row,"Contributor",[["","Open to the lab"]],"");
       const assign=button("Choose a lab member…",async()=>{
         data=await exclusive(board);
@@ -340,6 +448,8 @@ function studioRoundtrip(ui) {
     async function assist() {
       const original=plans[Number(scope.value)];
       const active=forms.filter(f=>f.keep.checked);
+      if (rule && active.some(f=>Decisions.assess(rule,f.read()).action!=="none"))
+        throw Error("Resolve the comparison in Research decisions before sending drafts to the planner.");
       // Have the model resolve tentative output references independently.
       // Never include a skipped producer, nor reinterpret a manual correction.
       const included=new Set(active.map(f=>f.read().id));
@@ -380,7 +490,10 @@ function studioRoundtrip(ui) {
     }
     function showPlan() {
       const key=Number(scope?.value || 0);
-      if (!groups.has(key)) groups.set(key,plans[key].drafts.map(makeForm));
+      if (!groups.has(key)) {
+        const prepared=plans[key].drafts.map(d=>rule?narrowDraft(rule,d):d);
+        groups.set(key,prepared.map(makeForm));
+      }
       forms=groups.get(key);
       scope.disabled=plans.length===1;
       planButton.hidden=!!plans[key].assisted;
@@ -446,6 +559,15 @@ function studioRoundtrip(ui) {
         if (!ready) throw Error("Two or more tasks wait for each other. Remove a dependency.");
         left.delete(ready.id);
       }
+      for (const task of tasks) {
+        const conflict=rule && Decisions.assess(rule,task);
+        if (conflict && conflict.action!=="none") {
+          forms.find(f=>f.read()?.id===task.id).card.open=true;
+          throw Error(task.title+" · "+conflict.reason+" Edit the brief or update Research decisions.");
+        }
+      }
+      if (rule && Decisions.assess(rule,context()).action!=="none")
+        throw Error("Shared context conflicts with the saved comparison. Edit or exclude it before dispatch.");
       const local=tasks.filter(t=>t.target==="local");
       const posts=tasks.filter(t=>t.target!=="local");
       // Confirm the lab portion first. A cancelled sign-in must never start local work.
@@ -464,7 +586,10 @@ function studioRoundtrip(ui) {
         if (!local.length) return inbox(s);
       }
       const batch={context:context(),tasks:local.map(({context,...task})=>task)};
-      if (auto.checked) batch.pilot={state:"draft",council:council.checked};
+      if (auto.checked) {
+        batch.pilot={state:"draft",council:council.checked,events:[]};
+        if (rule) batch.pilot.events.push({at:Date.now(),message:"Checked against "+rule.arms.join(" vs ")+" only · "+rule.source});
+      }
       s.localRuns ||= [];
       s.localRuns.unshift(batch);
       return runLocal(s,batch,posts.length);
@@ -507,17 +632,55 @@ function studioRoundtrip(ui) {
       if (before===affected.size) break;
     }
     const blocked=tasks.flatMap((other,i)=>!other.answer && affected.has(other.id)?[i+1]:[]);
-    const concerns=(t.review.reviews||[]).filter(r=>r.verdict!=="continue");
-    card.append(element("strong","Task "+number+" · "+t.title),
-      element("span","May the plan use this answer as provisional input?"));
-    for (const r of concerns) card.append(element("p",r.reason));
-    if (!concerns.length) card.append(element("p",t.review.reason));
-    const impact=blocked.length?(blocked.length===1?"Task ":"Tasks ")+blocked.join(", ")+" waiting for review.":"No other tasks depend on this answer.";
-    card.append(element("small",impact+" Allowing reuse does not verify the answer or grant new permissions."));
+    const scope=window.Decisions?.scope(s);
+    const assessment=scope && window.Decisions.assess(scope,t);
+    const narrow=assessment?.action==="narrow";
+    const clarify=assessment?.action==="human";
+    const conflict=clarify && scope.conflict;
+    const reviews=t.review.reviews||[];
+    const concerns=reviews.filter(r=>r.verdict!=="continue");
+    const reviewer={method:"Method",evidence:"Evidence",challenge:"Counterexamples"};
+    const provider=label[t.provider]||"Local agent";
+    const reviewSummary=reviews.length?
+      concerns.length+" of "+reviews.length+" reviews raised concerns":"No completed council review";
+    const question=narrow?"Should we revise the task to match your earlier decision?":
+      clarify?"Which comparison do you intend to study?":"Can later tasks use this answer provisionally?";
+    card.setAttribute("aria-label","Decision brief · "+t.title);
+    card.append(element("div","Task "+number+" · "+t.title,"brief-title"),
+      element("h3",question),
+      element("small",(t.answer?"Drafted by ":"Assigned to ")+provider+" · "+reviewSummary,"brief-author"));
+    // The brief is entirely local. Never treat answer or reviewer markup as UI.
+    if (narrow || clarify) {
+      const earlier=element("div","","brief-scope");
+      earlier.append(element("strong",conflict?"Conflicting decisions":"Your earlier decision"),
+        element("p",scope.text),element("small",scope.source));
+      card.append(earlier);
+    }
+    const objection=concerns.find(r=>r.verdict==="human")||concerns[0];
+    const concern=element("div","","brief-concern");
+    concern.append(element("strong",objection?(reviewer[objection.role]||"Reviewer")+" concern":"Why Studio paused"),
+      element("p",objection?.reason || t.review.reason));
+    card.append(concern);
+    const recommendation=element("div","","brief-recommendation");
+    const advice=narrow?"Draft a replacement within the saved scope. Keep this answer on hold.":
+      clarify?"Keep this answer on hold until you clarify the comparison.":
+      objection?.verdict==="human" || /scope, access or resources/i.test(t.review.reason)?
+        "Keep this on hold if it needs new access, spending or a change of scope.":
+        "Keep this on hold unless the evidence is sufficient for the next step.";
+    recommendation.append(element("strong","Recommendation"),element("p",advice));
+    if ((narrow || clarify) && assessment.reason && assessment.reason!==(objection?.reason||t.review.reason))
+      recommendation.append(element("p",assessment.reason));
+    const impact=blocked.length?(blocked.length===1?"Task ":"Tasks ")+blocked.join(", ")+" waiting for review.":"No pending tasks depend on this answer.";
+    card.append(recommendation,element("small",impact+" "+(narrow || clarify?
+      liveUpdate?"Independent work can continue. Pause or finish the plan before revising it.":"A new plan requires separate approval.":
+      "Allowing reuse does not verify the answer or grant new permissions.")));
     const evidence=element("details");
     evidence.append(element("summary","Read answer and reviews"));
-    for (const r of t.review.reviews||[]) evidence.append(element("p",r.role+" · "+r.verdict+" — "+r.reason));
-    evidence.append(renderResearchText(t.answer));
+    for (const r of reviews) {
+      const verdict=r.verdict==="continue"?"Supports reuse":r.verdict==="human"?"Needs your decision":"Objects";
+      evidence.append(element("strong",(reviewer[r.role]||"Reviewer")+" · "+verdict),element("p",r.reason));
+    }
+    if (t.answer) evidence.append(element("strong",provider+" answer"),renderResearchText(t.answer));
     const allow=button("Allow this answer as input",async()=>{
       if (allow.disabled || !needsDecision(t)) return;
       allow.disabled=hold.disabled=true;
@@ -553,11 +716,23 @@ function studioRoundtrip(ui) {
       evidence.open=false;
       held();
     });
-    const actions=line(allow,hold);
+    const replace=button(clarify?"Clarify scope":"Draft scoped replacement",async()=>{
+      if (hold.disabled || replace.disabled || !needsDecision(t)) return;
+      replace.disabled=hold.disabled=true;
+      try { await replan(s,batch,t); }
+      finally { replace.disabled=hold.disabled=false; }
+    },"primary");
+    if (liveUpdate) replace.disabled=true;
+    const choices=narrow || clarify?[replace,hold]:[hold,allow];
+    if (!narrow && !clarify) {
+      hold.className="primary";
+      allow.className="";
+    }
+    const actions=line(...choices);
     function held() {
       actions.replaceChildren(element("strong","On hold · Answer excluded"),button("Reconsider",()=>{
         hold.disabled=allow.disabled=false;
-        actions.replaceChildren(allow,hold);
+        actions.replaceChildren(...choices);
       }));
     }
     if (t.review.held) held();
@@ -602,6 +777,20 @@ function studioRoundtrip(ui) {
     };
     const done=()=>tasks.filter(t=>t.answer).length;
     const pending=tasks.filter(t=>!t.answer);
+    const rule=Decisions.scope(s);
+    if (rule && pending.length) {
+      const conflicts=tasks.filter(t=>Decisions.assess(rule,t).action!=="none");
+      if (conflicts.length || Decisions.assess(rule,batch.context).action!=="none") {
+        if (pilot) {
+          pilot.state="paused";
+          record("Scope changed. Review the plan before resuming.");
+          await changed(s);
+          draw(false);
+        }
+        if (recovering) return info("Autopilot paused for a scope change. Open Research decisions.");
+        return editScope(s);
+      }
+    }
     const minutes=pending.reduce((sum,t)=>sum+t.budget,0);
     let token,deadline;
     const allowance=element("small");
@@ -681,7 +870,7 @@ function studioRoundtrip(ui) {
         const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer || unresolved(tasks[j]));
         const mode=t.review?.action==="pending"?"review":unresolved(t)?"decision":t.answer?"done":t===task?"current":waiting.length?"blocked":"queued";
         row.dataset.mode=mode;
-        state.textContent=({done:t.review?.acknowledged?"Allowed by you":t.review?.reviews?.length?"Council allowed reuse":"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
+        state.textContent=({done:t.review?.acknowledged?"Allowed by you":t.review?.checks?.length?"Arithmetic checked":t.review?.reviews?.length?"Council allowed reuse":"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
         if (t.answer && !row.querySelector(".run-answer")) {
           const answer=element("div","","run-answer");
           answer.append(renderResearchText(t.answer));
@@ -764,7 +953,10 @@ function studioRoundtrip(ui) {
         update();
         if (!await changed(s)) throw Error("The answer is in memory. Retry saving before you quit.");
         if (pilot && !stopping) {
-          task.review=await window.Autopilot.review({task,call,token,deadline,council:pilot.council,
+          const scopeCheck=rule && Decisions.assess(rule,task);
+          task.review=scopeCheck && scopeCheck.action!=="none"?
+            {action:"human",reason:scopeCheck.reason,level:3}:
+            await window.Autopilot.review({task,call,token,deadline,council:pilot.council,
             stopping:()=>stopping,onStatus:message=>{phase=message;tick();}});
           record(task.title+" · "+task.review.reason);
           if (!await changed(s)) throw Error("Save this review before continuing.");
@@ -1085,5 +1277,5 @@ function studioRoundtrip(ui) {
     } catch { /* explicit refresh shows connection errors */ }
     finally { refreshing=false; }
   },30000);
-  return {render,delegate,recover,liveReview:live.dispatch};
+  return {render,delegate,recover,editScope,liveReview:live.dispatch};
 }

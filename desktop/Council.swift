@@ -33,6 +33,11 @@ enum Council {
     Use verdict "continue" if usable with limitations, including negative findings,
     "challenge" for an unresolved defect or inadequate evidence, or "human" if authority
     or new resources are needed. Suggest the smallest useful check in your reason.
+    Exception for arithmetic only. If the sole remaining concern is converting
+    counts to percentages, the brief has one "Label: 3/4" line per group and
+    the answer contains only matching "Label: 3/4 = 75%" lines plus its status,
+    request a local recalculation by replying {"verdict":"challenge","check":"percentages"}.
+    Never use this for doubts about the counts, design, interpretation or permissions.
     \(String(decoding:data,as:UTF8.self))
     """
     guard !answer.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
