@@ -22,6 +22,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     NSApp.stopModal(withCode:.alertFirstButtonReturn)
   }
   private let turn = LocalTurn()
+  private var recoveringWorkspace = false
   private var backgroundActivity: NSObjectProtocol?
   private var approved: ApprovedPlan? {
     didSet {
@@ -394,6 +395,8 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           turn.cancel()
           try revoke()
           reply(true,nil)
+        case "recoverTask", "showWorkspace":
+          reply(try await workspaceTask(action,body),nil)
         case "exportExperiment":
           guard let notebook = body["notebook"] as? String,
             let id = body["id"] as? String, UUID(uuidString:id) != nil,
@@ -825,5 +828,106 @@ extension Studio {
     guard let text = answer["text"] as? String else { throw StudioFailure("No provider response.") }
     let digest = SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
     return ["text":text,"digest":digest,"provider":provider]
+  }
+}
+
+extension Studio {
+  // Web content identifies the saved task only. File selection, provider,
+  // time limit and output location are determined by the native process.
+  private func workspaceTask(_ action:String,_ body:[String:Any]) async throws -> Any {
+    guard let notebook = body["notebook"] as? String, UUID(uuidString:notebook) != nil,
+      let id = body["id"] as? String, UUID(uuidString:id) != nil,
+      let library = state as? [String:Any], let sessions = library["sessions"] as? [[String:Any]],
+      let row = sessions.first(where:{ $0["id"] as? String == notebook }),
+      let runs = row["localRuns"] as? [[String:Any]],
+      let task = runs.flatMap({$0["tasks"] as? [[String:Any]] ?? []}).first(where:{$0["id"] as? String == id}),
+      task["provider"] as? String == "codex" else { throw StudioFailure("Reopen the saved Codex task.") }
+    let fm = FileManager.default
+    let base = try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+      .appendingPathComponent("Research OS/Recovery").appendingPathComponent(notebook).appendingPathComponent(id)
+    if action == "showWorkspace" {
+      guard let receipt = task["workspace"] as? [String:Any], let path = receipt["workspace"] as? String,
+        path.hasPrefix(base.path + "/proposal-"), !path.hasSuffix(".app"),
+        URL(fileURLWithPath:path).resolvingSymlinksInPath().deletingLastPathComponent().path == base.path,
+        fm.fileExists(atPath:path + "/manifest.json") else { throw StudioFailure("The saved draft folder is unavailable.") }
+      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path + "/manifest.json")])
+      return true
+    }
+    guard !recoveringWorkspace, !turn.running, approved == nil, workflow == nil,
+      task["workspace"] == nil, let answer = task["answer"] as? String, !answer.isEmpty,
+      let title = task["title"] as? String, let brief = task["description"] as? String,
+      let minutes = task["budget"] as? Int, (1...600).contains(minutes),
+      let executable = Tools.paths("codex").first, let scope = body["scope"] as? String,
+      scope.count <= 160, !scope.contains(where:{$0.isNewline}) else {
+        throw StudioFailure("Finish the current run and reopen a blocked task with Codex installed.")
+    }
+    recoveringWorkspace = true
+    defer { recoveringWorkspace = false }
+    let revisionAtStart = revision
+    let picker = NSOpenPanel()
+    picker.canChooseDirectories = false
+    picker.allowsMultipleSelection = true
+    picker.message = "Choose only the source and specifications needed for this task. Up to 12 text files, 100 KB total."
+    picker.prompt = "Review sources"
+    if UserDefaults.standard.bool(forKey:"AllowLocalResearchDiscovery"),
+       let source = (row["continuation"] as? [String:Any])?["source"] as? String, source.hasPrefix("codex:") {
+      let history = LocalHistory(home:fm.homeDirectoryForCurrentUser)
+      let matches = await Task.detached { history.sessions().filter { "codex:" + ($0.id ?? "") == source && $0.provider == "codex" } }.value
+      if matches.count == 1, let cwd = matches.first?.workspace, cwd.hasPrefix("/") {
+        picker.directoryURL = URL(fileURLWithPath:cwd,isDirectory:true)
+      }
+    }
+    guard picker.runModal() == .OK else { return ["cancelled":true] }
+    let files = picker.urls.map(\.path)
+    let preview = try await turn.adapter("workspace_turn",["preview":true,"files":files])
+    guard let fingerprint = preview["fingerprint"] as? String, let sources = preview["sources"] as? [[String:Any]],
+      let bytes = preview["bytes"] as? Int else { throw StudioFailure("Could not preview the selected files.") }
+    let names = sources.compactMap{$0["name"] as? String}.joined(separator:", ")
+    let criteria = (task["criteria"] as? [String] ?? []).joined(separator:"\n")
+    let seconds = min(minutes,5)*60
+    let prompt = """
+    Recover the blocked task using the selected source. Propose a minimal working implementation and focused synthetic tests.
+    For Python include a top-level test_*.py using standard-library unittest with flat imports. Preserve existing implementations where possible. If they already exist, harden the relevant boundary and test it.
+    No experiment runs, new dependencies, real data or expansion of scope. Follow the selected specification within these limits.
+    Task: \(title)
+    Brief: \(brief)
+    Criteria: \(criteria)
+    Comparison limit: \(scope.isEmpty ? "Stay within the task as written" : scope)
+    """
+    guard prompt.count <= 16000 else { throw StudioFailure("Shorten the task brief before recovery.") }
+    let detail = """
+    \(title) · \(scope.isEmpty ? "Saved task scope" : scope)
+    \(names) (\(bytes) bytes)
+
+    Send these files, the saved task brief and criteria to one fresh Codex turn for up to \(seconds/60) min. Provider usage and logging apply. No notebook history or lab sync.
+
+    Studio saves source and proposed changes as plain files in a private folder on this Mac. Originals stay unchanged. Optional checks run proposed Python tests once in offline Docker for up to 10 seconds within this budget.
+    """
+    let alert = NSAlert()
+    alert.messageText = "Prepare an isolated draft?"
+    alert.informativeText = detail
+    alert.addButton(withTitle:"Prepare draft")
+    alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
+    alert.showsSuppressionButton = true
+    alert.suppressionButton?.title = "Run generated Python tests in offline Docker"
+    alert.suppressionButton?.state = .off
+    guard alert.runModal() == .alertFirstButtonReturn else { return ["cancelled":true] }
+    let checkTests = alert.suppressionButton?.state == .on
+    guard revision == revisionAtStart, !turn.running, approved == nil, workflow == nil else {
+      throw StudioFailure("The notebook changed. Review the task again.")
+    }
+    let stop = Task { @MainActor in
+      try await Task.sleep(for:.seconds(seconds),clock:.continuous)
+      if !Task.isCancelled { turn.cancel() }
+    }
+    defer { stop.cancel() }
+    let progress: LocalTurn.Progress = { [weak self] stage in
+      guard let self, self.view.url == self.page else { return }
+      self.view.callAsyncJavaScript("window.studioWorkspaceActivity?.(id,stage)",
+        arguments:["id":id,"stage":stage],in:nil,in:.page,completionHandler:nil)
+    }
+    progress("started")
+    return try await turn.adapter("workspace_turn",["files":files,"fingerprint":fingerprint,
+      "executable":executable,"provider":"codex","seconds":seconds,"prompt":prompt,"outputRoot":base.path,"checkTests":checkTests],progress:progress)
   }
 }

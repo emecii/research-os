@@ -611,8 +611,84 @@ function studioRoundtrip(ui) {
   };
   // A vault checkpoint records intent only. Only the native grant authorizes
   // a restart. Recovery must never open a new approval or extend the deadline.
+  function workspaceBlocker(t) {
+    return t.provider==="codex" && !t.workspace && !!t.answer &&
+      /\b(workspace|source (?:code|files?)|repository|project files?|write access)\b/i.test(t.answer) &&
+      /\b(blocked|missing|unavailable|cannot|unable|read[- ]only|no accessible|not supplied|no implementation changes|no write access)\b/i.test(t.answer);
+  }
+  const workspaceReview=()=>({action:"human",level:3,
+    reason:"Codex needs project files or a writable workspace. The blocked report cannot serve as an implementation."});
+  function workspaceReceipt(s,t) {
+    const receipt=element("section","","workspace-receipt");
+    const w=t.workspace;
+    receipt.append(element("strong","Isolated draft · "+w.changed.length+" file"+(w.changed.length===1?"":"s")+" changed"),
+      element("p",w.changed.join(", ")),
+      button("Show isolated files",()=>call("showWorkspace",{notebook:s.id,id:t.id})),
+      details("Source fingerprints",w.sources.map(f=>f.name+" · "+f.sha256).join("\n")));
+    if (w.checks) {
+      receipt.append(element("p",w.checks.status));
+      if (w.checks.stderr || w.checks.stdout) receipt.append(details("Sandbox log · generated tests",
+        [w.checks.stderr,w.checks.stdout].filter(Boolean).join("\n")));
+    }
+    for (const prior of t.recoveries||[]) receipt.append(details("Original blocked response",
+      [prior.answer,prior.review?.reason,prior.digest && "Response SHA-256 · "+prior.digest].filter(Boolean).join("\n\n")));
+    return receipt;
+  }
+  async function resumeWorkspace(s,batch,t,progress) {
+    if (running || busy() || current()!==s || !needsDecision(t) || !workspaceBlocker(t)) return;
+    const scope=window.Decisions.scope(s);
+    if (scope && (scope.conflict || Decisions.assess(scope,t).action!=="none"))
+      throw Error("Resolve the comparison before resuming.");
+    await exclusive(async()=>{
+      const card=progress.closest(".decision-card"), header=card.closest(".local-batch")?.querySelector(".pilot-history");
+      const waiting=header?.hidden;
+      if (header) header.hidden=true;
+      card.classList.add("workspace-running");
+      const stages={started:"Starting Codex",accepted:"Codex received the task",activity:"Codex is preparing changes",
+        receiving:"Receiving the proposed files",evaluating:"Checking proposed files",executing1:"Running generated tests in offline Docker"};
+      let start=0, phase="Waiting for source selection and approval";
+      const tick=()=>{progress.textContent=phase+(start?" · "+clock(Date.now()-start)+" elapsed":"");};
+      window.studioWorkspaceActivity=(id,stage)=>{
+        if (id!==t.id || !Object.hasOwn(stages,stage)) return;
+        start ||= Date.now();
+        phase=stages[stage];
+        tick();
+      };
+      tick();
+      const timer=setInterval(tick,1000);
+      try {
+        if (!await changed(s)) throw Error("Save the blocked answer before resuming.");
+        const result=await call("recoverTask",{notebook:s.id,id:t.id,scope:scope?.arms.join(" vs ")||""});
+        if (!result || result.cancelled) return;
+        const {text,digest,provider,workspace,manifest,changed:files,sources}=result;
+        if (provider!==t.provider || !text?.trim() || !digest || !workspace || !manifest ||
+            !Array.isArray(files) || !files.length || !Array.isArray(sources))
+          throw Error("No complete workspace draft was returned. The original answer remains on hold.");
+        // Keep the first report intact. Only the new text can enter dependency context.
+        const at=Date.now();
+        (t.recoveries ||= []).push({answer:t.answer,digest:t.digest,review:t.review,at});
+        t.workspace={workspace,manifest,manifestDigest:result.manifest_sha256,checks:result.checks,changed:files,sources,at};
+        t.answer=text;
+        t.digest=digest;
+        t.review={action:"human",level:3,reason:result.checks?result.checks.status+" Check the changes independently before relying on them.":"Codex drafted changes in a separate copy. Studio has not run or verified the code."};
+        batch.pilot.state="review";
+        (batch.pilot.events ||= []).push({at,message:"Isolated draft ready for review · "+t.title});
+        const saved=await changed(s);
+        draw(false);
+        localResults(s);
+        if (!saved) throw Error("The draft is in memory. Retry saving before you quit.");
+      } finally {
+        clearInterval(timer);
+        delete window.studioWorkspaceActivity;
+        card.classList.remove("workspace-running");
+        if (header) header.hidden=waiting;
+        progress.textContent="";
+      }
+    });
+  }
   function reconcileReview(t) {
     if (t.review?.action!=="pending") return;
+    if (workspaceBlocker(t)) { t.review=workspaceReview();return; }
     const decision=window.Autopilot.classify(t.answer);
     t.review=decision.action==="continue"?decision:{
       action:"human",level:3,reason:"Review was interrupted. Check this answer before continuing."
@@ -633,9 +709,14 @@ function studioRoundtrip(ui) {
     }
     const blocked=tasks.flatMap((other,i)=>!other.answer && affected.has(other.id)?[i+1]:[]);
     const scope=window.Decisions?.scope(s);
-    const assessment=scope && window.Decisions.assess(scope,t);
+    // A workspace summary describes a proposed implementation, including
+    // changes in past tense. Check it as part of the brief before reuse.
+    const assessment=scope && window.Decisions.assess(scope,t.workspace?
+      {...t,description:t.description+"\n"+t.answer}:t);
     const narrow=assessment?.action==="narrow";
-    const clarify=assessment?.action==="human";
+    const clarify=assessment?.action==="human" || !!scope?.conflict;
+    const recoverable=workspaceBlocker(t);
+    const standalone=t.workspace && !blocked.length;
     const conflict=clarify && scope.conflict;
     const reviews=t.review.reviews||[];
     const concerns=reviews.filter(r=>r.verdict!=="continue");
@@ -644,7 +725,8 @@ function studioRoundtrip(ui) {
     const reviewSummary=reviews.length?
       concerns.length+" of "+reviews.length+" reviews raised concerns":"No completed council review";
     const question=narrow?"Should we revise the task to match your earlier decision?":
-      clarify?"Which comparison do you intend to study?":"Can later tasks use this answer provisionally?";
+      clarify?"Which comparison do you intend to study?":
+      recoverable?"Resume with project files?":standalone?"Review the proposed changes":"Can later tasks use this answer provisionally?";
     card.setAttribute("aria-label","Decision brief · "+t.title);
     card.append(element("div","Task "+number+" · "+t.title,"brief-title"),
       element("h3",question),
@@ -659,11 +741,14 @@ function studioRoundtrip(ui) {
     const objection=concerns.find(r=>r.verdict==="human")||concerns[0];
     const concern=element("div","","brief-concern");
     concern.append(element("strong",objection?(reviewer[objection.role]||"Reviewer")+" concern":"Why Studio paused"),
-      element("p",objection?.reason || t.review.reason));
+      element("p",recoverable && !narrow && !clarify?workspaceReview().reason:objection?.reason || t.review.reason));
     card.append(concern);
     const recommendation=element("div","","brief-recommendation");
     const advice=narrow?"Draft a replacement within the saved scope. Keep this answer on hold.":
       clarify?"Keep this answer on hold until you clarify the comparison.":
+      recoverable?(liveUpdate?"Pause or finish the plan, then select project files.":
+        "Select the source files and specification. Review what Codex will receive before it drafts changes in an isolated copy. Original files stay untouched.") :
+      t.workspace?"Inspect the changed files and check the implementation against your criteria. Review does not verify the result.":
       objection?.verdict==="human" || /scope, access or resources/i.test(t.review.reason)?
         "Keep this on hold if it needs new access, spending or a change of scope.":
         "Keep this on hold unless the evidence is sufficient for the next step.";
@@ -671,9 +756,10 @@ function studioRoundtrip(ui) {
     if ((narrow || clarify) && assessment.reason && assessment.reason!==(objection?.reason||t.review.reason))
       recommendation.append(element("p",assessment.reason));
     const impact=blocked.length?(blocked.length===1?"Task ":"Tasks ")+blocked.join(", ")+" waiting for review.":"No pending tasks depend on this answer.";
+    if (t.workspace) card.append(workspaceReceipt(s,t));
     card.append(recommendation,element("small",impact+" "+(narrow || clarify?
       liveUpdate?"Independent work can continue. Pause or finish the plan before revising it.":"A new plan requires separate approval.":
-      "Allowing reuse does not verify the answer or grant new permissions.")));
+      recoverable || standalone?"": "Allowing reuse does not verify the answer or grant new permissions.")));
     const evidence=element("details");
     evidence.append(element("summary","Read answer and reviews"));
     for (const r of reviews) {
@@ -681,10 +767,10 @@ function studioRoundtrip(ui) {
       evidence.append(element("strong",(reviewer[r.role]||"Reviewer")+" · "+verdict),element("p",r.reason));
     }
     if (t.answer) evidence.append(element("strong",provider+" answer"),renderResearchText(t.answer));
-    const allow=button("Allow this answer as input",async()=>{
-      if (allow.disabled || !needsDecision(t)) return;
+    const allow=button(standalone?"Mark draft reviewed":"Allow this answer as input",async()=>{
+      if (allow.disabled || !needsDecision(t) || recoverable || narrow || clarify) return;
       allow.disabled=hold.disabled=true;
-      const event={at:Date.now(),message:"You allowed this answer as input · "+t.title};
+      const event={at:Date.now(),message:(standalone?"You reviewed the isolated draft · ":"You allowed this answer as input · ")+t.title};
       t.review.acknowledged=event.at;
       (pilot.events ||= []).push(event);
       if (!liveUpdate) pilot.state=tasks.some(unresolved)?"review":tasks.some(v=>!v.answer)?"paused":"complete";
@@ -723,8 +809,13 @@ function studioRoundtrip(ui) {
       finally { replace.disabled=hold.disabled=false; }
     },"primary");
     if (liveUpdate) replace.disabled=true;
-    const choices=narrow || clarify?[replace,hold]:[hold,allow];
-    if (!narrow && !clarify) {
+    const progress=element("small");
+    progress.setAttribute("role","status");
+    const resume=button("Resume in isolated workspace",()=>resumeWorkspace(s,batch,t,progress),"primary");
+    resume.disabled=!!liveUpdate;
+    const choices=narrow || clarify?[replace,hold]:recoverable?[resume,hold]:[hold,allow];
+    if (recoverable && !narrow && !clarify) card.append(progress);
+    if (!narrow && !clarify && !recoverable && !t.workspace) {
       hold.className="primary";
       allow.className="";
     }
@@ -956,7 +1047,7 @@ function studioRoundtrip(ui) {
           const scopeCheck=rule && Decisions.assess(rule,task);
           task.review=scopeCheck && scopeCheck.action!=="none"?
             {action:"human",reason:scopeCheck.reason,level:3}:
-            await window.Autopilot.review({task,call,token,deadline,council:pilot.council,
+            workspaceBlocker(task)?workspaceReview():await window.Autopilot.review({task,call,token,deadline,council:pilot.council,
             stopping:()=>stopping,onStatus:message=>{phase=message;tick();}});
           record(task.title+" · "+task.review.reason);
           if (!await changed(s)) throw Error("Save this review before continuing.");
@@ -991,7 +1082,12 @@ function studioRoundtrip(ui) {
   function localResults(s) {
     if (running?.s===s) return running.show();
     sheet("Local tasks");
-    explain(s.localRuns.some(b=>b.tasks.some(needsDecision))?
+    const pendingDecisions=s.localRuns.flatMap(b=>b.tasks.filter(needsDecision));
+    explain(pendingDecisions.length===1 && pendingDecisions[0].workspace?
+      "Review the changed files and test evidence. Your original project is unchanged.":
+      pendingDecisions.length===1 && workspaceBlocker(pendingDecisions[0])?
+      "Resume the blocked task with selected project files. Earlier answers stay saved.":
+      pendingDecisions.length?
       "Review the flagged answers below. Dependent work stays on hold until you allow reuse.":
       "Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
     for (const batch of [...s.localRuns].sort((a,b)=>Number(b.pilot?.state==="review")-Number(a.pilot?.state==="review"))) {
@@ -1018,12 +1114,13 @@ function studioRoundtrip(ui) {
             for (const review of t.review.reviews||[]) report.append(details(review.role+" · "+review.verdict,review.reason));
             card.append(report);
           }
-          ui.experiments.offer(s,card,t.answer,t.title);
+          if (t.workspace && !needsDecision(t)) card.append(workspaceReceipt(s,t));
+          if (!workspaceBlocker(t) && !(t.workspace && unresolved(t))) ui.experiments.offer(s,card,t.answer,t.title);
           card.append(renderResearchText(t.answer));
         }
         card.append(details("Brief and evidence",[t.description,batch.context,...t.criteria,
           t.digest && "Response SHA-256 · "+t.digest].filter(Boolean).join("\n\n")));
-        if (t.answer) {
+        if (t.answer && !workspaceBlocker(t) && !(t.workspace && unresolved(t))) {
           if (s.returns?.some(r=>r.id===t.id)) card.append(element("small","Added to notebook"));
           else card.append(button("Use result",async()=>{
             s.returns ||= [];

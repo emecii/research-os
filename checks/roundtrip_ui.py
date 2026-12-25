@@ -83,6 +83,10 @@ class Client:
         if op == "unlink":
             self.remembered = False
             return dict(linked=False, remembered=False)
+        if op == "recoverTask":
+            return self.recovery
+        if op == "showWorkspace":
+            return True
         if op == "planTasks":
             payload = json.loads(req["prompt"].split("\n\n")[-1])
             proposed = []
@@ -189,6 +193,91 @@ def live_progress(browser, url, db):
     assert not prof.calls_for("delegations") and not prof.errors, prof.errors
     prof.reload()
     expect(p.locator(".local-strip")).to_contain_text("1 of 2 complete")
+    prof.ctx.close()
+
+
+def workspace_recovery(browser, url, db):
+    prof = Client(browser, url, db, issue(db, "workspace", "Professor", "lead"), professor=True)
+    p = prof.page
+    s = prof.vault["state"]["sessions"][0]
+    s["decisions"] = [dict(text="Approve K vs K+V only", source="Prior conversation", at=STAMP)]
+    original = ("K+V implementation is blocked. No implementation changes were made. "
+                "Completing the implementation requires the development source code, "
+                "the specification of V, and an authorized writable workspace. Autopilot: HUMAN")
+    task = dict(id=str(uuid4()), title="Implement K+V", provider="codex", budget=3,
+                description="Development only.", criteria=["Check each pair."], dependsOn=[],
+                answer=original, digest=hashlib.sha256(original.encode()).hexdigest(),
+                review=dict(action="human", level=3, reason="Check access."))
+    sibling = dict(id=str(uuid4()), title="Audit", provider="claude", budget=3,
+                   description="Check evidence", criteria=["Report uncertainty"], dependsOn=[task["id"]])
+    s["localRuns"] = [dict(context="", tasks=[task, sibling], pilot=dict(state="review", events=[]))]
+    prof.reload()
+    p.click(".local-strip")
+    card = p.locator(".decision-card")
+    expect(card).to_contain_text("Resume with project files?")
+    expect(p.get_by_text("Allow this answer as input")).to_have_count(0)
+    expect(p.get_by_text("Use result", exact=True)).to_have_count(0)
+    resume = card.get_by_text("Resume in isolated workspace")
+    prof.recovery = dict(cancelled=True)
+    p.evaluate("""() => {
+        const bridge=window.webkit.messageHandlers.studio, original=bridge.postMessage;
+        bridge.postMessage=async req=>{
+            if (req.action==="recoverTask") {
+                bridge.postMessage=original;
+                window.studioWorkspaceActivity(req.id,"executing1");
+                await new Promise(resolve=>window.finishPreview=resolve);
+            }
+            return original(req);
+        };
+    }""")
+    resume.click()
+    expect(card.locator('[role="status"]')).to_contain_text("Running generated tests in offline Docker")
+    expect(resume).to_be_hidden()
+    expect(p.locator(".local-batch > .pilot-history")).to_be_hidden()
+    p.evaluate("window.finishPreview()")
+    expect(resume).to_be_visible()
+    text = "Draft complete in a separate copy."
+    prof.recovery = dict(text=text, provider="codex", digest=hashlib.sha256(text.encode()).hexdigest(),
+                         workspace="/tmp/copy", manifest="manifest.json", changed=["repair.py"],
+                         checks={"status": "Sandbox reported success for 2 generated tests.", "stderr": "2 passed"},
+                         sources=[dict(name="repair.py", sha256="a" * 64)])
+    resume.click()
+    expect(card).to_contain_text("repair.py")
+    expect(resume).to_have_count(0)
+    req = prof.calls_for("recoverTask")[-1]
+    assert req["notebook"] == s["id"] and req["id"] == task["id"] and req["scope"] == "K vs K+V"
+    assert original not in str(req)
+    saved = prof.vault["state"]["sessions"][0]["localRuns"][0]["tasks"][0]
+    assert saved["answer"] == text and saved["recoveries"][0]["answer"] == original
+    assert saved["recoveries"][0]["review"] == task["review"] and not saved["review"].get("acknowledged")
+    prof.reload()
+    p.click(".local-strip")
+    expect(resume).to_have_count(0)
+    expect(p.get_by_text("Resume Autopilot", exact=True)).to_have_count(0)
+    expect(card).to_contain_text("Sandbox reported success")
+    card.get_by_text("Sandbox log · generated tests").click()
+    expect(card).to_contain_text("2 passed")
+    card.get_by_text("Original blocked response").click()
+    expect(card).to_contain_text(original)
+    card.get_by_text("Show isolated files").click()
+    card.get_by_text("Allow this answer as input").click()
+    expect(p.get_by_text("Resume Autopilot", exact=True)).to_be_visible()
+    assert prof.calls_for("showWorkspace")[-1]["id"] == task["id"]
+    # A standalone proposal is reviewed on its merits. A wider proposal
+    # remains excluded even if it describes the expansion in past tense.
+    session = prof.vault["state"]["sessions"][0]
+    session["localRuns"] = [dict(context="", tasks=[saved], pilot=dict(state="review", events=[]))]
+    prof.reload()
+    p.click(".local-strip")
+    expect(card.get_by_text("Mark draft reviewed")).to_be_visible()
+    saved["answer"] = "Implemented K+V and K+P."
+    prof.reload()
+    p.click(".local-strip")
+    expect(card.get_by_text("Draft scoped replacement")).to_be_visible()
+    expect(card.get_by_text("Mark draft reviewed")).to_have_count(0)
+    expect(resume).to_have_count(0)
+    assert not any(prof.calls_for(a) for a in ("localTask", "approvePlan", "delegations"))
+    assert not prof.errors, prof.errors
     prof.ctx.close()
 
 
@@ -663,6 +752,7 @@ def exercise(browser, folder):
     for name in ("delegation.js", "markdown-it.min.js", "katex.min.js", "research-text.js", "session-import.js"):
         shutil.copyfile(ROOT / "static" / name, local / name)
     url = (local / "index.html").as_uri()
+    workspace_recovery(browser, url, folder / "workspace.db")
     decision_recall(browser, url, folder / "recall.db")
     autopilot(browser, url, folder / "autopilot.db")
     live_progress(browser, url, folder / "live.db")
