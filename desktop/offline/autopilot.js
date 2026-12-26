@@ -9,6 +9,9 @@ const researchSupervisor=(()=>{
   const expired=deadline=>!Number.isFinite(deadline)||Date.now()>=deadline;
   const timeout=()=>decision("stop",1,"Plan time used up. Review the saved work before extending the budget.");
 
+  // Exhaustion applies to this task only. Never turn an account, consent,
+  // expiry, or unknown failure into permission to try other providers.
+  const exhausted=()=>decision("defer",1,"Runner interrupted twice. Resume to approve another attempt.");
   function failure(error,attempts,deadline) {
     const message=String(error?.message||error||"Runner unavailable.");
     if (expired(deadline)) return timeout();
@@ -16,9 +19,10 @@ const researchSupervisor=(()=>{
       return decision("stop",1,"Stopped. Completed answers are saved.");
     if (/permission|unauthori[sz]ed|denied|sign[- ]in|authentication|access token|budget|quota|billing|brief changed|outside the approved|approval|sandbox|time used up/i.test(message))
       return human(message);
-    if (attempts===0 && (/network|connection (?:reset|lost|refused)|timed? out|timeout|temporarily unavailable|interrupted|no provider response|did not complete this turn|did not return a completed answer|partial response was discarded|runner busy/i.test(message)
-        || ["ETIMEDOUT","ECONNRESET","RUNNER_BUSY"].includes(error?.code)))
-      return decision("retry",1,"The runner was interrupted. Retrying once within the original budget.");
+    if (/^Retry allowance used\./i.test(message)) return exhausted();
+    if (/network|connection (?:reset|lost|refused)|timed? out|timeout|temporarily unavailable|interrupted|no provider response|did not complete this turn|did not return a completed answer|partial response was discarded|runner busy/i.test(message)
+        || ["ETIMEDOUT","ECONNRESET","RUNNER_BUSY"].includes(error?.code))
+      return attempts>0 ? exhausted() : decision("retry",1,"The runner was interrupted. Retrying once within the original budget.");
     return human(message);
   }
 
@@ -103,8 +107,20 @@ const researchSupervisor=(()=>{
     return checked.size && checked.size===source.size ? {kind:"percentages",rows:checked.size} : null;
   }
 
-  async function review({task,call,token,deadline,council,stopping=()=>false,onStatus=()=>{}}) {
+  const science=typeof module!=="undefined" && module.exports?require("./review.js"):window.ScientificReview;
+  function route(task,council,context) {
     const initial=classify(task.answer);
+    if (initial.action==="human") return initial;
+    if (!science) return human("Scientific review is unavailable. Check this answer before continuing.");
+    const conflict=science.conflict(task,context);
+    if (conflict) return human(conflict);
+    if (initial.action==="continue" && council===true && science.material(task))
+      return decision("council",2,"Review the method, evidence and alternative explanations.");
+    return initial;
+  }
+
+  async function review({task,call,token,deadline,council,context,stopping=()=>false,onStatus=()=>{}}) {
+    const initial=route(task,council,context);
     if (initial.action!=="council") return initial;
     if (council!==true) return human("Review this uncertainty before continuing. Expert Council is off.");
     const reviews=[];
@@ -152,7 +168,7 @@ const researchSupervisor=(()=>{
     }
     return best?.role??null;
   }
-  return Object.freeze({failure,classify,review,rankValidated});
+  return Object.freeze({failure,classify,route,review,rankValidated});
 })();
 if (typeof window!=="undefined") window.Autopilot=researchSupervisor;
 if (typeof module!=="undefined" && module.exports) module.exports=researchSupervisor;

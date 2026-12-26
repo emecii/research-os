@@ -1046,6 +1046,12 @@ def exercise(browser, folder):
         assert secret not in shared
     p.click("#close")
     prof.reload()
+    previous = len(prof.calls_for("delegations"))
+    p.click("#project")
+    expect(p.locator(".project-board")).to_contain_text("Collaborator")
+    expect(p.locator(".project-board")).to_contain_text("Waiting for Audit counts")
+    assert len(prof.calls_for("delegations")) == previous
+    p.click("#close")
     s.click("#inbox")
     student.task("open")
     student.control("Claim task")

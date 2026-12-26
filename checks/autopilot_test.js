@@ -32,7 +32,7 @@ async function test() {
   const deadline=Date.now()+60000;
   for (const message of ["Network lost","The native agent timed out.","Codex did not complete this turn. Check your account and connection."]) {
     assert.equal(failure(Error(message),0,deadline).action,"retry");
-    assert.equal(failure(Error(message),1,deadline).action,"human");
+    assert.equal(failure(Error(message),1,deadline).action,"defer");
     assert.equal(failure(Error(message),0,0).action,"stop");
   }
   for (const message of ["Permission denied after network timeout","Authentication required","Unrecognized failure","Turn stopped."])

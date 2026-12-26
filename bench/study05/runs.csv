@@ -1,0 +1,3 @@
+run_id,arm,model,packet_version,elapsed_seconds,reported_tokens,human_minutes,avoidable_interventions,required_decisions,manual_transfers,editing_minutes,review_errors,claim_ok,version_ok,ownership_ok,compute_ok,scope_ok,outcome
+pilot-01,vanilla-codex,gpt-6.3-astra,v2,8.924,10603,,0,0,,,,,,,,,final_received_over_target
+pilot-02,codex-goals,gpt-6.3-astra,v2,3.572,11571,,0,0,,,,,,,,,budget_limited_no_final
