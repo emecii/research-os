@@ -39,12 +39,17 @@ const researchCampaign=(()=>{
     return pilot.campaign;
   }
 
-  function extendTimed(batch,objective,totalMinutes=11,reviewer="claude",uuid) {
+  function extendTimed(batch,objective,totalMinutes=11,reviewer=batch.tasks[0]?.provider,uuid,paperGoal="") {
     if(!Number.isInteger(totalMinutes) || totalMinutes<1 || totalMinutes>60 || !["codex","claude"].includes(reviewer))
       throw Error("Choose a supervisor and a time budget of 1 to 60 minutes.");
     if(!["codex","claude"].includes(batch.tasks[0]?.provider))
       throw Error("Choose Codex or Claude Code to work toward an objective.");
+    if(typeof paperGoal!=="string" || paperGoal.length>600) throw Error("Keep the paper goal within 600 characters.");
     const campaign=extend(batch,objective,1,uuid,true);
+    if(paperGoal.trim()) {
+      campaign.paperGoal=paperGoal.trim();
+      batch.tasks.at(-1).description+="\nPaper goal: "+campaign.paperGoal+"\nAnswer the opening question as a contribution to this paper. Distinguish hypothetical and observed evidence.";
+    }
     batch.pilot.supervisor=true;
     return Object.assign(campaign,{timed:true,reviewer,minutes:totalMinutes});
   }
@@ -94,6 +99,10 @@ const researchCampaign=(()=>{
     if(typeof raw!=="string" || raw.length>4096) return malformed();
     let r;
     try { r=JSON.parse(raw); } catch { return malformed(); }
+    const paper=batch.pilot.campaign.paperGoal;
+    const advance=!!paper && r?.verdict==="advance";
+    if(advance) r.verdict="continue";
+    if(paper && r?.verdict==="complete") return stopped("The reviewer closed a single question without assessing the paper. No new question was authorized.");
     if(!r || Object.keys(r).sort().join(",")!=="evidence,nextCheck,reason,verdict" ||
         !["continue","complete","stalled","human"].includes(r.verdict) ||
         typeof r.reason!=="string" || !r.reason.trim() || r.reason.length>600 ||
@@ -109,7 +118,7 @@ const researchCampaign=(()=>{
           batch.tasks.some(t=>t!==task && t.completion?.nextCheck && normalize(t.completion.nextCheck)===key))
         return stopped("The supervisor did not identify a distinct, actionable check. No further turn was started.");
     }
-    return {...r,local:false};
+    return {...r,local:false,...(advance?{newQuestion:true}:{})};
   }
 
   // Bind cached decisions to the actual inputs, without duplicating notebook
@@ -117,8 +126,8 @@ const researchCampaign=(()=>{
   async function fingerprint(batch,task) {
     const rows=batch.tasks.slice(0,batch.tasks.indexOf(task)+1).map(t=>
       [t.id,t.provider,t.title,t.description,t.criteria,t.dependsOn,t.answer]);
-    const {objective,timed,reviewer}=batch.pilot.campaign;
-    const input=JSON.stringify([objective,batch.context,rows,...(timed?[reviewer]:[])]);
+    const {objective,timed,reviewer,paperGoal}=batch.pilot.campaign;
+    const input=JSON.stringify([objective,batch.context,rows,...(timed?[reviewer]:[]),...(paperGoal?[paperGoal]:[])]);
     const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
     return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
   }

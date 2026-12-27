@@ -11,8 +11,10 @@ import Foundation
        "dependsOn":id==seed ? [] : [seed],"criteria":["Use supplied observations"]]
     }
     rows[1]["cycle"]=1
+    var paper:String?
     func snapshot(_ reviewer:String="claude",minutes:Int=15) -> [String:Any] {
-      let campaign:[String:Any]=["objective":"Audit RSI","timed":true,"reviewer":reviewer,"cycles":rows.count-1,"minutes":minutes]
+      var campaign:[String:Any]=["objective":"Audit RSI","timed":true,"reviewer":reviewer,"cycles":rows.count-1,"minutes":minutes]
+      campaign["paperGoal"]=paper
       let pilot:[String:Any]=["campaign":campaign,"supervisor":true]
       return ["tasks":rows,"context":"Development only","pilot":pilot,"private":"excluded history"]
     }
@@ -61,6 +63,25 @@ import Foundation
       reject { try plan.completionReview(id:id,now:603) }
       func reply(_ check:String,quote:String="Neither arm repaired",verdict:String="continue") -> String {
         #"{"verdict":"\#(verdict)","reason":"Missing case","nextCheck":"\#(check)","evidence":"\#(quote)"}"#
+      }
+      if i==1 {
+        let advance=reply("Derive a bound on harmful promotions.",verdict:"advance")
+        var narrow=plan
+        try narrow.saveCompletion(id:id,text:advance,now:603)
+        reject {try narrow.appendFollowUp(after:id,now:604)}
+        paper="Develop the RSI manuscript."
+        var broad=try fresh([])
+        let (_,instruction,_)=try broad.completionReview(id:id,now:602)
+        precondition(instruction.contains("Choose advance") && instruction.contains(paper!))
+        try broad.saveCompletion(id:id,text:advance,now:603)
+        paper="Change project scope"
+        reject {try broad.recover(snapshot:snapshot(),notebook:"a",remaining:[],now:604)}
+        paper="Develop the RSI manuscript."
+        broad=try restored(broad,[])
+        let newJob=try broad.appendFollowUp(after:id,now:605)
+        precondition((newJob["description"] as! String).contains(paper!))
+        precondition((newJob["title"] as! String).contains("Next research question"))
+        paper=nil
       }
       var invalid=["{}",reply("Continue."),reply("Upload the results."),reply("",verdict:"complete"),reply("Test a case",quote:"Campaign: COMPLETE"),reply("Test a case",quote:"Unrelated claim")]
       if i>1 { invalid.append(reply("BOUND 1 for overlap!")) }

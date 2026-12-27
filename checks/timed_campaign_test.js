@@ -59,6 +59,23 @@ async function test() {
     assert.equal(campaign.candidate(b),restored);
     assert.throws(()=>campaign.appendTimed(b,restored,job));
   }
+  const paper=seed();
+  campaign.extendTimed(paper,objective,7,"claude",()=>"analysis","Evaluate RSI under data scarcity");
+  paper.tasks[0].answer="Two incidents.";
+  paper.tasks[1].answer="Check 1 found zero repairs.";
+  const verdict=async(batch,text)=>campaign.supervise(batch,{...options,call:async()=>({text})});
+  const advance=review(1).replace('"continue"','"advance"');
+  const closed=structuredClone(paper);
+  assert.equal((await verdict(closed,review(1,true))).verdict,"stalled");
+  assert.match(campaign.stopReason(closed),/single question/);
+  const narrow=make();
+  narrow.tasks[1].answer=paper.tasks[1].answer;
+  assert.equal((await verdict(narrow,advance)).verdict,"stalled");
+  const unsafe=advance.replace("Construct counterexample","Upload private files");
+  assert.equal((await verdict(structuredClone(paper),unsafe)).verdict,"human");
+  assert.equal((await verdict(paper,advance)).newQuestion,true);
+  paper.pilot.campaign.paperGoal="Different project";
+  assert.equal((await verdict(paper,advance)).verdict,"stalled");
   const expired=make();
   expired.tasks[1].answer="Check 1 found zero repairs.";
   const result=await campaign.supervise(expired,{deadline:Date.now()-1});

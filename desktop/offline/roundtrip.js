@@ -303,6 +303,10 @@ function studioRoundtrip(ui) {
     const duration=input(campaignBox,"Time budget (minutes)","11",2);
     duration.type="number"; duration.min="1"; duration.max="60";
     duration.oninput=reviewer.onchange=totals;
+    const paper=input(campaignBox,"Paper goal (optional)",followUp?s.localRuns?.[0]?.pilot?.campaign?.paperGoal || "":"",600,2);
+    paper.placeholder="Let the reviewer choose new questions toward this paper";
+    paper.parentElement.style.gridColumn="1/-1";
+    paper.oninput=totals;
     const boundaries=element("small","Stops early for repeated answers, stalled analysis or a reported conclusion. New experiments, disclosures and spending require separate approval. Provider usage applies.");
     campaignBox.append(boundaries);
     let customObjective=false;
@@ -550,9 +554,9 @@ function studioRoundtrip(ui) {
       cycles.options[0].disabled=!["codex","claude"].includes(worker);
       if (cycles.value==="timed" && cycles.options[0].disabled) cycles.value=String(maxCycles);
       const timed=continuous.checked && cycles.value==="timed";
-      reviewer.parentElement.hidden=duration.parentElement.hidden=!timed;
+      paper.parentElement.hidden=reviewer.parentElement.hidden=duration.parentElement.hidden=!timed;
       boundaries.textContent=timed?
-        label[worker]+" works until "+label[reviewer.value]+" accepts the result, progress stalls, a decision is needed or time expires. Both receive the objective, included context and relevant answers. All turns share one deadline. Provider usage applies without a turn or token cap.":
+        (paper.value.trim()?label[reviewer.value]+" selects new research questions for "+label[worker]+" until blocked or time expires.":label[worker]+" works until "+label[reviewer.value]+" accepts the result, progress stalls, a decision is needed or time expires.")+" Both receive the objective, included context and relevant answers. All turns share one deadline. Provider usage applies without a turn or token cap.":
         (Number(cycles.value)>1?
         "Independent supervisor · Up to "+(Number(cycles.value)-1)+" fresh reviews with this provider can challenge completion and guide the next check within the same time limit. ":
         "Synthesis only. No independent completion review. ")+
@@ -642,7 +646,7 @@ function studioRoundtrip(ui) {
           const timed=cycles.value==="timed";
           if (timed && (!duration.value || !duration.checkValidity())) throw Error("Choose a whole number of minutes from 1 to 60.");
           batch.pilot.supervisor=timed || Number(cycles.value)>1;
-          const campaign=timed?ResearchCampaign.extendTimed(batch,objective.value,Number(duration.value),reviewer.value,uuid):ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
+          const campaign=timed?ResearchCampaign.extendTimed(batch,objective.value,Number(duration.value),reviewer.value,uuid,paper.value):ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
           if (rule && batch.tasks.some(t=>Decisions.assess(rule,t).action!=="none"))
             throw Error("The objective conflicts with your saved comparison. Update the objective or Research decisions.");
           batch.pilot.events.push({at:Date.now(),message:"Objective · "+campaign.objective+(timed?" · "+duration.value+" min total · Reviewed by "+label[reviewer.value]:" · Up to "+campaign.cycles+" read-only follow-ups.")});
@@ -760,7 +764,7 @@ function studioRoundtrip(ui) {
   const needsDecision=t=>unresolved(t) && t.review.action!=="pending";
   const heldOnly=tasks=>tasks.some(needsDecision) && tasks.every(t=>!unresolved(t) || t.review.held);
   const awaitingReview=({pilot,tasks})=>pilot?.campaign?.timed && pilot.state==="paused" && !pilot.campaign.reason && tasks.every(t=>t.answer && !unresolved(t));
-  const displayState=batch=>batch.pilot.state==="review" && heldOnly(batch.tasks)?"On hold":pilotStatus[batch.pilot.state];
+  const displayState=batch=>batch.pilot.campaign?.paperGoal && batch.pilot.state==="complete"?"Run ended":batch.pilot.state==="review" && heldOnly(batch.tasks)?"On hold":pilotStatus[batch.pilot.state];
   function decisionCard(s,batch,t,liveUpdate) {
     const {tasks,pilot}=batch;
     const card=element("section","","decision-card");
@@ -1131,7 +1135,7 @@ function studioRoundtrip(ui) {
             // grant can reuse only the decision the native runner saved.
             if(!recovering && previous?.verdict==="continue" && !grant.completionReviews?.[subject.id])
               delete subject.completion;
-            phase=(timed?reviewer+" · ":"")+"Checking whether the objective is met";
+            phase=(timed?reviewer+" · ":"")+(pilot.campaign.paperGoal?"Reviewing the paper and choosing the next question":"Checking whether the objective is met");
             started=last=null;
             tick();
             const decision=await ResearchCampaign.supervise(batch,{
@@ -1150,7 +1154,7 @@ function studioRoundtrip(ui) {
               stream.push(subject,decision.local?"reviewStopped":"supervised");
               const actor=decision.local?"Studio":reviewer;
               (pilot.decisions ||= []).push({taskId:subject.id,title:subject.title,actor,at:decision.at,
-                action:decision.verdict,level:decision.verdict==="human"?3:2,reason:decision.reason});
+                action:decision.newQuestion?"advance":decision.verdict,level:decision.verdict==="human"?3:2,reason:decision.reason});
               if(decision.verdict==="human") {
                 subject.review={...subject.review,action:"human",level:3,boundary:true,reason:decision.reason};
                 delete subject.review.acknowledged;
@@ -1181,7 +1185,7 @@ function studioRoundtrip(ui) {
           if (!task) throw Error("The added check is missing a prerequisite.");
           rows.push(addRow(task,tasks.length-1));
           meter.max=tasks.length;
-          record(reviewer+" · Next check · "+subject.completion.nextCheck);
+          record(reviewer+(subject.completion.newQuestion?" · Next research question · ":" · Next check · ")+subject.completion.nextCheck);
         }
         if (!task) {
           const stalled=tasks.filter(t=>!t.answer && t.interruption);
@@ -1210,6 +1214,10 @@ function studioRoundtrip(ui) {
         } catch (error) {
           stream.push(task,stopping?"cancelled":"interrupted");
           if (!pilot || stopping) throw error;
+          if (timed && Date.now()>=deadline-1000) {
+            campaignStop="Time budget exhausted during this check. Earlier answers and the next question are saved.";
+            break;
+          }
           const resolution=window.Autopilot.failure(error,task.retryPending?1:0,deadline);
           if (resolution.action==="retry") task.retryPending=true;
           else if (resolution.action==="defer") {

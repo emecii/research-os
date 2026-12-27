@@ -60,6 +60,9 @@ class TimedClient(SupervisorClient):
             review = dict(verdict="continue" if check else "complete", nextCheck=check,
                           reason="One unresolved check remains." if check else "The evidence addresses the objective.",
                           evidence=ANSWERS[i + 1])
+            if self.mode == "paper":
+                review.update(verdict="advance" if check else "stalled",
+                              reason="Next paper question." if check else "Missing independent incidents for confirmation.")
             self.receipts[req["id"]] = json.dumps(review)
             return dict(text=self.receipts[req["id"]])
         assert req["id"] in self.receipts
@@ -88,6 +91,9 @@ def exercise(browser, url, db, mode):
     expect(p.get_by_label("Follow-up budget", exact=True)).to_have_value("timed")
     p.get_by_label("Completion reviewer", exact=True).select_option("claude")
     expect(p.locator(".campaign-settings")).to_contain_text("Codex works until Claude Code")
+    if mode == "paper":
+        p.get_by_label("Paper goal (optional)").fill("Write a paper about evaluation on scarce incidents.")
+        expect(p.locator(".campaign-settings")).to_contain_text("Claude Code selects new research questions for Codex")
     minutes = 9 if mode == "expiry" else 11
     if mode == "expiry":
         p.get_by_label("Time budget (minutes)", exact=True).fill(str(minutes))
@@ -117,7 +123,7 @@ def exercise(browser, url, db, mode):
             else:
                 p.evaluate("deadline => { Date.now = () => deadline + 1; }", c.deadline)
             p.evaluate("window.releaseReceipt()")
-    expected = len(ANSWERS) if mode in ("complete", "recover") else 2
+    expected = len(ANSWERS) if mode in ("complete", "recover", "paper") else 2
     if mode == "authority":
         expect(p.locator(".decision-card")).to_be_visible()
     else:
@@ -144,7 +150,15 @@ def exercise(browser, url, db, mode):
     assert not c.calls_for("delegations") and not c.calls_for("planExpert") and not c.calls_for("native")
     if expected == len(ANSWERS):
         assert pilot["state"] == "complete"
-        assert c.batch["tasks"][-1]["completion"]["verdict"] == "complete"
+        if mode == "paper":
+            assert "independent incidents" in campaign["reason"]
+            assert all(t["completion"]["newQuestion"] for t in c.batch["tasks"][1:-1])
+            expect(p.locator(".research-session")).to_contain_text("Run ended")
+            p.get_by_role("button", name="Plan next tasks", exact=True).click()
+            p.get_by_label("Continue toward objective", exact=True).check()
+            expect(p.get_by_label("Paper goal (optional)")).to_have_value(campaign["paperGoal"])
+        else:
+            assert c.batch["tasks"][-1]["completion"]["verdict"] == "complete"
         assert [t["id"] for t in c.batch["tasks"]] == [job["id"] for job in jobs]
     elif mode == "authority":
         assert pilot["state"] == "review"
@@ -168,7 +182,7 @@ if __name__ == "__main__":
             shutil.copyfile(ROOT / "static" / name, local / name)
         browser = pw.chromium.launch(channel="chrome")
         try:
-            for mode in ("complete", "authority", "pause", "expiry", "recover", "switch"):
+            for mode in ("paper", "complete", "authority", "pause", "expiry", "recover", "switch"):
                 exercise(browser, (local / "index.html").as_uri(), folder / (mode + ".db"), mode)
         finally:
             browser.close()

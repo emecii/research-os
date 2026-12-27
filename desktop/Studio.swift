@@ -618,6 +618,9 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
 
             Studio can retry interrupted work before the deadline when reopened. Pause to revoke.
             """
+            if let goal=grant.paperGoal {
+              summary += "\n\nPaper goal · "+goal+"\n"+judge+" may choose new research questions within this scope after each answer. The same deadline applies."
+            }
           }
           guard confirm(autopilot ? "Start Autopilot on this Mac?" : "Approve this local plan?",summary,"Approve and run")
             else { throw StudioFailure("Plan paused. Completed answers are saved.") }

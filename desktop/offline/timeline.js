@@ -11,12 +11,12 @@ window.ResearchTimeline=(()=>{
   function reviewCard(t,element) {
     const d=t.completion;
     const card=element("section","","supervisor-review");
-    const status=({continue:d.workerSignal==="COMPLETE"?"Completion challenged":"Follow-up justified",
+    const status=d.newQuestion?"Next research question selected":({continue:d.workerSignal==="COMPLETE"?"Completion challenged":"Follow-up justified",
       complete:"Completion accepted",human:"Your decision needed",stalled:"Stopped"})[d.verdict];
     card.append(element("small",d.local?"Studio · Local safeguard":"Independent supervisor · "+(d.reviewer==="claude"?"Claude Code":d.reviewer==="codex"?"Codex":"Same provider")),
       element("strong",status),element("p",d.reason));
     if(d.evidence) card.append(element("blockquote",d.evidence));
-    if(d.nextCheck) card.append(element("small","Next check"),element("p",d.nextCheck));
+    if(d.nextCheck) card.append(element("small",d.newQuestion?"Next question":"Next check"),element("p",d.nextCheck));
     return card;
   }
   function show(s,ui,local) {
@@ -48,6 +48,7 @@ window.ResearchTimeline=(()=>{
       const banner=element("section","","history-banner");
       banner.append(element("small",[tasks.filter(t=>t.answer).length+" of "+tasks.length+" answered",
         pilot?.minutes&&pilot.minutes+" min approved",time(events[0]?.at)].filter(Boolean).join(" · ")));
+      if(c?.paperGoal) banner.append(element("small","Paper goal"),element("h3",c.paperGoal),element("small","Opening question"));
       if(c?.objective) banner.append(element("h3",c.objective));
       banner.append(element("p",next));
       if(c?.skipped?.length) banner.append(element("small",c.skipped.length+" unused follow-up slots"));
@@ -57,7 +58,7 @@ window.ResearchTimeline=(()=>{
         for(const d of ledger) {
           const item=element("article");
           item.append(element("small",[time(d.at),d.actor,d.title].filter(Boolean).join(" · ")),
-            element("strong",({continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",complete:"Completion accepted",stalled:"No further check",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
+            element("strong",({advance:"Next research question selected",continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",complete:"Completion accepted",stalled:"No further check",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
           list.append(item);
         }
         host.append(list);
