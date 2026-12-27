@@ -41,8 +41,8 @@ import Foundation
     _ = try plan.start(id:seed,now:111)
     var flagged=plan
     try flagged.finish(id:seed,text:"Initial observation\nAutopilot: REVIEW")
-    let (judge,_,_)=try flagged.completionReview(id:seed,now:112)
-    precondition(judge=="claude")
+    let (judge,_,reviewLimit)=try flagged.completionReview(id:seed,now:112)
+    precondition(judge=="claude" && reviewLimit==600)
     reject { try flagged.start(id:first,now:113) }
     reject { try flagged.completionReview(id:seed,now:113) }
     try flagged.saveCompletion(id:seed,text:#"{"verdict":"continue","nextCheck":"Count independent observations.","reason":"Check the unit.","evidence":"Initial observation"}"#,now:114)
@@ -68,7 +68,7 @@ import Foundation
       reject { try plan.recover(snapshot:snapshot(),notebook:"b",remaining:[],now:610) }
       reject { try plan.appendFollowUp(after:id,now:601) }
       let (provider,review,time)=try plan.completionReview(id:id,now:602)
-      precondition(provider=="claude" && review.contains("Development only") && time==90 && !review.contains("excluded history"))
+      precondition(provider=="claude" && review.contains("Development only") && time==398 && !review.contains("excluded history"))
       if i>1 { precondition(review.contains("Bound \(i-1)") && review.contains("Missing case")) }
       reject { try plan.completionReview(id:id,now:603) }
       func reply(_ check:String,quote:String="Neither arm repaired",verdict:String="continue") -> String {

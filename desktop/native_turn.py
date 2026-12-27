@@ -362,6 +362,15 @@ def run(request):
     return result
 
 
+def review_timeout(request):
+    # Only fresh, read-only supervisor turns may extend the ordinary five minutes.
+    seconds = request.get("reviewSeconds")
+    if (type(seconds) is int and 1 <= seconds <= 600 and not request.get("sessionId")
+            and not request.get("allowReads")):
+        return seconds
+    return 300
+
+
 def stop(signum, frame):
     raise TurnError("The native agent timed out." if signum == signal.SIGALRM else "Turn stopped.")
 
@@ -371,7 +380,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, stop)
     signal.alarm(300)
     try:
-        result = run(json.loads(sys.stdin.buffer.read(2_000_000)))
+        request = json.loads(sys.stdin.buffer.read(2_000_000))
+        signal.alarm(review_timeout(request))
+        result = run(request)
     except Exception as exc:
         print(json.dumps({"error": str(exc) if isinstance(exc, TurnError) else
                           "Native turn failed. Check your CLI version, workspace and account."}))

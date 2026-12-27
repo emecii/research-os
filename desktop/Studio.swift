@@ -612,7 +612,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
             let agent=worker=="claude" ? "Claude Code" : "Codex"
             let judge=reviewer=="claude" ? "Claude Code" : "Codex"
             summary="""
-            \(agent) will work for up to \(minutes) minutes total, including reviews and sleep. \(judge) will independently check progress and may direct additional read-only turns until the objective is met or progress stalls.\(reviews)
+            \(agent) will work for up to \(minutes) minutes total, including reviews and sleep. Each supervisor review can use up to 10 minutes of that time. \(judge) will independently check progress and may direct additional read-only turns until the objective is met or progress stalls.\(reviews)
 
             Both receive the objective, shared context and relevant answers. Provider usage applies with no fixed turn, token or cost cap. No new experiments or lab posts.
 
@@ -642,7 +642,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           guard let executable=Tools.paths(provider).first else { throw StudioFailure("Check the local agent installation.") }
           try persist(grant)
           approved=grant
-          let result=try await isolated(prompt,provider,executable,seconds)
+          let result=try await isolated(prompt,provider,executable,seconds,review:true)
           guard approved?.token==token,let raw=result["text"] as? String else {throw StudioFailure("Review stopped.")}
           var text=raw.trimmingCharacters(in:.whitespacesAndNewlines)
           let lines=text.components(separatedBy:"\n")
@@ -994,7 +994,7 @@ extension Studio {
     return try await isolated(question,provider,executable,min(300,seconds.intValue-1))
   }
 
-  private func isolated(_ question:String,_ provider:String,_ executable:String,_ limit:Int,progress:LocalTurn.Progress? = nil) async throws -> [String:Any] {
+  private func isolated(_ question:String,_ provider:String,_ executable:String,_ limit:Int,review:Bool=false,progress:LocalTurn.Progress? = nil) async throws -> [String:Any] {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -1004,7 +1004,9 @@ extension Studio {
       if !Task.isCancelled { turn.cancel() }
     }
     defer { stop.cancel() }
-    let answer = try await turn.adapter("native_turn",["prompt":question,"provider":provider,"executable":executable,"cwd":dir.path],progress:progress)
+    var request:[String:Any]=["prompt":question,"provider":provider,"executable":executable,"cwd":dir.path]
+    if review { request["reviewSeconds"]=limit }
+    let answer = try await turn.adapter("native_turn",request,progress:progress)
     guard let text = answer["text"] as? String else { throw StudioFailure("No provider response.") }
     let digest = SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
     return ["text":text,"digest":digest,"provider":provider]

@@ -5,9 +5,21 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import runpy
 import unittest
 
 ADAPTER = Path(__file__).resolve().parents[1] / "desktop/native_turn.py"
+class ReviewClock(unittest.TestCase):
+    def test_review_budget(self):
+        limit = runpy.run_path(str(ADAPTER))["review_timeout"]
+        for n in (1, 90, 398, 600):
+            self.assertEqual(limit({"reviewSeconds": n}), n)
+        for n in (None, 0, 601, -1, True, "600", 2.5):
+            self.assertEqual(limit({"reviewSeconds": n}), 300)
+        for key in ("sessionId", "allowReads"):
+            self.assertEqual(limit({"reviewSeconds": 600, key: True}), 300)
+
+
 SID = "01937c20-0123-7000-8123-0123456789ab"
 PROMPT = "Does the control improve? 测试 \\ \"; $(touch forbidden)"
 

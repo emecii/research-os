@@ -162,7 +162,7 @@ struct ApprovedPlan: Codable {
     """
     guard prompt.utf16.count<=128000 else { throw Invalid("Completion review input too large.") }
     supervision?.replies[id]="" // Durable reservation even if the runner is interrupted.
-    return (scope.reviewer ?? job.provider,prompt,min(90,Int(deadline-now)))
+    return (scope.reviewer ?? job.provider,prompt,min(isTimed ? 600 : 90,Int(deadline-now)))
   }
 
   mutating func saveCompletion(id:String,text:String,now:TimeInterval) throws {
