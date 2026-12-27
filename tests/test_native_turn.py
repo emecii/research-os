@@ -45,6 +45,9 @@ if Path(sys.argv[0]).name == "claude":
     assert option("--tools")=="" and option("--permission-mode")=="dontAsk"
     assert "--disable-slash-commands" in flags
     assert sys.stdin.read()==os.environ["PROMPT"]
+    if os.environ.get("FAKE_REVIEW_DELAY") == "1":
+        import time
+        time.sleep(3)
     if "--resume" in flags:
         assert option("--resume")==sid
         assert "--session-id" not in flags
@@ -138,6 +141,12 @@ class TestNativeTurns(unittest.TestCase):
         response = json.loads(result.stdout)
         self.assertEqual(result.returncode == 0, "error" not in response)
         return response
+
+    def test_short_review_stops_the_adapter_and_allows_a_new_review(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, FAKE_REVIEW_DELAY="1"):
+            self.assertIn("timed out", self.turn("claude", "new", reviewSeconds=1)["error"])
+        self.assertEqual(self.turn("claude", "new", reviewSeconds=600)["text"], "Claude ✓")
 
     def test_stage_pipe_is_opt_in_and_has_no_provider_content(self):
         from unittest.mock import patch
