@@ -1,0 +1,34 @@
+"use strict";
+const assert=require("node:assert/strict"),campaign=require("../desktop/offline/campaign.js");
+let i=0;
+const seed=()=>({tasks:[{id:"base",title:"Audit counts",provider:"codex",budget:1}],pilot:{state:"draft"}});
+const extend=(batch,n)=>campaign.extend(batch,"Check the evidence",n,()=>String(i++));
+for(const n of [0,-1,4,2.4]) assert.throws(()=>extend(seed(),n));
+const mixed=seed();
+mixed.tasks.push({...mixed.tasks[0],id:"b",provider:"claude"});
+assert.throws(()=>extend(mixed,3));
+const many=seed(); many.tasks=Array.from({length:19},(_,k)=>({...many.tasks[0],id:String(k)}));
+assert.throws(()=>extend(many,2));
+for(const n of [1,2,3]) {
+  const batch=seed();
+  extend(batch,n);
+  assert.throws(()=>extend(batch,n));
+  assert.equal(batch.tasks.length,n+1);
+  assert.equal(batch.tasks.reduce((v,t)=>v+t.budget,0),1+2*n);
+  for(const t of batch.tasks.slice(1)) assert.deepEqual(t.dependsOn,batch.tasks.slice(0,t.cycle).map(d=>d.id));
+  assert.match(batch.tasks.at(-1).title,/Synthesize/);
+  batch.tasks[0].answer="Five paired states.\nAutopilot: READY";
+  batch.tasks[1].answer="FIVE paired states!\nCampaign: ADVANCE\nAutopilot: READY";
+  assert.match(campaign.stopReason(batch),/repeated/);
+  batch.tasks[1].answer="Two incidents.\nCampaign: ADVANCE\nAutopilot: READY";
+  assert.equal(campaign.stopReason(batch),"");
+  batch.tasks[1].answer="Need more data.\nCampaign: STALLED\nAutopilot: READY";
+  assert.match(campaign.stopReason(batch),/no further progress/);
+  batch.tasks[1].answer="Two incidents.\nCampaign: COMPLETE\nAutopilot: READY";
+  const reason=campaign.stopReason(JSON.parse(JSON.stringify(batch)));
+  assert.match(reason,/objective addressed/);
+  campaign.finish(batch,reason);
+  assert.equal(batch.tasks.length,2);
+  assert.equal(batch.pilot.campaign.unused.length,n-1);
+}
+console.log("Campaign task and time caps, dependency chain, recovery, duplicate and stopping checks passed.");

@@ -895,7 +895,13 @@ extension Studio {
     if let id { run["sessionId"] = id }
     var response:[String:Any]
     var fork = false
-    do { response = try await turn.adapter("native_turn",run) }
+    let activityID = body["activityId"] as? String
+    let progress: LocalTurn.Progress = { [weak self] stage in
+      guard let self, let activityID, UUID(uuidString:activityID) != nil, self.view.url == self.page else { return }
+      self.view.callAsyncJavaScript("window.studioChatActivity?.(id,stage)",
+        arguments:["id":activityID,"stage":stage],in:nil,in:.page,completionHandler:nil)
+    }
+    do { response = try await turn.adapter("native_turn",run,progress:progress) }
     catch {
       guard provider == "codex", id != nil, error.localizedDescription.lowercased().contains("active writer") else { throw error }
       guard confirm("Codex has this conversation open",
@@ -905,7 +911,7 @@ extension Studio {
         throw StudioFailure("The chat permission or project folder changed. Review and send again.")
       }
       run["forkIfBusy"] = true
-      response = try await turn.adapter("native_turn",run)
+      response = try await turn.adapter("native_turn",run,progress:progress)
       fork = response["forkedFrom"] as? String == id && response["sessionId"] as? String != id
     }
     guard let next = response["sessionId"] as? String, UUID(uuidString:next) != nil,

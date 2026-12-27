@@ -131,7 +131,7 @@ class TestNativeTurns(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict(os.environ, STUDIO_PROGRESS="1"):
             self.turn("codex", "new")
-            self.assertEqual(self.events, ["started", "accepted", "activity"])
+            self.assertEqual(self.events, ["started", "opened", "sandbox", "accepted", "denied", "final", "commentary"])
         self.turn("codex", "new")
         self.assertFalse(self.events)
 

@@ -160,8 +160,10 @@
         draw();
       });
       item.setAttribute("aria-current",String(s.id === state.current));
-      const pilot=s.localRuns?.find(b=>b.pilot?.state==="review")?.pilot||s.localRuns?.[0]?.pilot;
-      const activity=pilot?.state==="review"?"Decision needed":pilot?.state==="running"?"Autopilot running":pilot?.state==="paused"?"Autopilot paused":"";
+      const reviews=(s.localRuns||[]).filter(b=>b.pilot?.state==="review");
+      const pending=reviews.some(b=>b.tasks.some(t=>t.review && t.review.action!=="continue" && !t.review.held && !t.review.acknowledged));
+      const pilot=s.localRuns?.[0]?.pilot;
+      const activity=pending?"Decision needed":pilot?.state==="review"?"On hold":pilot?.state==="running"?"Autopilot running":pilot?.state==="paused"?"Autopilot paused":"";
       item.append(element("span",s.title), element("small",[activity,date(s.updated),s.draft?"Draft":""].filter(Boolean).join(" · ")));
       items.append(item);
     }
@@ -260,6 +262,7 @@
       const progress = line(element("strong", label[active.harness]+" is working…"),
         button("Stop", async () => { await call("cancel"); }));
       host.append(progress);
+      if (active.stream) host.append(active.stream.node);
     }
     $("draft").value = s.draft;
     refreshButtons();
@@ -706,11 +709,18 @@
     }
     if (!await exclusive(()=>window.flushStudio())) throw Error("Save the draft before sending.");
     close();
-    active = {id:s.id,harness};
+    const turn={id:uuid(),provider:harness};
+    const stream=window.StudioActivity.mount({tasks:[turn]},label,element,true);
+    active = {id:s.id,harness,stream};
+    stream.push(turn,"preparing");
+    window.studioChatActivity=(id,code)=>{
+      if (id===turn.id && active?.stream===stream) stream.push(turn,code);
+    };
+    const timer=setInterval(()=>stream.tick(turn),1000);
     draw();
     try {
       await indexing.get(s.id);
-      const result = await call("native",{notebook:s.id,provider:harness,question,handoff});
+      const result = await call("native",{notebook:s.id,provider:harness,question,handoff,activityId:turn.id});
       if (!result.text?.trim() || !result.sessionId) throw Error("The provider did not return a saved conversation.");
       if (!handoff) pending.forEach(r=>r.sent=true);
       s.threads ||= {};
@@ -732,6 +742,8 @@
       if (current() !== s) info("Answer received in "+s.title);
       return result.text;
     } finally {
+      clearInterval(timer);
+      delete window.studioChatActivity;
       active = null;
       draw(current() === s);
     }
@@ -949,7 +961,9 @@
       const data = await call("load");
       if (!Number.isSafeInteger(data.revision)) throw Error("Library version is missing. The vault was left untouched.");
       revision = data.revision;
-      state = data.state;
+      // WebKit can give distinct empty Foundation arrays the same JS identity.
+      // Restore JSON value semantics before appending events, work or decisions.
+      state = data.state == null ? data.state : JSON.parse(JSON.stringify(data.state));
       if (state == null) {
         const first = create();
         state = {version:1,current:first.id,sessions:[first],publications:[]};

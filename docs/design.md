@@ -81,3 +81,15 @@ A shared harness catalog should let a researcher inspect a recipe, compare requi
 | [Integration](https://github.com/emecii/research-os/issues/4) | MCP, docs and tests | CLI and stdio round trips |
 
 Next, observe professor sessions and test recovery with an institutional deployment. See [the backlog](https://github.com/emecii/research-os/issues).
+
+## Continuous Autopilot on this Mac
+
+In a completed notebook, choose **Plan next tasks** and enable **Continue toward objective**. For a new delegation, choose one local provider and turn on **Autopilot** first. Edit the objective if needed. Select **Start Autopilot** and review the combined time and task allowance once. The shared context preview shows the saved evidence to be sent. The research timeline and activity logs stay local.
+
+Each campaign starts with the selected tasks. The same provider can then use their answers in up to three additional read-only turns, two minutes each. With three turns, the agent chooses an unresolved question to analyze, challenges the result and synthesizes a conclusion. With one turn it goes straight to synthesis. Each turn receives the approved context and earlier prerequisite answers. Studio binds all these slots to the original grant. A reply cannot add tasks, change providers, run experiments or authorize access to new data. Provider usage applies. Time and turn limits do not guarantee a token or cost cap.
+
+**Live activity** shows timestamped runner events and the time since the last update. Silence does not establish a hang. Task activity retains the last 120 transitions per plan. Direct chat activity disappears after the response. The console omits commands, prompts, private reasoning and raw provider output. Open **Research timeline** for saved findings, input dependencies, decisions and the run log. Older plans only have the records they originally saved.
+
+Autopilot can ignore routine continuation questions after a usable answer, check simple percentages locally and advance independent branches. An optional council reviews claims using separate turns with the same provider. An agent may signal completion or lack of progress. Normalized duplicate answers also end the reserve. These checks cannot guarantee scientific novelty or correctness. A reported conclusion still needs evidence.
+
+**Keep current limits** excludes a request for new authority. **Draft an alternative** prepares a new plan without approving it. Unrelated tasks may continue. Resolve a disputed interpretation only when its limitations are acceptable for the downstream task. Pausing ends the current grant. If the app closes unexpectedly, reopen it before the original deadline for eligible recovery. Sleep consumes wall time.

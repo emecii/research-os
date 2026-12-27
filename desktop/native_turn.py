@@ -115,6 +115,8 @@ class Codex:
             if "method" in msg and "id" in msg:
                 # Deny interactive permissions, tools and approvals. A JSON-RPC
                 # error is fail-closed even for new server request types.
+                if msg["method"].endswith("/requestApproval"):
+                    activity("denied")
                 self.send({"id": msg["id"], "error": {"code": -32601, "message": "Unavailable in Studio"}})
                 continue
             return msg
@@ -145,6 +147,22 @@ class Codex:
                 method = msg.get("method", "")
                 if method == "item/agentMessage/delta":
                     activity("receiving")
+                elif method in ("item/started", "item/completed"):
+                    item = params.get("item", {})
+                    kind = item.get("type")
+                    if kind == "agentMessage" and method == "item/completed":
+                        activity({"commentary": "commentary", "final_answer": "final"}.get(item.get("phase"), "activity"))
+                    elif kind == "commandExecution":
+                        if method == "item/started":
+                            activity("command")
+                        else:
+                            activity("commandDone" if item.get("status") == "completed" else "commandFailed")
+                    elif kind == "plan":
+                        activity("plan")
+                    else:
+                        activity("activity")
+                elif method == "thread/tokenUsage/updated":
+                    activity("usage")
                 elif method.startswith("item/"):
                     activity("activity")
             if msg.get("method") == "item/completed" and params.get("turnId") == turn_id:
@@ -191,6 +209,8 @@ def codex(binary, cwd, sid, prompt, allow_reads, fork_if_busy):
         if (info["approvalPolicy"] != "never" or policy.get("type") != "readOnly"
                 or policy.get("networkAccess", False)):
             raise TurnError("Codex did not confirm the read-only sandbox.")
+        activity("resumed" if sid else "opened")
+        activity("sandbox")
         active = rpc.call("turn/start", {
             "threadId": actual, "cwd": str(cwd), "approvalPolicy": "never",
             "sandboxPolicy": {"type": "readOnly", "networkAccess": False},

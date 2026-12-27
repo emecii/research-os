@@ -6,6 +6,7 @@ const researchSupervisor=(()=>{
   const roles=["method","evidence","challenge"];
   const decision=(action,level,reason)=>({action,level,reason});
   const human=reason=>decision("human",3,reason);
+  const boundary=reason=>({...human(reason),boundary:true});
   const expired=deadline=>!Number.isFinite(deadline)||Date.now()>=deadline;
   const timeout=()=>decision("stop",1,"Plan time used up. Review the saved work before extending the budget.");
 
@@ -29,15 +30,25 @@ const researchSupervisor=(()=>{
   // Only resolve a request to advance the existing queue. A model cannot use
   // "continue" to get past a blocker or supply the missing answer itself.
   const routine=/(?:^|[.!。！\n]\s*)(?:shall I (?:continue|proceed)|should I (?:continue|proceed)|would you like me to continue|continue|是否继续|要我继续吗)[?？]$/i;
-  const authority=/(?:need|require|request)(?:s|ing)? (?:your |human |explicit |additional |more |an? )*(?:permission|approval|authorization|consent|credentials|funding|budget|access|tokens?|compute|GPU hours?)|(?:please |you must )(?:approve|authorize|grant access|sign in)|(?:may I|can I|should I|shall I|would you like me to|please|do you want me to) [^\n?]{0,100}\b(?:publish|spend|upload|delete|share|access|change|expand|purchase|send|pay|buy|increase|extend|budget|tokens?|GPU|release)\b|需要(?:您|你|人工|额外)*(?:授权|批准|预算)|(?:是否|请)(?:发布|上传|增加预算|扩大范围)/i;
+  const authority=/(?:need|require|request)(?:s|ing)? (?:your |human |explicit |additional |more |an? )*(?:permission|approval|authorization|consent|credentials|funding|budget|access|tokens?|compute|GPU hours?)|(?:please |you must )(?:approve|authorize|grant access|sign in)|(?:(?:may|can|should|shall) (?:I|we)|would you like me to|please|do you want me to) [^\n?]{0,100}\b(?:publish|spend|upload|delete|share|access|change|expand|purchase|send|pay|buy|increase|extend|budget|tokens?|GPU|release)\b|需要(?:您|你|人工|额外)*(?:授权|批准|预算)|(?:是否|请)(?:发布|上传|增加预算|扩大范围)/i;
+  const extraAuthority=/\b(?:approve|authorize|grant|permit|allow)\b[^.?!\n]{0,60}\b(?:additional|extra|access|funding|tokens|gpu|budget|spending|publication|upload|sharing|held[- ]out)\b|\b(?:can|may|should|shall) (?:we|i) (?:use|run|test|evaluate)\b[^.?!\n]{0,60}\b(?:held[- ]out|holdout|private|paid|gpu)\b|\b(?:permission|authorization|approval|funding) (?:is )?(?:required|needed)\b/i;
+  // An explicit negative is not a request for authority. Preserve the rest
+  // of the answer so a subsequent request still takes precedence.
+  const asksAuthority=text=>{
+    const positive=text.replace(/\b(?:do not|never|don't|don’t) (?:approve|authorize|permit|allow|grant)\b/gi,"").replace(/\b(?:do(?:es)? not|don’t|don't|doesn't|never) (?:need|require|request)\b/gi,"")
+      .replace(/\bno (?:additional |new )?(?:permission|authorization|approval|funding) (?:is )?(?:required|needed)\b/gi,"");
+    return authority.test(positive)||extraAuthority.test(positive);
+  };
   const uncertainty=/conflicting (?:results|evidence)|unresolved (?:conflict|discrepancy)|results (?:conflict|contradict)|suspected (?:data |target )?leakage|cannot (?:proceed|continue|determine|verify)|insufficient evidence to (?:proceed|continue)|(?:结果|证据)(?:互相)?(?:冲突|矛盾)|无法继续/i;
   // A provider's status can request review, never expand the approved queue.
   function classify(answer) {
     const text=typeof answer==="string"?answer.trim():"";
     if (!text) return human("No usable answer was returned.");
     const statuses=Array.from(text.matchAll(/^[ \t]*Autopilot:[ \t]*(.*)$/gim),m=>m[1].trim().toUpperCase());
-    if (statuses.includes("HUMAN") || authority.test(text))
-      return human("A decision about scope, access or resources is required. Review the answer.");
+    if (asksAuthority(text))
+      return boundary("The agent requested authority outside the current plan. Studio has not granted it.");
+    if (statuses.includes("HUMAN"))
+      return boundary("The agent requested a human decision beyond the current plan. No extra authority was granted.");
     if (statuses.length>1 || (statuses.length && !["READY","REVIEW"].includes(statuses[0])))
       return human("Conflicting or unrecognized research status. Check the saved answer.");
     if (statuses.includes("REVIEW") || uncertainty.test(text))
@@ -68,7 +79,7 @@ const researchSupervisor=(()=>{
         ||typeof obj.reason!=="string"||!obj.reason.trim()||obj.reason.length>600)
       throw Error("Invalid review");
     // Do not let a contradictory label suppress a material objection.
-    const verdict=authority.test(obj.reason)?"human":
+    const verdict=asksAuthority(obj.reason)?"human":
       obj.verdict==="continue" && uncertainty.test(obj.reason)?"challenge":obj.verdict;
     return {role,verdict,reason:obj.reason.trim()};
   }
@@ -90,6 +101,7 @@ const researchSupervisor=(()=>{
       if (source.has(name) || BigInt(n)>BigInt(d) || source.size>=100) return null;
       source.set(name,[n,d]);
     }
+    if (typeof task.answer!=="string") return null;
     const body=task.answer.trim().replace(/\r?\nAutopilot:[ \t]*REVIEW$/i,"");
     for (const line of body.split(/\r?\n/)) {
       if (line.length>160) return null;
@@ -116,13 +128,23 @@ const researchSupervisor=(()=>{
     if (conflict) return human(conflict);
     if (initial.action==="continue" && council===true && science.material(task))
       return decision("council",2,"Review the method, evidence and alternative explanations.");
+    if (initial.action==="continue" && /\b(?:development[ -]only|no held[ -]?out)\b/i.test([task.description,context].join(" ")) &&
+        /\b(?:compare|test|evaluate|validate|measure|run|check)\b[^.!?\n]{0,120}\bheld[ -]?out\b/i.test(task.answer))
+      return decision("continue",1,"Held-out evaluation is outside this development plan. The suggestion grants no permission. Only approved read-only work may continue.");
     return initial;
   }
 
   async function review({task,call,token,deadline,council,context,stopping=()=>false,onStatus=()=>{}}) {
     const initial=route(task,council,context);
     if (initial.action!=="council") return initial;
-    if (council!==true) return human("Review this uncertainty before continuing. Expert Council is off.");
+    if (council!==true) {
+      // An exact table can be checked without another turn. No narrative,
+      // unmatched denominator or mixed answer may bypass scientific review.
+      const check=verifyPercentages(task);
+      if (check) return {...decision("continue",1,
+        "Recalculated all "+check.rows+" percentages from the supplied counts. Source observations remain unverified."),checks:[check]};
+      return human("Review this uncertainty before continuing. Expert Council is off.");
+    }
     const reviews=[];
     const interrupted=()=>stopping()?decision("stop",1,"Expert review stopped. The answer is saved.")
       :expired(deadline)?timeout():null;

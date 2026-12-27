@@ -585,11 +585,26 @@ def autopilot(browser, url, db):
     assert PRIVATE not in resumed["prompt"]
     p.click(".local-strip")
     expect(p.locator(".local-result").last).to_contain_text("Your decision needed")
-    p.get_by_role("button", name="Allow this answer as input").click()
-    expect(p.locator(".pilot-history").first).to_contain_text("Autopilot · Complete")
+    brief = p.locator(".decision-card")
+    expect(brief).to_contain_text("additional resources")
+    expect(brief).to_contain_text("I need your approval to expand the budget.")
+    expect(brief.get_by_role("button", name="Allow this answer as input")).to_have_count(0)
+    brief.get_by_role("button", name="Keep current limits").click()
+    expect(brief).to_contain_text("Limits unchanged")
     prof.reload()
-    expect(p.locator(".local-strip")).to_contain_text("Autopilot · Complete")
     assert not p.evaluate("window.inputs") and not prof.calls_for("delegations")
+    batch = prof.vault["state"]["sessions"][0]["localRuns"][0]
+    expect(p.locator(".local-strip")).to_contain_text("On hold")
+    assert "acknowledged" not in batch["tasks"][1]["review"]
+    assert [(row["actor"],row["action"]) for row in batch["pilot"]["decisions"]][-3:] == [
+        ("Expert Council","continue"), ("Studio","human"), ("You","hold")]
+    p.click(".local-strip")
+    p.get_by_text("Reconsider", exact=True).click()
+    p.get_by_text("Draft an alternative", exact=True).click()
+    expect(p.locator(".task-card")).to_have_count(1)
+    expect(p.get_by_label("Include shared context")).not_to_be_checked()
+    assert not p.evaluate("window.inputs") and not prof.calls_for("delegations")
+    p.click("#close")
     # No provider calls when an interrupted review needs human attention.
     saved = prof.vault["state"]["sessions"][0]["localRuns"][0]
     saved["pilot"]["state"] = "running"
