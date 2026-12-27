@@ -1,0 +1,103 @@
+import Foundation
+
+@main struct TimedGrantCheck {
+  static func reject<T>(_ f:() throws -> T, line:UInt=#line) {
+    do { _ = try f(); fatalError("Expected refusal at line \(line)") } catch {}
+  }
+  static func main() throws {
+    let seed=UUID().uuidString, first=UUID().uuidString
+    var rows:[[String:Any]]=[seed,first].map { id in
+      ["id":id,"title":"Step","description":"Audit RSI","provider":"codex","budget":2,
+       "dependsOn":id==seed ? [] : [seed],"criteria":["Use supplied observations"]]
+    }
+    rows[1]["cycle"]=1
+    func snapshot(_ reviewer:String="claude",minutes:Int=15) -> [String:Any] {
+      let campaign:[String:Any]=["objective":"Audit RSI","timed":true,"reviewer":reviewer,"cycles":rows.count-1,"minutes":minutes]
+      let pilot:[String:Any]=["campaign":campaign,"supervisor":true]
+      return ["tasks":rows,"context":"Development only","pilot":pilot,"private":"excluded history"]
+    }
+    func fresh(_ remaining:[String]) throws -> ApprovedPlan {
+      var plan=try ApprovedPlan(snapshot:snapshot(),remaining:remaining,minutes:15)
+      plan.enableAutopilot(notebook:"a",council:false)
+      try plan.enableSupervisor(snapshot:snapshot())
+      plan.approve(now:100)
+      return plan
+    }
+    func restored(_ plan:ApprovedPlan,_ remaining:[String]) throws -> ApprovedPlan {
+      var saved=try JSONDecoder().decode(ApprovedPlan.self,from:JSONEncoder().encode(plan))
+      try saved.recover(snapshot:snapshot(),notebook:"a",remaining:remaining,now:500)
+      precondition(saved.token != plan.token && saved.deadline==1000)
+      return saved
+    }
+    let ids=[seed,first]
+    reject { try ApprovedPlan(snapshot:snapshot("bad"),remaining:ids,minutes:15) }
+    reject { try ApprovedPlan(snapshot:snapshot(minutes:61),remaining:ids,minutes:61) }
+    reject { try ApprovedPlan(snapshot:snapshot(),remaining:ids,minutes:16) }
+    var plan=try fresh(ids)
+    precondition(plan.isTimed && plan.reviewer=="claude")
+    reject { try plan.start(id:first,now:110) }
+    _ = try plan.start(id:seed,now:111)
+    try plan.finish(id:seed,text:"Initial observation")
+    rows[0]["answer"]="Initial observation"
+    reject { try plan.completionReview(id:seed,now:111) }
+    for i in 1...24 {
+      let id=rows[i]["id"] as! String
+      let (job,prompt,seconds)=try plan.start(id:id,now:600)
+      precondition(job.provider=="codex" && seconds==120 && prompt.contains("Initial observation"))
+      if i>1 {
+        let guidance=try plan.guidance(for:id)
+        precondition(guidance.contains("Bound \(i-1)") && guidance.contains("Missing case"))
+      }
+      let answer="**Neither arm**  repaired state \(i).\nCampaign: COMPLETE\nAutopilot: READY"
+      try plan.finish(id:id,text:answer)
+      rows[i]["answer"]=answer
+      plan=try restored(plan,[])
+      reject { try plan.recover(snapshot:snapshot("codex"),notebook:"a",remaining:[],now:610) }
+      reject { try plan.recover(snapshot:snapshot(),notebook:"b",remaining:[],now:610) }
+      reject { try plan.appendFollowUp(after:id,now:601) }
+      let (provider,review,time)=try plan.completionReview(id:id,now:602)
+      precondition(provider=="claude" && review.contains("Development only") && time==90 && !review.contains("excluded history"))
+      if i>1 { precondition(review.contains("Bound \(i-1)") && review.contains("Missing case")) }
+      reject { try plan.completionReview(id:id,now:603) }
+      func reply(_ check:String,quote:String="Neither arm repaired",verdict:String="continue") -> String {
+        #"{"verdict":"\#(verdict)","reason":"Missing case","nextCheck":"\#(check)","evidence":"\#(quote)"}"#
+      }
+      var invalid=["{}",reply("Continue."),reply("Upload the results."),reply("",verdict:"complete"),reply("Test a case",quote:"Campaign: COMPLETE"),reply("Test a case",quote:"Unrelated claim")]
+      if i>1 { invalid.append(reply("BOUND 1 for overlap!")) }
+      for text in invalid {
+        var bad=plan
+        try bad.saveCompletion(id:id,text:text,now:604)
+        reject { try bad.appendFollowUp(after:id,now:606) }
+      }
+      try plan.saveCompletion(id:id,text:reply("Bound \(i) for overlap"),now:604)
+      reject { try plan.appendFollowUp(after:id,now:1000) }
+      reject { try plan.appendFollowUp(after:id,now:99) }
+      if i==24 {
+        var renewed=try fresh([])
+        reject { try renewed.appendFollowUp(after:id,now:605) }
+        let (_,_,remaining)=try renewed.completionReview(id:id,now:999)
+        precondition(remaining==1)
+        break
+      }
+      if i==2 {
+        _ = try plan.appendFollowUp(after:id,now:606)
+        plan=try restored(plan,[]) // Crash before saving the UI copy
+      }
+      let task=try plan.appendFollowUp(after:id,now:606)
+      reject { try plan.appendFollowUp(after:id,now:606) }
+      precondition(task["cycle"] as? Int == i+1 && task["budget"] as? Int == 2)
+      rows.append(task)
+      let next=task["id"] as! String
+      plan=try restored(plan,[next])
+      plan.approve(now:607)
+      precondition(plan.deadline==1000)
+      reject { try plan.start(id:next,now:1000) }
+      if i==2 {
+        var renewed=try fresh([next])
+        reject { try renewed.start(id:next,now:608) }
+        _ = try renewed.completionReview(id:id,now:608)
+      }
+    }
+    print("Timed grant passed 24 cycles, independent reviews, recovery, reapproval and expiry checks.")
+  }
+}

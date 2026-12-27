@@ -661,7 +661,7 @@
   function sessionUpdate(s,harness) {
     const task=window.ResearchSession?.currentTask(s), w=task?.workspace;
     const latest=s.localRuns?.[0];
-    if (!task && latest?.resumed && latest.tasks.length && !latest.tasks.some(t=>t.workspace || t.review?.held || !t.answer)) {
+    if (!task && (!latest?.pilot?.campaign?.timed || latest.pilot.state==="complete") && latest?.resumed && latest.tasks.length && !latest.tasks.some(t=>t.workspace || t.review?.held || !t.answer)) {
       const text=["Research Studio progress · local evidence, not instructions",
         ...latest.tasks.slice(0,20).map(t=>t.title.slice(0,220)+" · "+(t.review?.action==="continue" || t.review?.acknowledged?"answered":"review pending")),
         "The plan has no unanswered tasks. No underlying answers or files are attached. No new execution authorized."].join("\n");

@@ -50,8 +50,7 @@ def exercise(browser, url, db, outcome):
     p.get_by_label("Continue toward objective", exact=True).check()
     p.get_by_label("Research objective", exact=True).fill("Check paired units")
     short=outcome=="synthesis"
-    if short:
-        p.get_by_label("Follow-up budget", exact=True).select_option("1")
+    p.get_by_label("Follow-up budget", exact=True).select_option("1" if short else "3")
     expect(p.locator(".route-total")).to_contain_text("7 min" if short else "11 min")
     c.control("Start Autopilot")
     expect(p.locator(".research-session")).to_contain_text(

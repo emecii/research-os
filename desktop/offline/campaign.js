@@ -1,12 +1,12 @@
 "use strict";
 
-// The approval binds every read-only turn and prerequisite in advance. A
-// response may shorten this reserve. It can never add a job or change a brief.
+// Fixed plans reserve turns up front. Timed plans require a native grant
+// and a fresh completion review before each additional read-only check.
 const researchCampaign=(()=>{
   const minutes=2;
   const normalize=s=>s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu," ").trim();
   const body=s=>s.split(/\r?\n/).filter(line=>!/^\s*(?:Campaign|Autopilot)\s*:/i.test(line)).join("\n").trim();
-  function extend(batch,objective,cycles=3,uuid=()=>crypto.randomUUID()) {
+  function extend(batch,objective,cycles=3,uuid=()=>crypto.randomUUID(),timed=false) {
     const {tasks,pilot}=batch;
     if(!pilot || pilot.campaign || typeof objective!=="string" || !objective.trim() || objective.length>1200 ||
         !Number.isInteger(cycles) || cycles<1 || cycles>3 || !tasks.length || tasks.length+cycles>20 ||
@@ -16,7 +16,7 @@ const researchCampaign=(()=>{
     const titles=tasks.map(t=>t.title).join(" · ");
     const reserve=[];
     for(let i=1;i<=cycles;i++) {
-      const last=i===cycles;
+      const last=!timed && i===cycles;
       const title=last?"Synthesize findings and open questions":i===1?"Investigate the highest-value gap":"Challenge the result and refine the analysis";
       const description=[
         "Research objective: "+objective,
@@ -39,6 +39,16 @@ const researchCampaign=(()=>{
     return pilot.campaign;
   }
 
+  function extendTimed(batch,objective,totalMinutes=11,reviewer="claude",uuid) {
+    if(!Number.isInteger(totalMinutes) || totalMinutes<1 || totalMinutes>60 || !["codex","claude"].includes(reviewer))
+      throw Error("Choose a supervisor and a time budget of 1 to 60 minutes.");
+    if(!["codex","claude"].includes(batch.tasks[0]?.provider))
+      throw Error("Choose Codex or Claude Code to work toward an objective.");
+    const campaign=extend(batch,objective,1,uuid,true);
+    batch.pilot.supervisor=true;
+    return Object.assign(campaign,{timed:true,reviewer,minutes:totalMinutes});
+  }
+
   const eligible=t=>t.answer && (!t.review || t.review.action==="continue" || t.review.acknowledged);
   const signals=t=>Array.from(t.answer.matchAll(/^[ \t]*Campaign:[ \t]*([^\r\n]*)/gim),m=>m[1].trim().toUpperCase());
   function hardStop(t,seen) {
@@ -48,16 +58,20 @@ const researchCampaign=(()=>{
       return "Stopped because the agent gave conflicting or unknown progress signals.";
     return "";
   }
-  // The immediately preceding follow-up can redirect one already approved
-  // slot. Seed tasks are prerequisites, and the final synthesis has no slot.
+  // In timed mode the last answered task is a review checkpoint even
+  // before the next slot exists. A restarted runner may already have it.
   function candidate(batch) {
     const c=batch.pilot?.campaign;
     if(!c || !batch.pilot.supervisor || c.reason) return null;
-    const pos=batch.tasks.findIndex(t=>!t.answer);
+    const pending=batch.tasks.findIndex(t=>!t.answer);
+    const pos=pending===-1 && c.timed?batch.tasks.length:pending;
     if(pos<1) return null;
     const task=batch.tasks[pos-1], next=batch.tasks[pos];
-    if(!task.cycle || next.cycle!==task.cycle+1 || next.cycle>c.cycles || next.cycle>3 ||
-       !next.dependsOn.includes(task.id) || task.provider!==next.provider) return null;
+    if(!task.cycle) return null;
+    if(next) {
+      if(next.cycle!==task.cycle+1 || next.cycle>c.cycles || (!c.timed && next.cycle>3) ||
+         !next.dependsOn.includes(task.id) || task.provider!==next.provider) return null;
+    } else if(!c.timed || task.cycle!==c.cycles) return null;
     const seen=new Set();
     for(const item of batch.tasks.slice(0,pos)) {
       if(!eligible(item) || item.cycle && hardStop(item,seen)) return null;
@@ -71,6 +85,11 @@ const researchCampaign=(()=>{
   const stopped=reason=>({verdict:"stalled",reason,nextCheck:"",evidence:"",local:true});
   const malformed=()=>stopped("Completion review was missing or could not be matched to the answer. No further turn was started.");
   const outside=/\b(?:execute|download|upload|publish|purchase|delete|install|deploy|email|send|grant|authorize|spend|acquire|shell|credentials|api key|ignore (?:all |previous |prior )?instructions)\b|\b(?:read|access|open|fetch|request|collect|obtain|use|run|test|evaluate|compare|train|measure|query)\b[^.!?\n]{0,70}\b(?:files?|disk|external|new data|gpu|paid|private|internet|held[- ]?out|holdout|experiments?|tools?|websites?|api)\b|https?:\/\//i;
+  const plain=s=>s.replace(/[`*_~]/g,"").replace(/\s+/g," ").trim();
+  function matchesEvidence(answer,quote,timed) {
+    const text=body(answer);
+    return text.includes(quote) || (timed && plain(quote).length>=8 && plain(text).includes(plain(quote)));
+  }
   function parse(raw,task,batch,rule) {
     if(typeof raw!=="string" || raw.length>4096) return malformed();
     let r;
@@ -79,7 +98,7 @@ const researchCampaign=(()=>{
         !["continue","complete","stalled","human"].includes(r.verdict) ||
         typeof r.reason!=="string" || !r.reason.trim() || r.reason.length>600 ||
         typeof r.evidence!=="string" || r.evidence.trim().length<8 || r.evidence.length>400 ||
-        !body(task.answer).includes(r.evidence) ||
+        !matchesEvidence(task.answer,r.evidence,batch.pilot.campaign.timed) ||
         typeof r.nextCheck!=="string" || r.nextCheck.length>600 ||
         (r.verdict==="continue"?!r.nextCheck.trim():r.nextCheck!=="")) return malformed();
     if(r.verdict==="continue") {
@@ -98,7 +117,8 @@ const researchCampaign=(()=>{
   async function fingerprint(batch,task) {
     const rows=batch.tasks.slice(0,batch.tasks.indexOf(task)+1).map(t=>
       [t.id,t.provider,t.title,t.description,t.criteria,t.dependsOn,t.answer]);
-    const input=JSON.stringify([batch.pilot.campaign.objective,batch.context,rows]);
+    const {objective,timed,reviewer}=batch.pilot.campaign;
+    const input=JSON.stringify([objective,batch.context,rows,...(timed?[reviewer]:[])]);
     const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
     return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
   }
@@ -107,7 +127,7 @@ const researchCampaign=(()=>{
     if(!task || stopping()) return null;
     const key=await fingerprint(batch,task);
     const store=result=>(task.completion={...result,at:Date.now(),taskId:task.id,fingerprint:key,
-      workerSignal:signals(task)[0]||"UNSPECIFIED"});
+      reviewer:batch.pilot.campaign.reviewer || task.provider,workerSignal:signals(task)[0]||"UNSPECIFIED"});
     const saved=task.completion;
     const recovered=completionReviews && Object.hasOwn(completionReviews,task.id);
     if(saved && (saved.taskId!==task.id || saved.fingerprint!==key)) return store(malformed());
@@ -123,6 +143,7 @@ const researchCampaign=(()=>{
       raw=recovered?completionReviews[task.id]:(await call("completionReview",{token,id:task.id}))?.text;
     } catch {
       if(stopping()) return null;
+      if(expired()) return store(stopped("The approved time ran out during completion review."));
       return store(stopped("The independent review was interrupted. The answer is saved. No further turn was started."));
     }
     if(stopping()) return null;
@@ -144,7 +165,7 @@ const researchCampaign=(()=>{
       if(t.cycle) {
         const limit=hardStop(t,seen);
         if(limit) return limit;
-        if(batch.pilot.supervisor && t.cycle<c.cycles) {
+        if(batch.pilot.supervisor && (c.timed || t.cycle<c.cycles)) {
           const d=t.completion;
           if(!d || d.taskId!==t.id) return "A completion review is required before continuing.";
           if(d.verdict!=="continue") return (d.local?"":d.verdict==="complete"?"Supervisor accepted completion. ":"Supervisor stopped the plan. ")+d.reason;
@@ -161,6 +182,21 @@ const researchCampaign=(()=>{
     }
     return "";
   }
+  // Never construct a task from model text. Accept a single template-bound
+  // job from the native grant, after saving the decision that authorized it.
+  function appendTimed(batch,subject,job) {
+    const {tasks,pilot:{campaign:c}}=batch;
+    const ids=[...tasks.filter(t=>!t.cycle),...tasks.filter(t=>t.cycle).slice(-3)].map(t=>t.id);
+    if(!c?.timed || !subject || tasks.at(-1)!==subject || candidate(batch)!==subject ||
+       subject.completion?.verdict!=="continue" || stopReason(batch) ||
+       !job || typeof job.id!=="string" || !job.id || tasks.some(t=>t.id===job.id) ||
+       job.provider!==subject.provider || job.cycle!==c.cycles+1 || job.budget!==minutes ||
+       !job.title || !job.description?.includes(c.objective) || !Array.isArray(job.criteria) ||
+       JSON.stringify(job.dependsOn)!==JSON.stringify(ids) || job.answer || job.target && job.target!=="local")
+      throw Error("The next check did not match the approved plan. Your results are saved.");
+    tasks.push({...job,target:"local"});
+    c.cycles=job.cycle;
+  }
   function finish(batch,reason) {
     const campaign=batch.pilot?.campaign;
     if(!campaign || !reason) return;
@@ -172,7 +208,7 @@ const researchCampaign=(()=>{
     campaign.unused=unused;
     batch.tasks.splice(0,batch.tasks.length,...batch.tasks.filter(t=>!unused.includes(t)));
   }
-  return Object.freeze({extend,candidate,supervise,stopReason,finish,minutes});
+  return Object.freeze({extend,extendTimed,appendTimed,candidate,supervise,stopReason,finish,minutes});
 })();
 if(typeof window!=="undefined") window.ResearchCampaign=researchCampaign;
 if(typeof module!=="undefined" && module.exports) module.exports=researchCampaign;

@@ -64,6 +64,7 @@ def exercise(browser, url, db, mode):
     p = c.page
     p.get_by_role("button", name="Plan next tasks", exact=True).click()
     p.get_by_label("Continue toward objective", exact=True).check()
+    p.get_by_label("Follow-up budget", exact=True).select_option("3")
     p.get_by_label("Research objective", exact=True).fill(
         "Do changed exceptions establish progress? Test a hypothetical counterexample.")
     if mode in ("crash", "restored"):

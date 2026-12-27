@@ -37,7 +37,9 @@ window.StudioActivity=(()=>{
       const row=element("div");
       const date=new Date(event.at), time=element("time",date.toTimeString().slice(0,8));
       time.dateTime=date.toISOString();
-      const name=(batch.tasks.length>1?"#"+task.number+" ":"")+task.provider;
+      const reviewing=["supervising","supervised","reviewStopped"].includes(event.code);
+      const provider=reviewing && label[batch.pilot?.campaign?.reviewer] || task.provider;
+      const name=(batch.tasks.length>1?"#"+task.number+" ":"")+provider;
       row.append(time,element("span",name),element("span",message));
       log.append(row);
       while (log.childElementCount>limit) log.firstChild.remove();
@@ -52,7 +54,12 @@ window.StudioActivity=(()=>{
       node.classList.toggle("runner-quiet",elapsed>=30);
     }
     function push(task,code) {
-      if (!live || !tasks.has(task?.id) || !describe(code)) return;
+      if (!live || !task || !describe(code)) return;
+      if (!tasks.has(task.id)) {
+        const index=batch.tasks.indexOf(task);
+        if (index<0) return;
+        tasks.set(task.id,{provider:label[task.provider]||"Agent",number:index+1});
+      }
       last=Date.now();
       tick(task,last);
       const events=batch.activity ||= [];

@@ -569,7 +569,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }
           guard approved == nil, !turn.running,
                 let notebook = body["notebook"] as? String,
-                let remaining = body["remaining"] as? [String], let first = remaining.first,
+                let remaining = body["remaining"] as? [String], let first = remaining.first ?? (body["anchor"] as? String),
                 let minutes = body["minutes"] as? Int,
                 let library = state as? [String:Any], let rows = library["sessions"] as? [[String:Any]],
                 let row = rows.first(where:{ $0["id"] as? String == notebook }),
@@ -602,13 +602,36 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           let scope = autopilot
             ? "Up to \(count) read-only tasks with one retry each.\(reviews)\(oversight) All calls share \(minutes) minutes total, including sleep. If interrupted, Studio can retry incomplete work when reopened before expiry. Closing the window keeps work running while awake. Pause to revoke."
             : "Up to \(count) read-only turns in sequence, \(minutes) min total. No automatic retries. Stopping or quitting ends approval."
-          let summary = scope+"\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts."
+          guard !remaining.isEmpty || grant.isTimed else { throw StudioFailure("No pending work.") }
+          var summary = scope+"\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts."
+          if let reviewer=grant.reviewer {
+            guard Tools.paths(reviewer).first != nil,
+                  let worker=(batch["tasks"] as? [[String:Any]])?.first?["provider"] as? String,
+                  ["codex","claude"].contains(worker), Tools.paths(worker).first != nil
+            else { throw StudioFailure("Install the selected worker and reviewer before starting.") }
+            let agent=worker=="claude" ? "Claude Code" : "Codex"
+            let judge=reviewer=="claude" ? "Claude Code" : "Codex"
+            summary="""
+            \(agent) will work for up to \(minutes) minutes total, including reviews and sleep. \(judge) will independently check progress and may direct additional read-only turns until the objective is met or progress stalls.\(reviews)
+
+            Both receive the objective, shared context and relevant answers. Provider usage applies with no fixed turn, token or cost cap. No new experiments or lab posts.
+
+            Studio can retry interrupted work before the deadline when reopened. Pause to revoke.
+            """
+          }
           guard confirm(autopilot ? "Start Autopilot on this Mac?" : "Approve this local plan?",summary,"Approve and run")
             else { throw StudioFailure("Plan paused. Completed answers are saved.") }
           grant.approve(now:Date().timeIntervalSince1970)
           if autopilot || savedGrant != nil { try persist(autopilot ? grant : nil) }
           approved = grant
           reply(planReply(grant),nil)
+        case "appendFollowUp":
+          guard let token=body["token"] as? String, var grant=approved, grant.token==token,
+                let id=body["id"] as? String, !turn.running else { throw StudioFailure("Follow-up unavailable.") }
+          let task=try grant.appendFollowUp(after:id,now:Date().timeIntervalSince1970)
+          try persist(grant)
+          approved=grant
+          reply(["task":task],nil)
         case "completionReview":
           guard let token=body["token"] as? String, var grant=approved, grant.token==token,
                 let id=body["id"] as? String, !turn.running else { throw StudioFailure("Supervisor unavailable.") }
@@ -617,7 +640,13 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           try persist(grant)
           approved=grant
           let result=try await isolated(prompt,provider,executable,seconds)
-          guard approved?.token==token,let text=result["text"] as? String else {throw StudioFailure("Review stopped.")}
+          guard approved?.token==token,let raw=result["text"] as? String else {throw StudioFailure("Review stopped.")}
+          var text=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+          let lines=text.components(separatedBy:"\n")
+          if lines.count>=3, ["```json","```"].contains(lines[0].lowercased().trimmingCharacters(in:.whitespacesAndNewlines)),
+             lines.last=="```" {
+            text=lines.dropFirst().dropLast().joined(separator:"\n")
+          }
           try grant.saveCompletion(id:id,text:text,now:Date().timeIntervalSince1970)
           try persist(grant)
           approved=grant

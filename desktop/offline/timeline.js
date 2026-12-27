@@ -13,7 +13,7 @@ window.ResearchTimeline=(()=>{
     const card=element("section","","supervisor-review");
     const status=({continue:d.workerSignal==="COMPLETE"?"Completion challenged":"Follow-up justified",
       complete:"Completion accepted",human:"Your decision needed",stalled:"Stopped"})[d.verdict];
-    card.append(element("small",d.local?"Studio · Local safeguard":"Independent supervisor · Same provider"),
+    card.append(element("small",d.local?"Studio · Local safeguard":"Independent supervisor · "+(d.reviewer==="claude"?"Claude Code":d.reviewer==="codex"?"Codex":"Same provider")),
       element("strong",status),element("p",d.reason));
     if(d.evidence) card.append(element("blockquote",d.evidence));
     if(d.nextCheck) card.append(element("small","Next check"),element("p",d.nextCheck));

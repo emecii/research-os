@@ -294,10 +294,15 @@ function studioRoundtrip(ui) {
     }
     const auto=toggle("Autopilot","Retry interrupted local tasks once and resume when Studio reopens. Your Mac must be awake to work. The deadline keeps running during sleep.");
     const council=toggle("Expert Council","Check research claims and uncertainties in up to three separate turns with the same provider. Method, evidence and counterexamples share the plan’s time limit.");
-    const continuous=toggle("Continue toward objective","After the selected tasks, let the same local agent investigate gaps, challenge the findings and synthesize an answer. Read-only, using only the selected tasks and included context.");
+    const continuous=toggle("Continue toward objective","Keep investigating gaps after the selected tasks. A separate reviewer checks whether the objective is met.");
     const campaignBox=element("div","","campaign-settings");
     const objective=input(campaignBox,"Research objective","",1200,2);
-    const cycles=select(campaignBox,"Follow-up budget",[[3,"Up to 3 turns · 6 min"],[2,"Up to 2 turns · 4 min"],[1,"Synthesis only · 2 min"]],"3");
+    const cycles=select(campaignBox,"Follow-up budget",[["timed","Until objective or deadline"],[3,"Up to 3 turns · 6 min"],[2,"Up to 2 turns · 4 min"],[1,"Synthesis only · 2 min"]],"timed");
+    let worker=defaultAgent;
+    const reviewer=select(campaignBox,"Completion reviewer",[["codex","Codex"],["claude","Claude Code"]],worker);
+    const duration=input(campaignBox,"Time budget (minutes)","11",2);
+    duration.type="number"; duration.min="1"; duration.max="60";
+    duration.oninput=reviewer.onchange=totals;
     const boundaries=element("small","Stops early for repeated answers, stalled analysis or a reported conclusion. New experiments, disclosures and spending require separate approval. Provider usage applies.");
     campaignBox.append(boundaries);
     let customObjective=false;
@@ -310,7 +315,7 @@ function studioRoundtrip(ui) {
     $("fields").append(contextRow,options,campaignBox,hint);
     const shared=field("Shared context",history?history.text:text(s.snapshots?.[s.provider]?.text || s.checkpoint?.text || "",64000),true,64000);
     if (history) {
-      background.append(element("small","Only the text below goes to local "+label[defaultAgent]+" tasks. The optional planner sees the brief only. Switching destination excludes this memory."));
+      background.append(element("small","Only the text below goes to local "+label[defaultAgent]+" tasks and your selected reviewer. The optional planner sees the brief only. Switching destination excludes this memory."));
       explain("Project memory · "+history.included+" prior answers · "+history.receipts+" receipt checks · "+history.omitted+" entries omitted. Open Shared context to review or edit before running.");
     }
     background.append(shared.parentElement);
@@ -541,14 +546,21 @@ function studioRoundtrip(ui) {
       const maxCycles=Math.min(3,20-local.length);
       for (const o of cycles.options) o.disabled=Number(o.value)>maxCycles;
       if (available && Number(cycles.value)>maxCycles) cycles.value=String(maxCycles);
-      boundaries.textContent=(Number(cycles.value)>1?
+      if (available && worker!==local[0].agent.value) reviewer.value=worker=local[0].agent.value;
+      cycles.options[0].disabled=!["codex","claude"].includes(worker);
+      if (cycles.value==="timed" && cycles.options[0].disabled) cycles.value=String(maxCycles);
+      const timed=continuous.checked && cycles.value==="timed";
+      reviewer.parentElement.hidden=duration.parentElement.hidden=!timed;
+      boundaries.textContent=timed?
+        label[worker]+" works until "+label[reviewer.value]+" accepts the result, progress stalls, a decision is needed or time expires. Both receive the objective, included context and relevant answers. All turns share one deadline. Provider usage applies without a turn or token cap.":
+        (Number(cycles.value)>1?
         "Independent supervisor · Up to "+(Number(cycles.value)-1)+" fresh reviews with this provider can challenge completion and guide the next check within the same time limit. ":
         "Synthesis only. No independent completion review. ")+
         "No new experiments, data or spending. Provider usage applies.";
       if (!customObjective) objective.value=followUp?
         "Resolve the highest-priority open question using the saved evidence. Explain the strongest supported conclusion and what remains uncertain.":
         local.map(f=>f.read().title).join(" · ").slice(0,1200);
-      const minutes=local.reduce((n,f)=>n+Number(f.budget.value),0)+(continuous.checked?Number(cycles.value)*ResearchCampaign.minutes:0);
+      const minutes=timed?Number(duration.value):local.reduce((n,f)=>n+Number(f.budget.value),0)+(continuous.checked?Number(cycles.value)*ResearchCampaign.minutes:0);
       summary.textContent=[local.length && minutes+" min on Mac",lab && lab+" for lab"].filter(Boolean).join(" · ");
       hint.textContent=[
         lab && "The lab receives posted briefs, criteria and any included context.",
@@ -627,11 +639,13 @@ function studioRoundtrip(ui) {
       if (auto.checked) {
         batch.pilot={state:"draft",council:council.checked,events:[]};
         if (continuous.checked) {
-          batch.pilot.supervisor=Number(cycles.value)>1;
-          const campaign=ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
+          const timed=cycles.value==="timed";
+          if (timed && (!duration.value || !duration.checkValidity())) throw Error("Choose a whole number of minutes from 1 to 60.");
+          batch.pilot.supervisor=timed || Number(cycles.value)>1;
+          const campaign=timed?ResearchCampaign.extendTimed(batch,objective.value,Number(duration.value),reviewer.value,uuid):ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
           if (rule && batch.tasks.some(t=>Decisions.assess(rule,t).action!=="none"))
             throw Error("The objective conflicts with your saved comparison. Update the objective or Research decisions.");
-          batch.pilot.events.push({at:Date.now(),message:"Objective · "+campaign.objective+" · Up to "+campaign.cycles+" read-only follow-ups."});
+          batch.pilot.events.push({at:Date.now(),message:"Objective · "+campaign.objective+(timed?" · "+duration.value+" min total · Reviewed by "+label[reviewer.value]:" · Up to "+campaign.cycles+" read-only follow-ups.")});
         }
         if (rule) batch.pilot.events.push({at:Date.now(),message:"Checked against "+rule.arms.join(" vs ")+" only · "+rule.source});
       }
@@ -745,6 +759,7 @@ function studioRoundtrip(ui) {
   const unresolved=t=>t.review && t.review.action!=="continue" && !t.review.acknowledged;
   const needsDecision=t=>unresolved(t) && t.review.action!=="pending";
   const heldOnly=tasks=>tasks.some(needsDecision) && tasks.every(t=>!unresolved(t) || t.review.held);
+  const awaitingReview=({pilot,tasks})=>pilot?.campaign?.timed && pilot.state==="paused" && !pilot.campaign.reason && tasks.every(t=>t.answer && !unresolved(t));
   const displayState=batch=>batch.pilot.state==="review" && heldOnly(batch.tasks)?"On hold":pilotStatus[batch.pilot.state];
   function decisionCard(s,batch,t,liveUpdate) {
     const {tasks,pilot}=batch;
@@ -931,7 +946,8 @@ function studioRoundtrip(ui) {
       const pilot=batch.pilot;
       if (pilot?.state!=="running") continue;
       batch.tasks.forEach(t=>reconcileReview(t,batch,s));
-      if (nextReady(batch.tasks,true)) {
+      if (nextReady(batch.tasks,true) || (pilot.campaign?.timed && !pilot.campaign.reason &&
+          batch.tasks.every(t=>t.answer && !unresolved(t)))) {
         await runLocal(s,batch,0,true);
       } else {
         delete pilot.activeTaskId;
@@ -946,6 +962,8 @@ function studioRoundtrip(ui) {
     if (running || busy()) throw Error("Finish the active run first.");
     let stopping=false, task, started, last, phase="Saving your plan", failure;
     const tasks=batch.tasks, pilot=batch.pilot;
+    const timed=pilot?.campaign?.timed===true;
+    const reviewer=timed?label[pilot.campaign.reviewer]:"Independent supervisor";
     const decisionLog=element("small","","pilot-log");
     const record=message=>{
       if (!pilot) return;
@@ -955,7 +973,7 @@ function studioRoundtrip(ui) {
     const done=()=>tasks.filter(t=>t.answer).length;
     const pending=tasks.filter(t=>!t.answer);
     const rule=Decisions.scope(s);
-    if (rule && pending.length) {
+    if (rule && (pending.length || timed)) {
       const conflicts=tasks.filter(t=>Decisions.assess(rule,t).action!=="none");
       if (conflicts.length || Decisions.assess(rule,batch.context).action!=="none") {
         if (pilot) {
@@ -968,7 +986,7 @@ function studioRoundtrip(ui) {
         return editScope(s);
       }
     }
-    const minutes=pending.reduce((sum,t)=>sum+t.budget,0);
+    const minutes=timed?pilot.campaign.minutes:pending.reduce((sum,t)=>sum+t.budget,0);
     let token,deadline,campaignStop;
     const allowance=element("small");
     const panel=element("div","","run-panel");
@@ -982,14 +1000,15 @@ function studioRoundtrip(ui) {
     const decisions=element("div","","decision-list");
     decisions.setAttribute("aria-live","polite");
     const queue=element("div","","run-queue");
-    const rows=tasks.map((t,i)=>{
+    const addRow=(t,i)=>{
       const row=element("details"), summary=element("summary");
       const number=element("span",String(i+1)), state=element("small");
       summary.append(number,element("span",t.title),state);
       row.append(summary,element("p",t.description));
       queue.append(row);
       return {row,state};
-    });
+    };
+    const rows=tasks.map(addRow);
     const stop=button(pilot?"Pause Autopilot":"Stop run",async()=>{
       stopping=true;stop.disabled=true;
       phase="Stopping…";tick();
@@ -1020,7 +1039,7 @@ function studioRoundtrip(ui) {
       const now=Date.now();
       const time=started?clock(now-started)+" elapsed · "+clock(task.budget*60000)+" limit":"";
       elapsed.textContent=time;
-      allowance.textContent=deadline?"Plan budget · "+clock(deadline-now)+" left of "+(pilot?.minutes||minutes)+" min":"Up to "+minutes+" minutes for "+pending.length+" remaining tasks";
+      allowance.textContent=deadline?"Plan budget · "+clock(deadline-now)+" left of "+(pilot?.minutes||minutes)+" min":timed?"Up to "+minutes+" minutes · "+reviewer+" supervises each follow-up":"Up to "+minutes+" minutes for "+pending.length+" remaining tasks";
       status.textContent=(task?label[task.provider]+" · ":"")+phase;
       const quiet=last?Math.max(0,now-last):0;
       stream.tick(task,now);
@@ -1075,6 +1094,7 @@ function studioRoundtrip(ui) {
       phase=recovering?"Checking saved approval":"Waiting for plan approval";
       tick();
       const grant=await call("approvePlan",{notebook:s.id,remaining:pending.map(t=>t.id),minutes,
+        ...(timed && !pending.length?{anchor:tasks[0].id}:{}),
         ...(pilot?{autopilot:true,council:pilot.council,supervisor:pilot.supervisor===true,recover:recovering}:{})});
       if (!grant?.token) throw Error("No plan approval received.");
       token=grant.token;
@@ -1102,7 +1122,8 @@ function studioRoundtrip(ui) {
       }
       while (!stopping) {
         task=nextReady(tasks,true);
-        if (task?.cycle && pilot?.supervisor) {
+        const checkpoint=timed && !task && done()===tasks.length && !tasks.some(unresolved);
+        if ((task?.cycle || checkpoint) && pilot?.supervisor) {
           const subject=ResearchCampaign.candidate(batch);
           if(subject) {
             const previous=subject.completion;
@@ -1110,7 +1131,7 @@ function studioRoundtrip(ui) {
             // grant can reuse only the decision the native runner saved.
             if(!recovering && previous?.verdict==="continue" && !grant.completionReviews?.[subject.id])
               delete subject.completion;
-            phase="Checking whether the objective is met";
+            phase=(timed?reviewer+" · ":"")+"Checking whether the objective is met";
             started=last=null;
             tick();
             const decision=await ResearchCampaign.supervise(batch,{
@@ -1127,7 +1148,7 @@ function studioRoundtrip(ui) {
             if(stopping) break;
             if(decision && decision!==previous) {
               stream.push(subject,decision.local?"reviewStopped":"supervised");
-              const actor=decision.local?"Studio":"Independent supervisor";
+              const actor=decision.local?"Studio":reviewer;
               (pilot.decisions ||= []).push({taskId:subject.id,title:subject.title,actor,at:decision.at,
                 action:decision.verdict,level:decision.verdict==="human"?3:2,reason:decision.reason});
               if(decision.verdict==="human") {
@@ -1144,7 +1165,24 @@ function studioRoundtrip(ui) {
             }
           }
         }
-        if (task?.cycle && (campaignStop=ResearchCampaign.stopReason(batch))) break;
+        if ((task?.cycle || checkpoint) && (campaignStop=ResearchCampaign.stopReason(batch))) break;
+        if (checkpoint) {
+          const subject=ResearchCampaign.candidate(batch);
+          if (!subject || subject.completion?.verdict!=="continue") throw Error("A saved completion review is required before continuing.");
+          const expired="Approved time used up. The next check is saved.";
+          if (Date.now()>=deadline) { campaignStop=expired; break; }
+          phase="Preparing next check";
+          tick();
+          const result=await call("appendFollowUp",{token,id:subject.id});
+          if (stopping) break;
+          if (Date.now()>=deadline) { campaignStop=expired; break; }
+          ResearchCampaign.appendTimed(batch,subject,result?.task);
+          task=nextReady(tasks,true);
+          if (!task) throw Error("The added check is missing a prerequisite.");
+          rows.push(addRow(task,tasks.length-1));
+          meter.max=tasks.length;
+          record(reviewer+" · Next check · "+subject.completion.nextCheck);
+        }
         if (!task) {
           const stalled=tasks.filter(t=>!t.answer && t.interruption);
           if (stalled.length) {
@@ -1229,7 +1267,7 @@ function studioRoundtrip(ui) {
           ResearchCampaign.finish(batch,reason);
           record(reason+(pilot.campaign.skipped.length?" "+pilot.campaign.skipped.length+" unused follow-ups released.":""));
         }
-        pilot.state=tasks.some(unresolved)?"review":done()===tasks.length?"complete":"paused";
+        pilot.state=tasks.some(unresolved)?"review":timed && (stopping || failure)?"paused":done()===tasks.length?"complete":"paused";
         if (failure && !stopping) record(String(failure.message||failure).slice(0,512));
         if (stopping) record("Paused by you. Remaining tasks need a new approval.");
         await changed(s);
@@ -1307,8 +1345,8 @@ function studioRoundtrip(ui) {
       }
       const pending=batch.tasks.filter(t=>!t.answer);
       const held=batch.tasks.some(unresolved);
-      if (pending.length && (!held || pilot && nextReady(batch.tasks))) group.prepend(line(
-        element("strong",pending.length+" remaining · "+pending.reduce((n,t)=>n+t.budget,0)+" min max"),
+      if (awaitingReview(batch) || pending.length && (!held || pilot && nextReady(batch.tasks))) group.prepend(line(
+        element("strong",pilot?.campaign?.timed?"Continue toward objective · "+pilot.campaign.minutes+" min max":pending.length+" remaining · "+pending.reduce((n,t)=>n+t.budget,0)+" min max"),
         button(held?"Resume independent work":pilot?"Resume Autopilot":"Run remaining tasks",()=>runLocal(s,batch),"primary")));
       $("fields").append(group);
     }
@@ -1615,7 +1653,7 @@ function studioRoundtrip(ui) {
     const description=element("small","","session-next");
     description.setAttribute("role","status");
     const connected=w?.integrity?.valid;
-    const finished=!issues.length && tasks.length>0 && !pending.length && !tasks.some(unresolved);
+    const finished=!awaitingReview(batch) && !issues.length && tasks.length>0 && !pending.length && !tasks.some(unresolved);
     if (w) {
       const state=w.unavailable?"Workspace unavailable":connected?"Workspace connected":"Isolated draft ready";
       const next=w.unavailable?"Check the saved files in Local tasks.":connected?
@@ -1644,7 +1682,7 @@ function studioRoundtrip(ui) {
       description.textContent=onHold?"You put this work on hold. Its answer stays excluded.":
         issues.length?DecisionBriefs.describe(activeTask).question:
         ready?.interruption?ready.interruption.reason:ready?"Next task ready. Review the remaining budget before starting.":
-        pending.length?"Review the missing prerequisites in Local tasks.":pilot?.campaign?.reason||"Plan finished. Review the results or continue the conversation.";
+        awaitingReview(batch)?"Resume to finish the independent review.":pending.length?"Review the missing prerequisites in Local tasks.":pilot?.campaign?.reason||"Plan finished. Review the results or continue the conversation.";
       body.append(title,description);
     }
     const actionLabel=connected?(issues.length?"Review draft":"Prepare next task"):
@@ -1665,7 +1703,7 @@ function studioRoundtrip(ui) {
       }
       if (!tasks.some(unresolved) && tasks.length && !tasks.some(workspaceBlocker)) {
         batch.resumed=true;
-        if (nextReady(tasks)) return runLocal(s,batch);
+        if (awaitingReview(batch) || nextReady(tasks)) return runLocal(s,batch);
         if (tasks.every(t=>t.answer)) {
           if (!await changed(s)) throw Error("Save this notebook before continuing.");
           draw(false);
