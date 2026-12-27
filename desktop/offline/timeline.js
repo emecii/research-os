@@ -8,6 +8,17 @@ window.ResearchTimeline=(()=>{
     const line=String(text||"").replace(/^(?:Campaign|Autopilot):.*$/gim,"").replace(/^#+\s*/gm,"").replace(/[*_`]/g,"").replace(/\s+/g," ").trim();
     return line.length>n?line.slice(0,n).trimEnd()+"…":line;
   };
+  function reviewCard(t,element) {
+    const d=t.completion;
+    const card=element("section","","supervisor-review");
+    const status=({continue:d.workerSignal==="COMPLETE"?"Completion challenged":"Follow-up justified",
+      complete:"Completion accepted",human:"Your decision needed",stalled:"Stopped"})[d.verdict];
+    card.append(element("small",d.local?"Studio · Local safeguard":"Independent supervisor · Same provider"),
+      element("strong",status),element("p",d.reason));
+    if(d.evidence) card.append(element("blockquote",d.evidence));
+    if(d.nextCheck) card.append(element("small","Next check"),element("p",d.nextCheck));
+    return card;
+  }
   function show(s,ui,local) {
     const {sheet,element,button,controls,$,label}=ui;
     sheet("Research timeline");
@@ -46,7 +57,7 @@ window.ResearchTimeline=(()=>{
         for(const d of ledger) {
           const item=element("article");
           item.append(element("small",[time(d.at),d.actor,d.title].filter(Boolean).join(" · ")),
-            element("strong",({continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
+            element("strong",({continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",complete:"Completion accepted",stalled:"No further check",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
           list.append(item);
         }
         host.append(list);
@@ -70,6 +81,7 @@ window.ResearchTimeline=(()=>{
         if(waiting.length) row.append(caption("Needs",waiting.map(x=>x?.title||"Missing prerequisite").join(", ")));
         if(t.interruption) row.append(caption("Paused",t.interruption.reason));
         if(outcome?.detail) row.append(caption("Review",outcome.detail));
+        if(t.completion) row.append(reviewCard(t,element));
         const more=fold(t.answer?"Brief and full answer":"Why this step");
         more.append(caption("Brief",t.description));
         if(t.criteria?.length) more.append(caption("Success",t.criteria.join(" · ")));
@@ -92,5 +104,5 @@ window.ResearchTimeline=(()=>{
     }
     controls(button("Open local tasks",local));
   }
-  return Object.freeze({show});
+  return Object.freeze({show,reviewCard});
 })();

@@ -541,6 +541,10 @@ function studioRoundtrip(ui) {
       const maxCycles=Math.min(3,20-local.length);
       for (const o of cycles.options) o.disabled=Number(o.value)>maxCycles;
       if (available && Number(cycles.value)>maxCycles) cycles.value=String(maxCycles);
+      boundaries.textContent=(Number(cycles.value)>1?
+        "Independent supervisor · Up to "+(Number(cycles.value)-1)+" fresh reviews with this provider can challenge completion and guide the next check within the same time limit. ":
+        "Synthesis only. No independent completion review. ")+
+        "No new experiments, data or spending. Provider usage applies.";
       if (!customObjective) objective.value=followUp?
         "Resolve the highest-priority open question using the saved evidence. Explain the strongest supported conclusion and what remains uncertain.":
         local.map(f=>f.read().title).join(" · ").slice(0,1200);
@@ -623,6 +627,7 @@ function studioRoundtrip(ui) {
       if (auto.checked) {
         batch.pilot={state:"draft",council:council.checked,events:[]};
         if (continuous.checked) {
+          batch.pilot.supervisor=Number(cycles.value)>1;
           const campaign=ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
           if (rule && batch.tasks.some(t=>Decisions.assess(rule,t).action!=="none"))
             throw Error("The objective conflicts with your saved comparison. Update the objective or Research decisions.");
@@ -1070,7 +1075,7 @@ function studioRoundtrip(ui) {
       phase=recovering?"Checking saved approval":"Waiting for plan approval";
       tick();
       const grant=await call("approvePlan",{notebook:s.id,remaining:pending.map(t=>t.id),minutes,
-        ...(pilot?{autopilot:true,council:pilot.council,recover:recovering}:{})});
+        ...(pilot?{autopilot:true,council:pilot.council,supervisor:pilot.supervisor===true,recover:recovering}:{})});
       if (!grant?.token) throw Error("No plan approval received.");
       token=grant.token;
       if (stopping) return;
@@ -1097,6 +1102,48 @@ function studioRoundtrip(ui) {
       }
       while (!stopping) {
         task=nextReady(tasks,true);
+        if (task?.cycle && pilot?.supervisor) {
+          const subject=ResearchCampaign.candidate(batch);
+          if(subject) {
+            const previous=subject.completion;
+            // A fresh grant after a pause needs fresh guidance. A recovered
+            // grant can reuse only the decision the native runner saved.
+            if(!recovering && previous?.verdict==="continue" && !grant.completionReviews?.[subject.id])
+              delete subject.completion;
+            phase="Checking whether the objective is met";
+            started=last=null;
+            tick();
+            const decision=await ResearchCampaign.supervise(batch,{
+              token,deadline,stopping:()=>stopping,rule,recovering,
+              completionReviews:grant.completionReviews,
+              call:async(action,body)=>{
+                stream.push(subject,"supervising");
+                last=Date.now();
+                const reply=await call(action,body);
+                (grant.completionReviews ||= {})[subject.id]=reply.text;
+                return reply;
+              }
+            });
+            if(stopping) break;
+            if(decision && decision!==previous) {
+              stream.push(subject,decision.local?"reviewStopped":"supervised");
+              const actor=decision.local?"Studio":"Independent supervisor";
+              (pilot.decisions ||= []).push({taskId:subject.id,title:subject.title,actor,at:decision.at,
+                action:decision.verdict,level:decision.verdict==="human"?3:2,reason:decision.reason});
+              if(decision.verdict==="human") {
+                subject.review={...subject.review,action:"human",level:3,boundary:true,reason:decision.reason};
+                delete subject.review.acknowledged;
+              }
+              record(actor+" · "+decision.reason);
+              if(decision.verdict==="continue") decisionLog.textContent="Next check · "+decision.nextCheck;
+              const report=ResearchTimeline.reviewCard(subject,element);
+              panel.querySelector(".supervisor-review")?.remove();
+              panel.insertBefore(report,queue);
+              if(!await changed(s)) throw Error("Save the supervisor decision before continuing.");
+              if(stopping || decision.verdict==="human") break;
+            }
+          }
+        }
         if (task?.cycle && (campaignStop=ResearchCampaign.stopReason(batch))) break;
         if (!task) {
           const stalled=tasks.filter(t=>!t.answer && t.interruption);
@@ -1239,6 +1286,7 @@ function studioRoundtrip(ui) {
             for (const review of t.review.reviews||[]) report.append(details(review.role+" · "+review.verdict,review.reason));
             card.append(report);
           }
+          if (t.completion) card.append(ResearchTimeline.reviewCard(t,element));
           if (t.workspace && !needsDecision(t)) card.append(workspaceReceipt(s,t));
           if (!workspaceBlocker(t) && !unresolved(t)) ui.experiments.offer(s,card,t.answer,t.title);
           card.append(renderResearchText(t.answer));

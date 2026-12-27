@@ -18,3 +18,8 @@
 .research-history details details summary{font-size:13px}
 .research-history li details{max-width:100%;overflow:auto}
 .research-history .runner-console>summary{color:#e4f5f0;padding:10px 14px}
+.supervisor-review{display:grid;gap:5px;padding:12px 14px;border-radius:10px;border:1px solid #c8dfdf;background:#f2f8f8;color:#173f45;overflow-wrap:anywhere}
+.supervisor-review small{color:#356266;font-weight:600}
+.supervisor-review blockquote{margin:4px 0;padding:3px 10px;border-left:2px solid #86aaa9;font-size:13px;color:#3c5c5d;white-space:pre-wrap}
+.supervisor-review p,.research-history .supervisor-review p{margin:0}
+.research-history .supervisor-review{margin:10px 0}

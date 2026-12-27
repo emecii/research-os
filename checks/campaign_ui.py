@@ -1,4 +1,5 @@
 """RSI development-only campaign. No live providers, native grants, or lab."""
+import json
 from pathlib import Path
 from uuid import uuid4
 import shutil
@@ -10,6 +11,13 @@ from roundtrip_ui import Client, ROOT, issue, PRIVATE, STAMP
 
 class Runner(Client):
     def bridge(self, req):
+        if req["action"] == "completionReview":
+            self.calls.append(req)
+            i = len(self.calls_for("completionReview"))
+            check = ["Check if retries share an incident and input.",
+                     "Summarize whether any repair was observed in either arm."][i-1]
+            return dict(text=json.dumps(dict(verdict="continue", evidence=self.replies[i].splitlines()[0],
+                reason="A dependency-aware synthesis is still possible.", nextCheck=check)))
         if req["action"] == "localTask":
             self.calls.append(req)
             assert req["token"] == "test-grant"
@@ -41,15 +49,21 @@ def exercise(browser, url, db, outcome):
     p.get_by_role("button", name="Plan next tasks", exact=True).click()
     p.get_by_label("Continue toward objective", exact=True).check()
     p.get_by_label("Research objective", exact=True).fill("Check paired units")
-    expect(p.locator(".route-total")).to_contain_text("11 min")
+    short=outcome=="synthesis"
+    if short:
+        p.get_by_label("Follow-up budget", exact=True).select_option("1")
+    expect(p.locator(".route-total")).to_contain_text("7 min" if short else "11 min")
     c.control("Start Autopilot")
     expect(p.locator(".research-session")).to_contain_text(
-        {"complete":"4 of 4 answered", "repeat":"2 of 2 answered", "human":"Decision needed"}[outcome])
+        {"complete":"4 of 4 answered", "synthesis":"2 of 2 answered", "repeat":"2 of 2 answered", "human":"Decision needed"}[outcome])
     c.reload()
     batch=c.vault["state"]["sessions"][0]["localRuns"][0]
     grant, = c.calls_for("approvePlan")
-    assert grant["minutes"] == 11 and len(grant["remaining"]) == 4
+    assert grant["minutes"] == (7 if short else 11)
+    assert len(grant["remaining"]) == (2 if short else 4)
+    assert bool(grant.get("supervisor")) == (not short)
     assert len(c.calls_for("endPlan")) == 1 and len(c.calls_for("localTask")) == (4 if outcome=="complete" else 2)
+    assert len(c.calls_for("completionReview")) == (2 if outcome=="complete" else 0)
     if outcome=="repeat":
         assert len(batch["pilot"]["campaign"]["skipped"]) == 2
     if outcome=="human":
@@ -88,7 +102,7 @@ if __name__ == "__main__":
             shutil.copyfile(ROOT/"static"/name,local/name)
         browser=pw.chromium.launch(channel="chrome")
         try:
-            for outcome in ("complete","repeat","human"):
+            for outcome in ("complete","repeat","human","synthesis"):
                 exercise(browser,(local/"index.html").as_uri(),folder/(outcome+".db"),outcome)
         finally:
             browser.close()

@@ -81,6 +81,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
     if grant.persistent, let deadline = grant.deadline {
       result["deadline"] = Int(deadline * 1000)
       result["answers"] = grant.answers
+      result["completionReviews"] = grant.completionReviews
       result["digests"] = grant.answers.mapValues { text in
         SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
       }
@@ -387,7 +388,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
       // Wake the hidden WebKit event loop after a long native call, including
       // errors. Otherwise a completed turn can wait until the window reopens.
       defer {
-        if !window.isVisible && ["localTask","planExpert"].contains(action) {
+        if !window.isVisible && ["localTask","planExpert","completionReview"].contains(action) {
           view.callAsyncJavaScript("return true",arguments:[:],in:nil,in:.page,completionHandler:nil)
         }
       }
@@ -579,6 +580,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           let autopilot = body["autopilot"] as? Bool == true
           if body["recover"] as? Bool == true {
             guard autopilot, var grant = savedGrant else { throw StudioFailure("No active Autopilot approval. Review the remaining tasks.") }
+            guard grant.isSupervised == (body["supervisor"] as? Bool == true) else { throw StudioFailure("Review permissions changed.") }
             try grant.recover(snapshot:batch,notebook:notebook,remaining:remaining,now:Date().timeIntervalSince1970)
             try persist(grant)
             approved = grant
@@ -592,18 +594,34 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }.joined(separator:"\n")
           let count = grant.jobs.count
           let council = autopilot && body["council"] as? Bool == true
+          let supervisor = autopilot && body["supervisor"] as? Bool == true
+          if autopilot { grant.enableAutopilot(notebook:notebook,council:council) }
+          if supervisor { try grant.enableSupervisor(snapshot:batch) }
+          let oversight = supervisor ? " Up to two separate completion reviews with the same provider can guide the next approved task." : ""
           let reviews = council ? " Up to three independent reviews per answer using that same provider." : ""
           let scope = autopilot
-            ? "Up to \(count) read-only tasks with one retry each.\(reviews) All calls share \(minutes) minutes total, including sleep. If interrupted, Studio can retry incomplete work when reopened before expiry. Closing the window keeps work running while awake. Pause to revoke."
+            ? "Up to \(count) read-only tasks with one retry each.\(reviews)\(oversight) All calls share \(minutes) minutes total, including sleep. If interrupted, Studio can retry incomplete work when reopened before expiry. Closing the window keeps work running while awake. Pause to revoke."
             : "Up to \(count) read-only turns in sequence, \(minutes) min total. No automatic retries. Stopping or quitting ends approval."
           let summary = scope+"\n\n"+outline+"\n\nEach provider receives its brief, shared context and required earlier answers. Account usage applies. No lab posts."
           guard confirm(autopilot ? "Start Autopilot on this Mac?" : "Approve this local plan?",summary,"Approve and run")
             else { throw StudioFailure("Plan paused. Completed answers are saved.") }
-          if autopilot { grant.enableAutopilot(notebook:notebook,council:council) }
           grant.approve(now:Date().timeIntervalSince1970)
           if autopilot || savedGrant != nil { try persist(autopilot ? grant : nil) }
           approved = grant
           reply(planReply(grant),nil)
+        case "completionReview":
+          guard let token=body["token"] as? String, var grant=approved, grant.token==token,
+                let id=body["id"] as? String, !turn.running else { throw StudioFailure("Supervisor unavailable.") }
+          let (provider,prompt,seconds)=try grant.completionReview(id:id,now:Date().timeIntervalSince1970)
+          guard let executable=Tools.paths(provider).first else { throw StudioFailure("Check the local agent installation.") }
+          try persist(grant)
+          approved=grant
+          let result=try await isolated(prompt,provider,executable,seconds)
+          guard approved?.token==token,let text=result["text"] as? String else {throw StudioFailure("Review stopped.")}
+          try grant.saveCompletion(id:id,text:text,now:Date().timeIntervalSince1970)
+          try persist(grant)
+          approved=grant
+          reply(["text":text],nil)
         case "planExpert":
           guard let token = body["token"] as? String, var grant = approved, grant.token == token,
                 let id = body["id"] as? String, let role = body["role"] as? String, !turn.running
@@ -689,7 +707,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }
           progress("approved")
           do {
-            let request = (grant.persistent ? Council.statusInstruction : "") + prepared
+            let request = (grant.persistent ? Council.statusInstruction : "") + prepared + (try grant.guidance(for:id))
             let out = try await isolated(request,provider,executable,seconds,progress:progress)
             guard approved?.token == token, let text = out["text"] as? String else { throw StudioFailure("Plan stopped.") }
             var finished = grant

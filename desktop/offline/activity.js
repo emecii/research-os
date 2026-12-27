@@ -4,7 +4,8 @@
 // raw arguments, hidden reasoning or output fragments in the activity stream.
 window.StudioActivity=(()=>{
   const stages=Object.freeze({
-    approved:"Runner authorized",started:"Local process started",sandbox:"Read-only sandbox confirmed",
+    supervising:"Independent completion review started",supervised:"Completion review returned",
+    reviewStopped:"Completion review unavailable",approved:"Runner authorized",started:"Local process started",sandbox:"Read-only sandbox confirmed",
     opened:"New conversation opened",resumed:"Conversation reopened",accepted:"Request accepted",
     activity:"Provider activity",receiving:"Response streaming",commentary:"Progress message received",
     final:"Final message received",usage:"Usage report received",denied:"Permission request declined",

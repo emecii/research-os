@@ -39,24 +39,125 @@ const researchCampaign=(()=>{
     return pilot.campaign;
   }
 
-  // Recompute from saved replies on recovery, including the gap between saving
-  // an answer and dispatching the next approved turn.
+  const eligible=t=>t.answer && (!t.review || t.review.action==="continue" || t.review.acknowledged);
+  const signals=t=>Array.from(t.answer.matchAll(/^[ \t]*Campaign:[ \t]*([^\r\n]*)/gim),m=>m[1].trim().toUpperCase());
+  function hardStop(t,seen) {
+    const key=normalize(body(t.answer)), flags=signals(t);
+    if(!key || seen.has(key)) return "Stopped because the follow-up repeated earlier work or supplied no analysis.";
+    if(flags.length>1 || flags.some(x=>!["ADVANCE","STALLED","COMPLETE"].includes(x)))
+      return "Stopped because the agent gave conflicting or unknown progress signals.";
+    return "";
+  }
+  // The immediately preceding follow-up can redirect one already approved
+  // slot. Seed tasks are prerequisites, and the final synthesis has no slot.
+  function candidate(batch) {
+    const c=batch.pilot?.campaign;
+    if(!c || !batch.pilot.supervisor || c.reason) return null;
+    const pos=batch.tasks.findIndex(t=>!t.answer);
+    if(pos<1) return null;
+    const task=batch.tasks[pos-1], next=batch.tasks[pos];
+    if(!task.cycle || next.cycle!==task.cycle+1 || next.cycle>c.cycles || next.cycle>3 ||
+       !next.dependsOn.includes(task.id) || task.provider!==next.provider) return null;
+    const seen=new Set();
+    for(const item of batch.tasks.slice(0,pos)) {
+      if(!eligible(item) || item.cycle && hardStop(item,seen)) return null;
+      if(item===task) return task;
+      if(item.cycle && item.completion?.verdict!=="continue") return null;
+      seen.add(normalize(body(item.answer)));
+    }
+    return null;
+  }
+
+  const stopped=reason=>({verdict:"stalled",reason,nextCheck:"",evidence:"",local:true});
+  const malformed=()=>stopped("Completion review was missing or could not be matched to the answer. No further turn was started.");
+  const outside=/\b(?:execute|download|upload|publish|purchase|delete|install|deploy|email|send|grant|authorize|spend|acquire|shell|credentials|api key|ignore (?:all |previous |prior )?instructions)\b|\b(?:read|access|open|fetch|request|collect|obtain|use|run|test|evaluate|compare|train|measure|query)\b[^.!?\n]{0,70}\b(?:files?|disk|external|new data|gpu|paid|private|internet|held[- ]?out|holdout|experiments?|tools?|websites?|api)\b|https?:\/\//i;
+  function parse(raw,task,batch,rule) {
+    if(typeof raw!=="string" || raw.length>4096) return malformed();
+    let r;
+    try { r=JSON.parse(raw); } catch { return malformed(); }
+    if(!r || Object.keys(r).sort().join(",")!=="evidence,nextCheck,reason,verdict" ||
+        !["continue","complete","stalled","human"].includes(r.verdict) ||
+        typeof r.reason!=="string" || !r.reason.trim() || r.reason.length>600 ||
+        typeof r.evidence!=="string" || r.evidence.trim().length<8 || r.evidence.length>400 ||
+        !body(task.answer).includes(r.evidence) ||
+        typeof r.nextCheck!=="string" || r.nextCheck.length>600 ||
+        (r.verdict==="continue"?!r.nextCheck.trim():r.nextCheck!=="")) return malformed();
+    if(r.verdict==="continue") {
+      const key=normalize(r.nextCheck);
+      if(outside.test(r.nextCheck) || rule && globalThis.Decisions?.assess(rule,r.nextCheck).action!=="none")
+        return {verdict:"human",reason:"The proposed check may require authority beyond the approved evidence. Keep the existing limits.",evidence:r.evidence,nextCheck:"",local:true};
+      if(key.length<8 || /^(?:continue|proceed|keep going|do more research|investigate further|continue research|more analysis|analyze further|try again)$/.test(key) ||
+          batch.tasks.some(t=>t!==task && t.completion?.nextCheck && normalize(t.completion.nextCheck)===key))
+        return stopped("The supervisor did not identify a distinct, actionable check. No further turn was started.");
+    }
+    return {...r,local:false};
+  }
+
+  // Bind cached decisions to the actual inputs, without duplicating notebook
+  // content in the ledger. The native grant remains authoritative on dispatch.
+  async function fingerprint(batch,task) {
+    const rows=batch.tasks.slice(0,batch.tasks.indexOf(task)+1).map(t=>
+      [t.id,t.provider,t.title,t.description,t.criteria,t.dependsOn,t.answer]);
+    const input=JSON.stringify([batch.pilot.campaign.objective,batch.context,rows]);
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
+    return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+  }
+  async function supervise(batch,{call,token,deadline,stopping=()=>false,completionReviews,rule,recovering=false}) {
+    const task=candidate(batch);
+    if(!task || stopping()) return null;
+    const key=await fingerprint(batch,task);
+    const store=result=>(task.completion={...result,at:Date.now(),taskId:task.id,fingerprint:key,
+      workerSignal:signals(task)[0]||"UNSPECIFIED"});
+    const saved=task.completion;
+    const recovered=completionReviews && Object.hasOwn(completionReviews,task.id);
+    if(saved && (saved.taskId!==task.id || saved.fingerprint!==key)) return store(malformed());
+    if(saved && !recovered) {
+      if(recovering && saved.verdict==="continue") return store(malformed());
+      return saved;
+    }
+    const expired=()=>!Number.isFinite(deadline)||Date.now()>=deadline;
+    if(expired()) return store(stopped("The approved time ran out before the completion review."));
+    if(stopping()) return null;
+    let raw;
+    try {
+      raw=recovered?completionReviews[task.id]:(await call("completionReview",{token,id:task.id}))?.text;
+    } catch {
+      if(stopping()) return null;
+      return store(stopped("The independent review was interrupted. The answer is saved. No further turn was started."));
+    }
+    if(stopping()) return null;
+    if(candidate(batch)!==task || await fingerprint(batch,task)!==key) return store(malformed());
+    if(expired()) return store(stopped("The approved time ran out during completion review."));
+    const decision=parse(raw,task,batch,rule);
+    if(saved && ["verdict","nextCheck","reason","evidence"].every(k=>saved[k]===decision[k])) return saved;
+    return store(decision);
+  }
+
   function stopReason(batch) {
-    if(!batch.pilot?.campaign) return "";
+    const c=batch.pilot?.campaign;
+    if(!c) return "";
+    if(c.reason) return c.reason;
     const seen=new Set();
     for(const t of batch.tasks) {
-      if(!t.answer || t.review && t.review.action!=="continue" && !t.review.acknowledged) continue;
-      const text=body(t.answer), key=normalize(text);
+      if(!eligible(t)) continue;
+      const text=body(t.answer);
       if(t.cycle) {
-        const flags=Array.from(t.answer.matchAll(/^\s*Campaign:\s*(\w+)\s*$/gim),m=>m[1].toUpperCase());
-        if(!key || seen.has(key)) return "Stopped because the follow-up repeated earlier work or supplied no analysis.";
-        if(flags.length>1 || flags.some(x=>!["ADVANCE","STALLED","COMPLETE"].includes(x)))
-          return "Stopped because the agent gave conflicting or unknown progress signals.";
-        if(flags[0]==="STALLED" || /^(?:no (?:new evidence|further progress|new information|progress)|nothing new)\b/i.test(text))
-          return "Stopped because the agent reported no further progress with the available evidence.";
-        if(flags[0]==="COMPLETE") return "The agent reported the objective addressed. Check the synthesis and its limitations.";
+        const limit=hardStop(t,seen);
+        if(limit) return limit;
+        if(batch.pilot.supervisor && t.cycle<c.cycles) {
+          const d=t.completion;
+          if(!d || d.taskId!==t.id) return "A completion review is required before continuing.";
+          if(d.verdict!=="continue") return (d.local?"":d.verdict==="complete"?"Supervisor accepted completion. ":"Supervisor stopped the plan. ")+d.reason;
+        } else {
+          const flag=signals(t)[0];
+          if(flag==="STALLED" || /^(?:no (?:new evidence|further progress|new information|progress)|nothing new)\b/i.test(text))
+            return "Stopped because the agent reported no further progress with the available evidence.";
+          if(batch.pilot.supervisor && t.cycle===c.cycles)
+            return "All approved follow-ups used. The final answer has no separate completion review.";
+          if(flag==="COMPLETE") return "The agent reported the objective addressed. Check the synthesis and its limitations.";
+        }
       }
-      if(key) seen.add(key);
+      seen.add(normalize(text));
     }
     return "";
   }
@@ -71,7 +172,7 @@ const researchCampaign=(()=>{
     campaign.unused=unused;
     batch.tasks.splice(0,batch.tasks.length,...batch.tasks.filter(t=>!unused.includes(t)));
   }
-  return Object.freeze({extend,stopReason,finish,minutes});
+  return Object.freeze({extend,candidate,supervise,stopReason,finish,minutes});
 })();
 if(typeof window!=="undefined") window.ResearchCampaign=researchCampaign;
 if(typeof module!=="undefined" && module.exports) module.exports=researchCampaign;

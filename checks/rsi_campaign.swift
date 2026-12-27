@@ -3,6 +3,7 @@ extension Studio {
   @MainActor static func testCampaign() {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let studio = Studio(fixture:root,openLab:{exit(42)})
+    let supervised = CommandLine.arguments.contains("--supervised")
     let boundary = CommandLine.arguments.contains("--simulate-boundary")
     let notebook = UUID().uuidString
     let now = Date().timeIntervalSince1970
@@ -12,8 +13,9 @@ extension Studio {
       let tasks = batch["tasks"] as! [[String:Any]]
       let ids = tasks.map { $0["id"] as! String }
       _ = try studio.load()
-      var grant = try ApprovedPlan(snapshot:batch,remaining:ids,minutes:boundary ? 5 : 3)
+      var grant = try ApprovedPlan(snapshot:batch,remaining:ids,minutes:(supervised || boundary) ? 5 : 3)
       grant.enableAutopilot(notebook:notebook,council:false)
+      if supervised { try grant.enableSupervisor(snapshot:batch) }
       grant.approve(now:now)
       let session:[String:Any] = ["id":notebook,"title":"RSI fixture","messages":[],"draft":"","updated":"2026-12-26T00:00:00Z","localRuns":[batch]]
       studio.savedGrant = grant
@@ -37,6 +39,14 @@ extension Studio {
         for answer in answers { print(answer.prefix(850)) }
         print("Last update", (pilot["events"] as? [[String:Any]])?.last?["message"] as? String ?? "")
         try? FileManager.default.removeItem(at:root)
+        if supervised {
+          guard phase=="complete",answers.count==3,answers[2].contains("counterexample"),
+                events.filter({$0=="supervising"}).count==1, events.contains("supervised"),
+                let review=jobs[1]["completion"] as? [String:Any],review["verdict"] as? String=="continue",
+                studio.savedGrant==nil else {exit(47)}
+          print("Reopened approved campaign, overruled premature completion and delivered supervisor guidance.")
+          exit(0)
+        }
         if boundary {
           let decisions = pilot["decisions"] as? [[String:Any]] ?? []
           guard phase=="review",jobs.count==3,answers.count==2,jobs[2]["answer"]==nil,

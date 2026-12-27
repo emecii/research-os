@@ -93,3 +93,11 @@ Each campaign starts with the selected tasks. The same provider can then use the
 Autopilot can ignore routine continuation questions after a usable answer, check simple percentages locally and advance independent branches. An optional council reviews claims using separate turns with the same provider. An agent may signal completion or lack of progress. Normalized duplicate answers also end the reserve. These checks cannot guarantee scientific novelty or correctness. A reported conclusion still needs evidence.
 
 **Keep current limits** excludes a request for new authority. **Draft an alternative** prepares a new plan without approving it. Unrelated tasks may continue. Resolve a disputed interpretation only when its limitations are acceptable for the downstream task. Pausing ends the current grant. If the app closes unexpectedly, reopen it before the original deadline for eligible recovery. Sleep consumes wall time.
+
+## Independent completion review
+
+In **Plan next tasks**, enable **Continue toward objective** and choose two or three follow-ups. Each intermediate follow-up gets a separate, read-only review from the same provider while another slot remains. The supervisor sees the approved objective, shared context, prerequisite answers and current answer. It has no access to other notebooks or lab permissions. A single synthesis slot has no further work to redirect.
+
+The supervisor evaluates whether the objective has actually been met. A continuation must quote the current answer and identify a distinct check that the next approved task can perform. The runner treats the check as guidance within the original brief. A grounded negative result can be complete. Repetition, missing evidence, an interrupted review or insufficient remaining time can end a run. A need for new authority holds dependent work. No verdict can extend the original task or time allowance.
+
+**Research timeline** displays the supervisor's reason, quoted evidence and suggested check. The native grant reserves each review before calling the provider and saves the reply for recovery. One campaign can spend up to two extra provider calls on completion review, each limited to 90 seconds within the shared deadline. The final slot is not independently checked for completion. A completion judgment does not verify the science.
