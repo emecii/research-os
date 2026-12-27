@@ -25,6 +25,13 @@ with sync_playwright() as pw:
     expect(p.locator('.venue-card').first).to_contain_text('ICML 2027')
     assert p.evaluate('Venues.instant("2027-01-14 23:59:59","AoE")===Date.parse("2027-01-15T11:59:59Z")')
     assert p.evaluate('Object.keys(VenueIndex.papers).length')>9800
+    p.locator('.venue-tools select').select_option('Related to this notebook')
+    expect(p.locator('.venue-browser [role=status]')).to_contain_text('No title matches')
+    hits=p.evaluate("""Venues.related({title:'Research',messages:[{role:'note',text:'AgentSuite benchmark auditing'}, {role:'assistant',text:'do not include secret'}]})""")
+    assert hits[0]['key']=='icml/suh26a' and 'agentsuite' in hits[0]['match']
+    hints=p.evaluate("""Venues.related({title:'RSI research',messages:[{role:'note',text:'Two votes for each retry. Voting and retry order.'}]})""")
+    assert hints[0]['key']=='icml/denisov-blanch26a' and 'votes' in hints[0]['hints']
+    p.locator('.venue-tools select').select_option('Upcoming deadlines')
     p.locator('.venue-card summary').first.click()
     p.locator('.venue-paper input').first.check()
     p.locator('.venue-paper button').first.click()

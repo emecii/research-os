@@ -46,16 +46,53 @@ window.Venues=(()=>{
     }
     return rows.sort((a,b)=>(a.start||a.end)-(b.start||b.end));
   }
+  // Match published titles offline. Never copy notebook excerpts into a URL or generated note.
+  function related(book){
+    const ignore=new Set("research question answer study result results task tasks plan agentic paper draft final report problem first from with this that over into using under about what when where more than between their does have through without towards can for and are via new how our the its large model models across all two one three four five few self supervised test exact step steps may use used next other work run runs now same different latest well only while full once get time data did had also previous last after before per has which score scores initial left below each support current open local code codex claude based was were these them will should would not both comparison compared no yes still being most but starting given make state please second more less cases like studies".split(" "));
+    const tokens=text=>words(text).filter(t=>t.length>2&&!ignore.has(t)&&!/[0-9]/.test(t));
+    const weights=new Map();
+    function add(text,w){
+      for(const t of new Set(tokens(text)))weights.set(t,(weights.get(t)||0)+w);
+    }
+    add(book.title||"",5);
+    const saved=book.messages.filter(m=>(m.role==="user"||m.role==="note")&&!m.text.startsWith("## Conference study")).slice(-6);
+    for(const m of saved)add(m.text.slice(0,2400),m.role==="user"?2:1);
+    // Topic hints are editorial metadata for the small set of annotated examples.
+    // Keep them distinct from literal title matches in the explanation.
+    const tags={
+      "icml/keller26a":"accuracy evaluation benchmark uncertainty statistics statistical estimator sampling estimates interval paired",
+      "icml/denisov-blanch26a":"voting vote votes polling majority correlation correlated retry retries order",
+      "icml/suh26a":"agent agents evaluation harness audit reliability scoring benchmark",
+      "acl/1321":"improvement critique revision reasoning repair correction",
+      "ijcai/422":"failures failure generalization stress benchmark evaluation",
+      "colt/goel26a":"assumption assumptions noise testing hypothesis",
+      "colt/wang26a":"sequential inference stopping testing null"
+    };
+    const freq=new Map(),hits=[];
+    for(const [key,title] of Object.entries(index.papers)){
+      const match=[...new Set(tokens(title))].filter(t=>weights.has(t));
+      const hints=tokens(tags[key]||"").filter(t=>weights.has(t)&&!match.includes(t));
+      for(const t of [...match,...hints])freq.set(t,(freq.get(t)||0)+1);
+      if(match.length+hints.length)hits.push({key,match,hints});
+    }
+    const score=t=>Math.min(weights.get(t),8)*Math.log(1+10000/Math.max(10,freq.get(t)));
+    for(const h of hits){
+      h.match.sort((a,b)=>score(b)-score(a));
+      const relevant=[...h.match,...h.hints];
+      h.score=relevant.reduce((s,t)=>s+score(t),0)*Math.min(3,relevant.length);
+    }
+    return hits.sort((a,b)=>b.score-a.score||a.key.localeCompare(b.key));
+  }
   function show({$,element:e,button,sheet,close,call,current,entry,changed,draw,info,controls}){
     const book=current(),root=e("section","","venue-browser");
     const selected=new Set(),ranked=Object.keys(index.papers);
     const source=(id,label)=>button(label,()=>call("conferenceSource",{key:id}),"quiet");
     const search=e("input");search.type="search";search.placeholder="Search conferences or paper titles";search.setAttribute("aria-label",search.placeholder);
     const filter=e("select");filter.setAttribute("aria-label","Show");
-    for(const label of ["Upcoming deadlines","2026 papers","Past entry dates"])filter.add(new Option(label,label));
+    for(const label of ["Upcoming deadlines","Related to this notebook","2026 papers","Past entry dates"])filter.add(new Option(label,label));
     const tools=e("div","","venue-tools"),results=e("div","","venue-results"),msg=e("p"),footer=e("div");
     msg.setAttribute("role","status");tools.append(search,filter);
-    let limit=12,scope="";
+    let limit=12,scope="",matches;
     function examples(id){
       return Object.keys(lessons).filter(k=>k.startsWith(id+"/"));
     }
@@ -90,7 +127,20 @@ window.Venues=(()=>{
     function display(){
       results.replaceChildren();footer.replaceChildren();
       const query=words(search.value),match=s=>query.every(t=>s.toLowerCase().includes(t));
-      const papers=filter.selectedIndex===1;
+      if(filter.value==="Related to this notebook"){
+        matches ||= related(book);
+        const hits=matches.filter(h=>match(h.key.split("/")[0]+" "+index.papers[h.key]));
+        msg.textContent=hits.length?"Title and topic matches · Ranked locally using the notebook title and up to six recent saved questions or notes.":"No title matches. Try a shorter search in 2026 papers.";
+        for(const h of hits.slice(0,limit)){
+          const card=paper(h.key);
+          if(h.match.length)card.append(e("small","Shared words · "+h.match.slice(0,5).join(", ")));
+          if(h.hints.length)card.append(e("p","Curated topics · "+h.hints.slice(0,5).join(", ")));
+          results.append(card);
+        }
+        if(hits.length>limit)results.append(button("Show more",()=>{limit+=20;display()}));
+        return;
+      }
+      const papers=filter.value==="2026 papers";
       const now=Date.now();
       const more=count=>{if(count>limit)results.append(button("Show more",()=>{limit+=20;display()}))};
       if(papers){
@@ -127,7 +177,7 @@ window.Venues=(()=>{
             update();
           }));
           keys.forEach(k=>view.append(paper(k)));
-          view.append(button("Browse "+x.id.toUpperCase()+" titles",()=>{scope=x.id;filter.selectedIndex=1;search.value="";limit=12;display();search.focus()}));
+          view.append(button("Browse "+x.id.toUpperCase()+" titles",()=>{scope=x.id;filter.value="2026 papers";search.value="";limit=12;display();search.focus()}));
           card.append(view,source(x.id,"Official call & dates ↗"));
         }else card.append(source("calendar","Check CCFDDL ↗"));
         results.append(card);
@@ -153,5 +203,5 @@ window.Venues=(()=>{
     },"quiet"),save);
     update();display();search.focus();
   }
-  return {show,instant,community};
+  return {show,instant,community,related};
 })();
