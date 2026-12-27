@@ -54,7 +54,7 @@ const researchCampaign=(()=>{
     return Object.assign(campaign,{timed:true,reviewer,minutes:totalMinutes});
   }
 
-  const eligible=t=>t.answer && (!t.review || t.review.action==="continue" || t.review.acknowledged);
+  const eligible=t=>t.answer && (!t.review || t.review.action==="supervisor" || t.review.action==="continue" || t.review.acknowledged);
   const signals=t=>Array.from(t.answer.matchAll(/^[ \t]*Campaign:[ \t]*([^\r\n]*)/gim),m=>m[1].trim().toUpperCase());
   function hardStop(t,seen) {
     const key=normalize(body(t.answer)), flags=signals(t);
@@ -72,9 +72,9 @@ const researchCampaign=(()=>{
     const pos=pending===-1 && c.timed?batch.tasks.length:pending;
     if(pos<1) return null;
     const task=batch.tasks[pos-1], next=batch.tasks[pos];
-    if(!task.cycle) return null;
+    if(!task.cycle && !(c.timed && pos===1 && next?.cycle===1 && task.review?.seedReview)) return null;
     if(next) {
-      if(next.cycle!==task.cycle+1 || next.cycle>c.cycles || (!c.timed && next.cycle>3) ||
+      if(next.cycle!==(task.cycle||0)+1 || next.cycle>c.cycles || (!c.timed && next.cycle>3) ||
          !next.dependsOn.includes(task.id) || task.provider!==next.provider) return null;
     } else if(!c.timed || task.cycle!==c.cycles) return null;
     const seen=new Set();
@@ -171,7 +171,7 @@ const researchCampaign=(()=>{
     for(const t of batch.tasks) {
       if(!eligible(t)) continue;
       const text=body(t.answer);
-      if(t.cycle) {
+      if(t.cycle || (c.timed && t.review?.seedReview)) {
         const limit=hardStop(t,seen);
         if(limit) return limit;
         if(batch.pilot.supervisor && (c.timed || t.cycle<c.cycles)) {

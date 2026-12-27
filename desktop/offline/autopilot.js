@@ -120,12 +120,22 @@ const researchSupervisor=(()=>{
   }
 
   const science=typeof module!=="undefined" && module.exports?require("./review.js"):window.ScientificReview;
-  function route(task,council,context) {
+  function route(task,council,context,batch) {
     const initial=classify(task.answer);
     if (initial.action==="human") return initial;
     if (!science) return human("Scientific review is unavailable. Check this answer before continuing.");
     const conflict=science.conflict(task,context);
     if (conflict) return human(conflict);
+    // Only an already approved timed reviewer can resolve this checkpoint.
+    // Keep answers out of project memory until an evidence-bound verdict arrives.
+    const c=batch?.pilot?.campaign;
+    if (initial.action==="council" && !council && batch?.pilot?.supervisor===true &&
+        c?.timed===true && !c.reason && ["claude","codex"].includes(c.reviewer) &&
+        batch.tasks.includes(task) && (task.cycle || (batch.tasks[0]===task && batch.tasks[1]?.cycle===1)) &&
+        /^[ \t]*Autopilot:[ \t]*REVIEW[ \t]*$/im.test(task.answer) &&
+        task.answer.split(/\r?\n/).some(line=>line.trim() && !/^\s*(Campaign|Autopilot):/i.test(line)) &&
+        !/conflicting (results|evidence)|suspected (data |target )?leakage|unresolved (conflict|discrepancy)|results (conflict|contradict)|(?:结果|证据)(?:互相)?(?:冲突|矛盾)/i.test(task.answer))
+      return {...decision("supervisor",2,"Independent review required before using this provisional answer."),seedReview:!task.cycle};
     if (initial.action==="continue" && council===true && science.material(task))
       return decision("council",2,"Review the method, evidence and alternative explanations.");
     if (initial.action==="continue" && /\b(?:development[ -]only|no held[ -]?out)\b/i.test([task.description,context].join(" ")) &&
@@ -134,8 +144,8 @@ const researchSupervisor=(()=>{
     return initial;
   }
 
-  async function review({task,call,token,deadline,council,context,stopping=()=>false,onStatus=()=>{}}) {
-    const initial=route(task,council,context);
+  async function review({task,batch,call,token,deadline,council,context,stopping=()=>false,onStatus=()=>{}}) {
+    const initial=route(task,council,context,batch);
     if (initial.action!=="council") return initial;
     if (council!==true) {
       // An exact table can be checked without another turn. No narrative,

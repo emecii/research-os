@@ -39,6 +39,16 @@ import Foundation
     precondition(plan.isTimed && plan.reviewer=="claude")
     reject { try plan.start(id:first,now:110) }
     _ = try plan.start(id:seed,now:111)
+    var flagged=plan
+    try flagged.finish(id:seed,text:"Initial observation\nAutopilot: REVIEW")
+    let (judge,_,_)=try flagged.completionReview(id:seed,now:112)
+    precondition(judge=="claude")
+    reject { try flagged.start(id:first,now:113) }
+    reject { try flagged.completionReview(id:seed,now:113) }
+    try flagged.saveCompletion(id:seed,text:#"{"verdict":"continue","nextCheck":"Count independent observations.","reason":"Check the unit.","evidence":"Initial observation"}"#,now:114)
+    let check=try flagged.guidance(for:first)
+    precondition(check.contains("Count independent observations."))
+    _ = try flagged.start(id:first,now:115)
     try plan.finish(id:seed,text:"Initial observation")
     rows[0]["answer"]="Initial observation"
     reject { try plan.completionReview(id:seed,now:111) }

@@ -16,7 +16,7 @@ window.ProjectBoard=(()=>{
       for(const t of b.tasks) {
         const waiting=(t.dependsOn||[]).filter(id=>!usable.has(id)).map(id=>tasks.get(id)?.title||"Missing prerequisite");
         const review=t.review && !t.review.acknowledged && t.review.action!=="continue";
-        const state=review?(t.review.held?"Paused":t.review.action==="pending"?"Review":"Decision"):t.answer?"Answered":
+        const state=review?(t.review.held?"Paused":t.review.action==="supervisor"?(t.completion?"Withheld":"Review"):t.review.action==="pending"?"Review":"Decision"):t.answer?"Answered":
           t.interruption?"Interrupted":waiting.length?"Waiting":
           b.pilot?.state==="running" && b.pilot.activeTaskId===t.id?"Running":"Ready";
         const audit=window.ScientificReview?.summary(t);

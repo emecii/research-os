@@ -36,7 +36,7 @@ window.ResearchTimeline=(()=>{
     function render(batch,host){
       const {pilot,tasks}=batch,c=pilot?.campaign,events=pilot?.events||[];
       const ledger=window.DecisionBriefs?.ledger(batch)||[];
-      const unresolved=t=>t.review && t.review.action!=="continue" && !t.review.acknowledged;
+      const unresolved=t=>t.review && !["continue","supervisor"].includes(t.review.action) && !t.review.acknowledged;
       const held=tasks.filter(unresolved);
       const issue=held.find(t=>!t.review.held);
       const active=tasks.find(t=>t.id===pilot?.activeTaskId);
@@ -58,7 +58,7 @@ window.ResearchTimeline=(()=>{
         for(const d of ledger) {
           const item=element("article");
           item.append(element("small",[time(d.at),d.actor,d.title].filter(Boolean).join(" · ")),
-            element("strong",({advance:"Next research question selected",continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",complete:"Completion accepted",stalled:"No further check",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
+            element("strong",({supervisor:"Sent for independent review",advance:"Next research question selected",continue:"Continued within scope",human:"Requested your judgment",stop:"Stopped",complete:"Completion accepted",stalled:"No further check",hold:"Kept on hold",reuse:"Allowed provisional reuse",reviewed:"Reviewed the draft"})[d.action]||d.action),element("p",d.reason));
           list.append(item);
         }
         host.append(list);

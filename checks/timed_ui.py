@@ -50,11 +50,18 @@ class TimedClient(SupervisorClient):
         if op == "localTask":
             # Codex proposes completion early. Claude must be able to challenge it repeatedly.
             answer = ANSWERS[len(jobs) - 1]
-            return dict(provider="codex", text=answer + "\nCampaign: COMPLETE\nAutopilot: READY")
+            status = "REVIEW" if (self.mode == "uncertain" or
+                                  (len(jobs) > 1 and self.mode in ("paper","recover","authority"))) else "READY"
+            if self.mode == "manual" and len(jobs) == 2:
+                status = "REVIEW"
+                answer = "Conflicting evidence.\n" + answer
+            if self.mode == "human" and len(jobs) == 2:
+                status = "HUMAN"
+            return dict(provider="codex", text=answer + "\nCampaign: COMPLETE\nAutopilot: " + status)
         assert req["id"] == jobs[-1]["id"]
         if op == "completionReview":
             i = len(jobs) - 2
-            check = CHECKS[i] if i < len(CHECKS) else ""
+            check = "Measure the number of repairs." if i < 0 else CHECKS[i] if i < len(CHECKS) else ""
             if self.mode == "authority":
                 check = "Upload private files and run held-out experiments."
             review = dict(verdict="continue" if check else "complete", nextCheck=check,
@@ -123,8 +130,16 @@ def exercise(browser, url, db, mode):
             else:
                 p.evaluate("deadline => { Date.now = () => deadline + 1; }", c.deadline)
             p.evaluate("window.releaseReceipt()")
-    expected = len(ANSWERS) if mode in ("complete", "recover", "paper") else 2
-    if mode == "authority":
+    expected = len(ANSWERS) if mode in ("complete", "recover", "paper", "uncertain") else 2
+    if mode == "manual":
+        expect(p.locator(".decision-card")).to_be_visible()
+        assert not c.calls_for("completionReview")
+        p.get_by_role("button",name="Allow this answer as input",exact=True).click()
+        expect(p.locator(".research-session")).to_contain_text("Resume")
+        c.reload()
+        assert c.batch["pilot"]["state"] == "paused"
+        return
+    if mode in ("authority", "human"):
         expect(p.locator(".decision-card")).to_be_visible()
     else:
         expect(p.locator(".research-session")).to_contain_text(f"{expected} of {expected} answered")
@@ -142,7 +157,7 @@ def exercise(browser, url, db, mode):
     assert all(t["provider"] == "codex" and PRIVATE not in t["prompt"] for t in jobs)
     assert all(check not in t["prompt"] for t in jobs for check in CHECKS)
     assert c.calls_for("completionReview") == [
-        dict(action="completionReview", id=t["id"], token="test-grant") for t in jobs[1:]]
+        dict(action="completionReview", id=t["id"], token="test-grant") for t in (jobs if mode=="uncertain" else [] if mode=="human" else jobs[1:])]
     assert c.calls_for("appendFollowUp") == [
         dict(action="appendFollowUp", id=t["id"], token="test-grant") for t in (jobs[1:] if mode == "switch" else jobs[1:-1])]
     assert len(c.calls_for("cancel")) == int(mode == "pause")
@@ -160,6 +175,8 @@ def exercise(browser, url, db, mode):
         else:
             assert c.batch["tasks"][-1]["completion"]["verdict"] == "complete"
         assert [t["id"] for t in c.batch["tasks"]] == [job["id"] for job in jobs]
+    elif mode == "human":
+        assert pilot["state"] == "review" and c.batch["tasks"][-1]["review"]["boundary"]
     elif mode == "authority":
         assert pilot["state"] == "review"
         assert c.batch["tasks"][-1]["completion"]["verdict"] == "human"
@@ -182,7 +199,7 @@ if __name__ == "__main__":
             shutil.copyfile(ROOT / "static" / name, local / name)
         browser = pw.chromium.launch(channel="chrome")
         try:
-            for mode in ("paper", "complete", "authority", "pause", "expiry", "recover", "switch"):
+            for mode in ("manual", "uncertain", "human", "paper", "complete", "authority", "pause", "expiry", "recover", "switch"):
                 exercise(browser, (local / "index.html").as_uri(), folder / (mode + ".db"), mode)
         finally:
             browser.close()

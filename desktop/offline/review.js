@@ -38,6 +38,8 @@ const scientificReview=(()=>{
     const dissent=reviews.find(r=>r.verdict!=="continue");
     if (review.checks?.length) return {label:"Arithmetic checked",detail:review.reason};
     if (review.acknowledged) return {label:"Reviewed by you",detail:dissent?.reason||review.reason};
+    if (review.action==="supervisor") return {label:task.completion?"Withheld":"Awaiting supervisor",
+      detail:task.completion?.reason||review.reason};
     if (review.action!=="continue") return {label:review.action==="pending"?"Review pending":"Your decision needed",
       detail:dissent?.reason||review.reason||"Review in progress."};
     if (reviews.length===3 && !dissent) return {label:"Council supports reuse",detail:"Three separate reviews with the task provider. Findings remain unverified."};

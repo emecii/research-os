@@ -754,13 +754,13 @@ function studioRoundtrip(ui) {
     if (t.review?.action!=="pending") return;
     const scopeCheck=Decisions.assess(Decisions.scope(s),t);
     const decision=workspaceBlocker(t)?workspaceReview():scopeCheck.action!=="none"?
-      {action:"human",level:3,reason:scopeCheck.reason}:window.Autopilot.route(t,batch.pilot?.council,batch.context);
-    t.review=decision.action==="continue" || decision.action==="human"?decision:{
+      {action:"human",level:3,reason:scopeCheck.reason}:window.Autopilot.route(t,batch.pilot?.council,batch.context,batch);
+    t.review=["continue","human","supervisor"].includes(decision.action)?decision:{
       action:"human",level:3,reason:"Review was interrupted. Check this answer before continuing."
     };
     DecisionBriefs.record(batch,t,t.review);
   }
-  const unresolved=t=>t.review && t.review.action!=="continue" && !t.review.acknowledged;
+  const unresolved=t=>t.review && !["continue","supervisor"].includes(t.review.action) && !t.review.acknowledged;
   const needsDecision=t=>unresolved(t) && t.review.action!=="pending";
   const heldOnly=tasks=>tasks.some(needsDecision) && tasks.every(t=>!unresolved(t) || t.review.held);
   const awaitingReview=({pilot,tasks})=>pilot?.campaign?.timed && pilot.state==="paused" && !pilot.campaign.reason && tasks.every(t=>t.answer && !unresolved(t));
@@ -853,7 +853,8 @@ function studioRoundtrip(ui) {
       const receipt=DecisionBriefs.record(batch,t,t.review,{at:event.at,action:standalone?"reviewed":"reuse",
         reason:standalone?"Reviewed the isolated draft. No changes applied.":"Allowed provisional reuse after review. No new authority or verification."});
       (pilot.events ||= []).push(event);
-      if (!liveUpdate) pilot.state=tasks.some(unresolved)?"review":tasks.some(v=>!v.answer)?"paused":"complete";
+      if (!liveUpdate) pilot.state=tasks.some(unresolved)?"review":
+        tasks.some(v=>!v.answer) || (pilot.campaign?.timed && !pilot.campaign.reason && !t.completion)?"paused":"complete";
       if (!await changed(s)) {
         DecisionBriefs.rollback(batch,receipt);
         if (previousHold) t.review.held=previousHold;
@@ -1070,7 +1071,7 @@ function studioRoundtrip(ui) {
       tasks.forEach((t,i)=>{
         const {row,state}=rows[i];
         const waiting=t.dependsOn.map(id=>tasks.findIndex(d=>d.id===id)).filter(j=>!tasks[j]?.answer || unresolved(tasks[j]));
-        const mode=t.review?.action==="pending"?"review":unresolved(t)?"decision":t.answer?"done":t.interruption?"interrupted":t===task?"current":t.retryPending?"retry":waiting.length?"blocked":"queued";
+        const mode=["pending","supervisor"].includes(t.review?.action)?"review":unresolved(t)?"decision":t.answer?"done":t.interruption?"interrupted":t===task?"current":t.retryPending?"retry":waiting.length?"blocked":"queued";
         row.dataset.mode=mode;
         state.textContent=({interrupted:"Retry limit reached",retry:"Retry queued",done:t.review?.acknowledged?"Allowed by you":t.review?.checks?.length?"Arithmetic checked":t.review?.reviews?.length?"Council allowed reuse":"Complete",review:"Reviewing",decision:"Decision needed",current:started?"Running":"Starting",blocked:"Waiting for "+waiting.map(j=>j+1).join(", "),queued:"Queued"})[mode];
         if (t.answer && !row.querySelector(".run-answer")) {
@@ -1129,6 +1130,8 @@ function studioRoundtrip(ui) {
         const checkpoint=timed && !task && done()===tasks.length && !tasks.some(unresolved);
         if ((task?.cycle || checkpoint) && pilot?.supervisor) {
           const subject=ResearchCampaign.candidate(batch);
+          if(!subject && tasks.some(t=>t.review?.action==="supervisor" && !t.completion))
+            throw Error("The supervisor could not match this answer. No further work was started.");
           if(subject) {
             const previous=subject.completion;
             // A fresh grant after a pause needs fresh guidance. A recovered
@@ -1155,6 +1158,9 @@ function studioRoundtrip(ui) {
               const actor=decision.local?"Studio":reviewer;
               (pilot.decisions ||= []).push({taskId:subject.id,title:subject.title,actor,at:decision.at,
                 action:decision.newQuestion?"advance":decision.verdict,level:decision.verdict==="human"?3:2,reason:decision.reason});
+              if(subject.review?.action==="supervisor" && ["continue","complete"].includes(decision.verdict)) {
+                subject.review={...subject.review,action:"continue",reason:"Supervisor reviewed the uncertainty. Findings remain provisional."};
+              }
               if(decision.verdict==="human") {
                 subject.review={...subject.review,action:"human",level:3,boundary:true,reason:decision.reason};
                 delete subject.review.acknowledged;
@@ -1243,7 +1249,7 @@ function studioRoundtrip(ui) {
           const scopeCheck=rule && Decisions.assess(rule,task);
           task.review=scopeCheck && scopeCheck.action!=="none"?
             {action:"human",reason:scopeCheck.reason,level:3}:
-            workspaceBlocker(task)?workspaceReview():await window.Autopilot.review({task,token,deadline,context:batch.context,council:pilot.council,
+            workspaceBlocker(task)?workspaceReview():await window.Autopilot.review({task,batch,token,deadline,context:batch.context,council:pilot.council,
             call:async(action,body)=>{
               stream.push(task,body.role);
               try {
@@ -1334,12 +1340,12 @@ function studioRoundtrip(ui) {
           }
           if (t.completion) card.append(ResearchTimeline.reviewCard(t,element));
           if (t.workspace && !needsDecision(t)) card.append(workspaceReceipt(s,t));
-          if (!workspaceBlocker(t) && !unresolved(t)) ui.experiments.offer(s,card,t.answer,t.title);
+          if (!workspaceBlocker(t) && !unresolved(t) && t.review?.action!=="supervisor") ui.experiments.offer(s,card,t.answer,t.title);
           card.append(renderResearchText(t.answer));
         }
         card.append(details("Brief and evidence",[t.description,batch.context,...t.criteria,
           t.digest && "Response SHA-256 · "+t.digest].filter(Boolean).join("\n\n")));
-        if (t.answer && !workspaceBlocker(t) && !unresolved(t)) {
+        if (t.answer && !workspaceBlocker(t) && !unresolved(t) && t.review?.action!=="supervisor") {
           if (s.returns?.some(r=>r.id===t.id)) card.append(element("small","Added to notebook"));
           else card.append(button("Use result",async()=>{
             s.returns ||= [];
