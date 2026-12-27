@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Guest review · Research OS</title>
+<link rel="stylesheet" href="/review.css">
+<script defer src="/markdown-it.min.js"></script><script defer src="/katex.min.js"></script>
+<script defer src="/research-text.js"></script><script defer src="/review.js"></script>
+</head><body>
+<header><b>Research OS</b><span>Guest review</span><button id="close" hidden>End review</button></header>
+<div id="notice" role="status">Opening snapshot…</div>
+<main hidden>
+<article><small id="posted"></small><h1 dir="auto"></h1><div id="result" dir="auto"></div></article>
+<aside><h2>Steer the research</h2>
+<p>Suggest a next step or flag a concern. Your feedback goes to the researcher for review. It cannot start a run.</p>
+<form><label for="text">Your comment</label>
+<textarea id="text" dir="auto" rows="5" maxlength="2000" required placeholder="What should we test next, and why?"></textarea>
+<button id="send">Post comment</button><div id="status" role="status"></div></form>
+<p id="expiry"></p>
+<h2 id="count">Comments</h2><div id="thread"></div></aside>
+</main>
+</body></html>

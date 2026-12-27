@@ -249,3 +249,20 @@ extension StudioSync {
     }
   }
 }
+
+extension StudioSync {
+  func reviewAccess(_ action:String, id:String?) async throws -> [String:Any] {
+    guard let token = credential else { throw LoginExpired() }
+    let data:Data
+    if action == "reviews" {
+      data = try await request("/reviews",token)
+    } else {
+      guard ["review-create","review-revoke"].contains(action),let id,
+            UUID(uuidString:id)?.uuidString.lowercased() == id else { throw StudioFailure("Invalid review request.") }
+      data = try await request("/"+action,token,["id":id])
+    }
+    guard let response = try JSONSerialization.jsonObject(with:data) as? [String:Any]
+      else { throw StudioFailure("Refresh review access and try again.") }
+    return response
+  }
+}

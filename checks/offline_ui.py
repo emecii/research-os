@@ -31,6 +31,7 @@ window.webkit={messageHandlers:{studio:{postMessage:async req=>{
     case "recent":return window.choice || {title:"Study B",provider:"claude",messages:[{role:"assistant",text:"Previous answer"}],question:"Check this."};
     case "publish":if(window.failure) throw Error("No connection");return {ok:true};
     case "remove":return {ok:true};
+    case "reviews":return {reviews:[]};
     case "lab":return true;
     default:throw Error("Unexpected call "+req.action);
   }

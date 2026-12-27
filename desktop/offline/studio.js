@@ -874,16 +874,38 @@
     tools = {...tools, ...await call(tools.linked || tools.remembered ? "unlink" : "link")};
     await dashboard();
   }
-  function publishPreview(s,m) {
+  function progressPicker() {
+    const file = element("input");
+    file.type="file";
+    file.accept=".md,.txt";
+    file.hidden=true;
+    file.onchange=async()=>{
+      const item=file.files[0];
+      if (!item) return;
+      try {
+        if (!/\.(md|txt)$/i.test(item.name) || item.size>256000)
+          throw Error("Choose a Markdown or text report up to 64,000 characters.");
+        const text=new TextDecoder("utf-8",{fatal:true}).decode(await item.arrayBuffer()).trim();
+        if (!file.isConnected || !$("sheet").open) return;
+        if (!text || text.includes("\0") || text.length>64000)
+          throw Error("Use 1–64,000 characters of plain text.");
+        const title = text.match(/^#\s+([^\n]+)/)?.[1].slice(0,180) || "Research update";
+        publishPreview(null,{text},title);
+      } catch (e) { notify(e); }
+      finally { file.value=""; }
+    };
+    return line(button("Share progress file…",()=>file.click()),file);
+  }
+  function publishPreview(s,m,defaultTitle="Research result") {
     sheet("Share one result");
     explain("Only this title and text will be copied to your private cloud dashboard. Check for private details. Other notes, drafts and future edits stay here.");
-    const title = field("Dashboard title","Research result");
+    const title = field("Dashboard title",defaultTitle);
     const body = field("Result to share",m.text,true,64000);
     explain("If the dashboard is unavailable, the encrypted copy will wait here for your manual retry.");
     controls(button("Save for later",()=>approve(false)), button("Send to dashboard",()=>approve(true),"primary"));
     async function approve(send) {
-      const copy = {id:uuid(),title:required(title),text:required(body),sessionId:s.id,
-        messageId:m.id,status:"pending",at:now()};
+      const copy = {id:uuid(),title:required(title),text:required(body),
+        ...(s?{sessionId:s.id,messageId:m.id}:{}),status:"pending",at:now()};
       state.publications.unshift(copy);
       const ok = await exclusive(() => changed());
       if (!ok) { refreshButtons(); close(); return; }
@@ -925,6 +947,24 @@
       await transfer(copy);
     },"danger"));
   }
+  async function reviewControl(p,action) {
+    let result;
+    try { result = await exclusive(()=>call(action,{id:p.id,title:p.title})); }
+    finally { await dashboard(); }
+    if (result?.copied) $("fields").prepend(element("p","Guest link copied. Paste it privately within two minutes. Replacing it disables the old link.","review-success"));
+  }
+  function reviewPanel(block,p,r) {
+    const panel = element("div","","guest-panel");
+    panel.append(element("strong",r?.active ? "Guest access until "+date(r.expires_at) : r ? "Guest access closed" : "Private snapshot"));
+    const buttons = line(button(r?.active ? "Replace link…" : "Create review link…",()=>reviewControl(p,"review-create"),"primary"));
+    if (r?.active) buttons.append(button("Revoke link",()=>reviewControl(p,"review-revoke"),"danger"));
+    panel.append(buttons);
+    if (r?.comments.length) {
+      panel.append(element("strong","Guest comments · "+r.comments.length));
+      for (const c of [...r.comments].reverse()) panel.append(element("small",date(c.at)),element("div",c.text,"guest-comment"));
+    }
+    block.append(panel);
+  }
   async function dashboard() {
     refreshButtons();
     try { tools = await call("status"); } catch { tools = {}; }
@@ -934,6 +974,13 @@
       button(tools.linked || tools.remembered ? "Disconnect" : "Connect dashboard", () => exclusive(link))));
     if (!state.publications.length)
       explain("Use Share result on a note or agent reply to review exactly what goes to your dashboard.");
+    $("fields").append(progressPicker());
+    const panels = [];
+    const update = button("Refresh comments",dashboard);
+    if (state.publications.some(p=>p.status==="published")) {
+      explain("Anyone with a review link can read one copy and comment for up to 7 days. Guest identity is unverified. Comments stay out of agent prompts.");
+      $("fields").append(tools.linked ? update : button("Connect for reviews",async()=>{ await exclusive(()=>call("link")); await dashboard(); }));
+    }
     for (const p of state.publications) {
       const block = element("div","","publication");
       const pending = p.status === "pending", removing = p.status === "removing";
@@ -952,6 +999,16 @@
       else if (!removing) actions.append(button("Remove…",()=>removePreview(p)));
       block.append(actions);
       $("fields").append(block);
+      if (p.status==="published" && tools.linked) panels.push([block,p]);
+    }
+    if (panels.length) {
+      update.disabled=true;
+      update.textContent="Checking comments…";
+      try {
+        const {reviews}=await call("reviews");
+        for (const [block,p] of panels) reviewPanel(block,p,reviews.find(r=>r.id===p.id));
+      } catch (e) { if(update.isConnected) notify(e); }
+      finally { update.disabled=false; update.textContent="Refresh comments"; }
     }
   }
   $("sync").onclick = dashboard;

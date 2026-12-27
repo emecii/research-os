@@ -172,6 +172,10 @@ def transition(db, task_id, action, data, now, actor=LOCAL):
 
 
 def tasks(path, route, data=None, authorization=None, shared=False):
+    if route == "/api/review":
+        # A review link never establishes a lab principal.
+        import publication
+        return publication.guest(path, data, authorization, shared)
     if route == "/api/managed" or route.startswith("/api/managed/"):
         import managed_auth
         return managed_auth.dispatch(path, route, data, authorization, shared)

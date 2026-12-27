@@ -774,6 +774,34 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           reply(try await research(action,body),nil)
         case "recent": recent(reply)
         case "lab": openLab(); reply(true,nil)
+        case "reviews","review-create","review-revoke":
+          guard !syncing else { throw StudioFailure("Wait for the current sync to finish.") }
+          syncing = true
+          defer { syncing = false }
+          if !sync.linked { _ = try await link() }
+          let id = body["id"] as? String
+          if action == "review-create" {
+            guard let title = body["title"] as? String,
+              confirm("Copy a guest link for “"+String(title.prefix(180))+"”?",
+              "Anyone with the link can read this snapshot and add comments for up to 7 days. It replaces any earlier link. Share privately.", "Create and copy")
+              else { throw StudioFailure("No link created.") }
+          }
+          let response = try await sync.reviewAccess(action,id:id)
+          if action == "review-create" {
+            guard let key = response["token"] as? String,
+              key.range(of:#"\Aros_review_[A-Za-z0-9_-]{43}\z"#,options:.regularExpression) != nil
+              else { throw StudioFailure("Link not confirmed. Check access before retrying.") }
+            let board = NSPasteboard.general
+            board.prepareForNewContents(with:.currentHostOnly)
+            board.setString("",forType:NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+            guard board.setString(origin+"/review.html#"+key,forType:.string)
+              else { throw StudioFailure("Link created but copy failed. Replace it or revoke access.") }
+            let version = board.changeCount
+            DispatchQueue.main.asyncAfter(deadline:.now()+120) {
+              if NSPasteboard.general.changeCount == version { NSPasteboard.general.clearContents() }
+            }
+            reply(["copied":true],nil)
+          } else { reply(response,nil) }
         case "link","publish","remove","unlink":
           guard !syncing else { throw StudioFailure("Finish the current sync first.") }
           syncing = true
