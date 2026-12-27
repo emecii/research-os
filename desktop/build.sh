@@ -10,7 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Research OS.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/runner"
 mkdir "$app/Contents/Resources/offline"
-cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,experiments.js,auto-lab.js,live-review.js,workflow.js,evidence.js,planner.js,decisions.js,memory.js,review.js,project.js,timeline.css,timeline.js,activity.js,briefs.js,campaign.js,autopilot.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
+cp static/delegation.js desktop/continuation.js desktop/offline/{index.html,studio.css,studio.js,venues.js,venue-index.js,venues-license.txt,experiments.js,auto-lab.js,live-review.js,workflow.js,evidence.js,planner.js,decisions.js,memory.js,review.js,project.js,timeline.css,timeline.js,activity.js,briefs.js,campaign.js,autopilot.js,roundtrip.js} static/{session-import.js,research-text.js,markdown-it.min.js,katex.min.js} "$app/Contents/Resources/offline/"
 cp desktop/{local_turn,native_turn,workspace_turn,autonomous,experiment_turn,monty_run,compute_profiles,metal_run,research_memory}.py "$app/Contents/Resources/runner/"
 mkdir "$app/Contents/Resources/recent"
 cp desktop/continuation.js desktop/recent/{index.html,picker.css,picker.js} static/session-import.js "$app/Contents/Resources/recent/"

@@ -992,6 +992,10 @@
     exclusive,call,changed,draw,current,entry,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,
     library:()=>state, busy:()=>!!active,
     localBusy:id=>{active=id?{id,local:true}:null;draw(false);}});
+  $("venues").onclick=()=>{
+    menu(false);
+    window.Venues.show({$,element,button,sheet,close,call,current,entry,changed,draw,info,controls});
+  };
   $("retry").onclick = load;
   load();
 })();

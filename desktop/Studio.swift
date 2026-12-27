@@ -394,6 +394,13 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
       }
       do {
         switch action {
+        case "conferenceCalendar":
+          let catalog = try await VenueSource.refresh()
+          reply(["catalog":catalog],nil)
+        case "conferenceSource":
+          guard let key=body["key"] as? String, let url=VenueSource.url(key),
+                NSWorkspace.shared.open(url) else { throw StudioFailure("Could not open the publication source.") }
+          reply(["opened":true],nil)
         case "load": reply(try load(),nil)
         case "save":
           guard let next = body["state"] as? [String:Any], let rev = body["revision"] as? Int,
@@ -1124,5 +1131,53 @@ extension Studio {
     progress("started")
     return try await turn.adapter("workspace_turn",["files":files,"fingerprint":fingerprint,
       "executable":executable,"provider":"codex","seconds":seconds,"prompt":prompt,"outputRoot":base.path,"checkTests":checkTests],progress:progress)
+  }
+}
+
+// Public resources only. The bridge accepts no destination URL, search text or notebook data.
+enum VenueSource {
+  static func url(_ key:String) -> URL? {
+    let links=[
+      "icml":"https://icml.cc/Conferences/2027/Dates",
+      "acl":"https://2027.aclweb.org/calls/main/",
+      "colt":"https://www.learningtheory.org/colt2027/cfp.html",
+      "ijcai":"https://2027.ijcai.org/ijcai-2027-call-for-papers-main-track/",
+      "icml-stats":"https://media.icml.cc/Conferences/ICML2026/ICML2026_Fact_Sheet.pdf",
+      "acl-stats":"https://aclanthology.org/2026.acl-long.0.pdf",
+      "calendar":"https://ccfddl.com/"
+    ]
+    if let link=links[key] { return URL(string:link) }
+    guard key.range(of:#"\A(?:(?:icml|colt)/[a-z0-9-]{1,60}|(?:acl|ijcai)/[0-9]{1,5})\z"#,options:.regularExpression) != nil else {return nil}
+    let id=key.split(separator:"/")[1]
+    if key.hasPrefix("acl/") {return URL(string:"https://aclanthology.org/2026.acl-long.\(id)/")}
+    if key.hasPrefix("ijcai/") {return URL(string:"https://ijcai.org/proceedings/2026/\(id)")}
+    let volume=key.hasPrefix("icml/") ? "306":"336"
+    return URL(string:"https://proceedings.mlr.press/v\(volume)/\(id).html")
+  }
+  private final class NoRedirect:NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+      completionHandler(nil)
+    }
+  }
+  static func refresh() async throws -> String {
+    let cfg=URLSessionConfiguration.ephemeral
+    cfg.httpShouldSetCookies=false
+    cfg.urlCredentialStorage=nil
+    cfg.timeoutIntervalForResource=20
+    let session=URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
+    defer { session.invalidateAndCancel() }
+    let target=URL(string:"https://ccfddl.com/conference/allconf.json")!
+    let (bytes,response)=try await session.bytes(from:target)
+    guard (response as? HTTPURLResponse)?.statusCode==200, response.expectedContentLength<=4000000 else {
+      throw URLError(.badServerResponse)
+    }
+    var data=Data()
+    for try await byte in bytes {
+      guard data.count<4000000 else {throw URLError(.dataLengthExceedsMaximum)}
+      data.append(byte)
+    }
+    guard let json=String(data:data,encoding:.utf8) else {throw URLError(.cannotDecodeContentData)}
+    return json
   }
 }

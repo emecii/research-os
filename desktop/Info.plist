@@ -7,7 +7,7 @@
 <key>CFBundleName</key><string>Research OS</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.28.0</string>
-<key>CFBundleVersion</key><string>46</string>
+<key>CFBundleVersion</key><string>47</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>org.research-os.pilot.signin</string>
 <key>CFBundleURLSchemes</key><array><string>researchos-studio</string></array>

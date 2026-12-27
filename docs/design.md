@@ -105,3 +105,11 @@ The supervisor evaluates whether the objective has actually been met. A continua
 **Research timeline** displays the reviewer, reason, quoted evidence and suggested check. The native grant reserves each review before calling the provider and saves the reply for recovery. Completion is a judgment about the requested work. Scientific verification requires independent evidence.
 
 Fixed budgets remain available for one, two or three follow-ups. In those plans the same provider reviews intermediate follow-ups only while another slot remains. The final slot has no independent completion review.
+
+## Conference discovery in Studio
+
+Open **Conferences** in the sidebar. Search upcoming calls by topic or name. Check the first required deadline before planning around a full-paper deadline. The four featured calls link to official sources. Community listings are leads to verify. Refresh retrieves only the public CCFDDL feed. Searches and notebook contents stay on the Mac.
+
+Search previous proceedings by title and select examples to keep in a local study note. The bundled 2026 index covers ICML, ACL long papers, IJCAI proceedings and COLT. Proceedings counts can include other tracks and can differ from acceptance totals. Curated questions are editorial suggestions. Accepted examples alone cannot reveal the reasons for acceptance. Compare the closest paper's claim, evidence and weakest assumption with your own before revising.
+
+Regenerate public metadata with `python3 scripts/venue_index.py`. Review featured cutoffs, source links, examples and coverage separately in `desktop/offline/venues.js` and the native URL allowlist. Run `checks/venues_ui.py` against the built bundle before shipping.
