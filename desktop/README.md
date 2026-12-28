@@ -1,4 +1,4 @@
-# Research OS for Mac · 0.18.0
+# Research OS for Mac
 
 [Autopilot, Expert Council and recovery after sleep](../docs/autopilot-council.md)
 
@@ -67,7 +67,7 @@ Build a separate test copy with `desktop/build.sh --recent-preview`. Run `".runs
 
 ## Build and verify
 
-Install the Xcode Command Line Tools and run these commands from the repository root.
+Use macOS 13 or later with Python 3.11+ and the Xcode Command Line Tools. The build downloads and verifies pinned Monty runtime wheels. Run these commands from the repository root.
 
 ```sh
 desktop/build.sh

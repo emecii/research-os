@@ -1,6 +1,6 @@
 # Research OS launch decision
 
-**Recommendation on December 23, 2026 — keep research workspaces invite-only.** The [public demo](https://107.170.16.15/?demo=1) uses synthetic data and a simulated handoff. It exercises a review decision without granting access to a lab. Keep the walkthrough separate from real lab projects. A public listing should say how to obtain access, which features require a local provider subscription, and which platforms the team has actually tested.
+**Keep hosted research workspaces invite-only.** The hosted dashboard requires sign-in. Share the [local CPU example](../README.md#run-the-local-example) or [sample report](../examples/latency-report.txt) for an evaluation without lab credentials. Keep the walkthrough separate from real lab projects.
 
 ## Release rehearsal
 

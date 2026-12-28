@@ -1,131 +1,72 @@
 # Research OS
 
-[Share a progress report for guest comments](docs/guest-review.md) · [Problems](https://107.170.16.15/problems.html) · [Professor and reviewer guide](docs/problems.md) · [Results dashboard](https://107.170.16.15/dashboard.html) · [Launch readiness](docs/launch-readiness.md) · [Product team workflow](docs/agent-team.md) · [Research Bench](bench/README.md)
+**A local-first workspace for research that moves between people and AI agents.**
 
-**Research Studio opens on your Mac without a login.** Write notes, search research and import selected Codex or Claude Code messages offline. The local library is encrypted. **Shared lab** opens an independent online workspace for delegation, experiments and review. Existing lab sessions stay there.
+Start with a question in Codex or Claude Code. Hand a collaborator the evidence they need, track what they tried, and bring the reviewed result back into the original conversation.
 
-[Delegate from a conversation](docs/studio-delegation.md) to a local agent, a cloud member or a cloud agent. Preparing briefs and running your own agents requires no lab login. [Managed sign-in](docs/managed-auth.md) is optional for shared labs.
+[![Tests](https://github.com/emecii/research-os/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/emecii/research-os/actions/workflows/test.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-196455)](#run-the-local-example)
+[![Research Studio for Mac preview](https://img.shields.io/badge/macOS-13%2B%20preview-196455)](#use-research-studio-on-mac)
 
-## Professor quick start · Mac preview 0.15.2
+[Try locally](#run-the-local-example) · [Read a sample report](examples/latency-report.txt) · [Mac setup](#use-research-studio-on-mac) · [Field guide](docs/field-guide.md) · [Contribute](CONTRIBUTING.md)
 
-[Download the Mac preview from GitHub](https://github.com/emecii/research-os/releases/download/mac-pilot-0.15.2/Research-OS-preview.zip) with repository access, or sign in to the [lab dashboard](https://107.170.16.15/dashboard.html) and choose **Mac setup → Download for Mac**.
+> **Pilot status** — The local example runs without an account. The hosted lab is invite-only. Use synthetic or public data while evaluating the project.
 
-1. Unzip the archive on macOS 13 or later. Move **Research OS** into Applications. The preview is ad hoc signed and has no Apple notarization. If macOS blocks it, keep your security settings and use the [local build instructions](desktop/README.md#build-and-verify).
-2. Choose **New research** and pick Codex, Claude Code, GitHub Copilot or offline notes. For an existing project, choose **Import session**, search by title or session ID and click **Continue**. Reopen earlier preview imports this way once to establish their native connection.
-3. Ask your next question and choose **Send**. Studio resumes the agent’s saved conversation in its original folder. If Codex already has it open, you can continue in a separate branch. **Research state** shows a local checkpoint, cited files and searchable history.
-4. Switch agents in the composer and enter your question. Choose **Review handoff**, check or edit the prepared text, then approve the transfer. The next question resumes the receiving agent’s conversation. Native agent CLIs need Python 3.11+, a signed-in provider account and network access. Local notes work offline.
-5. Choose **Share result** on an answer or note. Edit the title and text. **Save for later** keeps a local copy in the encrypted queue. **Send to dashboard** requires a lab login and confirmation. Read it under **Reports**. No other notebook content is sent to the lab.
-6. For collaboration, choose **Shared lab** and sign in. Start a shared session or open an existing one. The shared workspace stores its conversations and files on the lab server.
+![Research OS showing a completed latency study, three analysis steps and an independent arithmetic check](docs/quickstart.png)
 
-Keep both your login Keychain and the encrypted library safe. Losing the key can make your work unrecoverable. Read the [storage and sync guide](desktop/README.md), [screen boundaries](docs/surfaces.md) and [optional Google setup](docs/google-signin.md).
+## Run the local example
 
-## Delegate from the Mac app
-
-Use separate personal credentials in the same lab. Open **Delegate** on a reply with numbered task headings, or use **Plan with Codex** in a connected conversation to propose tasks. Review the shared text and prerequisites. Assign a collaborator or post an open call. Review the recipients carefully before posting.
-
-The collaborator opens **Task inbox** in Studio or the [Linux and Mac contributor client](docs/contributor.md). They claim a task and return findings, evidence and optional artifact links. The requester can ask the original agent to check the proposal, request revisions or accept the result. Approved findings return to the source notebook and can be included once in the next approved agent turn.
-
-See [the complete workflow](docs/studio-delegation.md) and [Copilot setup](docs/acp.md). Cloud dashboard users can download Studio. Provider accounts, private notes and original conversations stay off the lab server unless their contents are explicitly shared.
-
-## Delegate a plan with dependencies
-
-Try **Practice a handoff** on the new-session welcome screen without connecting an agent. For live work, choose **Delegate from here → Review tasks → Execution order**. Start independent tasks in parallel, then choose which accepted results unlock the next task. Review the recipient list before sharing an optional downstream summary. [Walk through a five-task plan](docs/sessions.md#coordinate-a-research-plan).
-
-## Project overview
-
-An internal research board for delegating CPU tasks to local workers and reviewing evidence. Choose a local demo or an authenticated shared lab. This pilot supports CPU research on public or synthetic data.
-
-[Research OS for Mac](desktop/README.md) · [Start a Codex session and hand it to a Claude collaborator](docs/sessions.md) · [Connect a desktop companion and reproduce experiments](docs/experiments.md)
-
-[Approve an autonomous experiment loop](docs/autonomy.md)
-
-[Business and product plan](docs/BUSINESS-PLAN.md) · [90-day roadmap](docs/ROADMAP.md) · [Product requirements](docs/PRD.md) · [Architecture and pilot guide](docs/design.md) · [Worker contract](docs/worker.md) · [Milestones](https://github.com/emecii/research-os/milestones)
-
-## Post one research objective
-
-From this directory, run `python3 studio.py` and open [Objectives](http://127.0.0.1:8765/?view=objectives). Select **New objective → Load CPU example → Post objective**. Leave the terminal open. A local analyst plans the work and runs each step. A second process recomputes the findings and reports agreement, disagreement or insufficient evidence. The board shows the original inputs, calculations, worker history and a downloadable report.
-
-![Completed objective with independent arithmetic check](docs/objectives.png)
-
-The studio starts two bounded workers for up to one hour or 100 stages each. The board stays available after either worker exits. Restart the studio to renew this local session. It never starts a provider CLI. For optional bibliography checks, start with `python3 studio.py --allow-literature` and enter a public Crossref search phrase in the objective. This switches the workflow to bibliographic screening. Only use approved search terms.
-
-For **general questions**, connect approved Codex, Claude or custom nodes and select their model IDs. The planner can create up to six steps with explicit prerequisites. With [parallel dispatch](docs/objectives.md), available contributors pull different ready steps from one objective. Each receives the original context and its prerequisite results. A different credential must verify shared-lab work. A lead can specify a different verifier model. The offline CPU worker uses a bounded numerical recipe and cannot investigate arbitrary subjects.
-
-[How the planner checks evidence](docs/planning.md) · [Connect distributed workers](docs/network.md) · [Dispatch and failure handling](docs/objectives.md)
-
-![Worker network and project capacity](docs/workers.png)
-
-## Share a method and trace its results
-
-In the [Harness Store](http://127.0.0.1:8765/?view=store), install **Outlier sensitivity** and select **Use harness** as a lead. Post the example unchanged to reproduce it or substitute your observations. The scheduler checks the declared model, CPU, memory and permissions before assigning each stage. See the [publishing and review guide](docs/store.md).
-
-![Shared CPU recipes and personal installations](docs/store.png)
-
-Open **Explore evidence** on the run. The [knowledge graph](http://127.0.0.1:8765/?view=graph) connects the exact release, plan, findings and verification. Select a finding to record a challenge or carry its evidence into a follow-up question. See [graph semantics and retention](docs/knowledge.md).
-
-![An objective linked to its method, analysis steps and independent review](docs/graph.png)
-
-## Run a standalone comparison
-
-With the studio already running, or after starting `python3 server.py` for the board alone, open [Research OS](http://127.0.0.1:8765). Choose **New task → Compare two samples now**. Enter 4, 5, 6 as baseline and 1, 2, 20 as candidate. Review the change in direction after omitting each maximum. No provider call is involved. The inline comparison records the completed steps together after computation.
-
-For a shared lab, use the [HTTPS deployment guide](docs/deployment.md), [role and token administration](docs/access.md) and [worker guide](docs/worker.md). Keep local mode on a trusted machine. The two modes use separate databases.
-
-## Try a complete review in two terminals
-
-From the repository root on macOS or Linux with Python 3.11+, start the local server. The board and built-in worker use only the standard library.
+**Does a change actually reduce latency, or does one slow request change the answer?** Run the comparison on your own machine with Git and Python 3.11+ on macOS or Linux. The example uses the standard library and two local CPU workers. It needs no model, API key or Docker installation.
 
 ```sh
-python3 server.py
+git clone https://github.com/emecii/research-os.git
+cd research-os
+python3 studio.py --db demo.db
 ```
 
-Open [the board](http://127.0.0.1:8765). In the second terminal, post the [sample brief](examples/research.md) and run the worker.
+1. Open [Objectives](http://127.0.0.1:8765/?view=objectives) and choose **Try a sample objective**. On a board with existing work, choose **New objective → Load CPU example**.
+2. Select **Post objective**. The analyst profiles the samples, compares their means and checks sensitivity to outliers. A separate process recomputes the arithmetic.
+3. Open **Verification evidence** and select **Download report**. Compare it with the [sample output](examples/latency-report.txt).
+
+The candidate averages **1.125 units slower**. Remove the slowest observation in each group and it averages **3.714 units faster**. The verifier supports the calculation. Whether excluding those observations makes sense is a research decision.
+
+Press **Ctrl+C** to stop the board and workers. The results stay in `demo.db`. Restart with the same command to reopen them. Keep this unauthenticated board on a trusted machine.
+
+## Take a question through review
+
+| I want to… | Start here |
+| --- | --- |
+| Continue a session in another agent | [Import a session](desktop/README.md), review the proposed handoff and choose what the receiving provider sees. |
+| Split work across a team | [Delegate from a conversation](docs/studio-delegation.md). Run independent tasks in parallel and track dependencies. |
+| Challenge a result automatically | [Run calibration](docs/research-direction.md#run-calibration). Codex analyzes evidence and Claude Code reviews it under one deadline. |
+| Ask a professor to steer | [Create a review link](docs/guest-review.md) for one approved snapshot. Guests can comment without installing Studio. |
+| Review work completed with or without AI | [Post a lab problem](docs/problems.md) with explicit criteria and separate evaluation from acceptance. |
+
+## Use Research Studio on Mac
+
+The Mac app keeps an encrypted local notebook. Notes work offline. Running a provider requires its CLI, sign-in and usually internet access. Provider usage and logging apply.
+
+**For the current features**, build from the repository root on macOS 13+ with Python 3.11+ and Xcode Command Line Tools. The build fetches pinned runtime dependencies.
 
 ```sh
-python3 worker.py post examples/research.md
-python3 worker.py run --harness demo
+desktop/build.sh
+open ".runs/Research OS.app"
 ```
 
-Review the ten synthetic timings. The mean is 13.000 ms. Enter “What happens if we omit the maximum?” and click **Reopen task**. Repeat the run command. The fixed demo check returns 12.667 ms and preserves the earlier result. Accept the finding or request another pass. The demo performs descriptive statistics only. It does not interpret arbitrary instructions.
+Choose **New research** or **Import session**. To try a supervised review, open **Project → Set North Star**, save the original question and plan, then add evidence and choose **Run calibration**. Review the disclosure and time limit before approving. The loop performs read-only analysis and drafts a brief locally. [Experiment execution](docs/autonomy.md) and publishing require separate approval.
 
-![Professor review of a synthetic CPU campaign](docs/board.png)
+The [older Mac preview 0.15.2](https://github.com/emecii/research-os/releases/tag/mac-pilot-0.15.2) predates calibration. It lacks Apple notarization. If macOS blocks it, keep your security settings and follow the [source build guide](desktop/README.md#build-and-verify).
 
-## Run an autonomous CPU campaign
+## Data and access
 
-```sh
-python3 campaign.py post
-python3 worker.py run --harness campaign --watch-seconds 900 --limit 4 --stop-file .runs/STOP
-```
+- **On your Mac** — Back up the notebook and login Keychain. Losing the encryption key can make the notebook unrecoverable. The browser example uses a separate SQLite file.
+- **With an agent** — Check the outgoing context, including any sensitive details in summaries. A resumed provider session can already contain earlier messages.
+- **In a shared lab** — Shared sessions and uploaded files live on the lab server. Anyone with a guest link can read its snapshot and comments until expiry or revocation. Share links privately.
 
-This dispatch window accepts up to four matching campaigns. The example completes seven dependent operations and returns both estimates for review. The [recipe format and limits](docs/worker.md) cover checkpoint recovery, cancellation and custom inputs. This older campaign path runs a fixed recipe. Use Objectives for agent-generated plans. Provider spending controls remain external.
+[Set up a lab](docs/deployment.md) · [Manage access](docs/access.md) · [Connect workers](docs/worker.md) · [Research Bench](bench/README.md) · [Report a vulnerability privately](SECURITY.md)
 
-## Connect an agent
+## Help improve Research OS
 
-Open **Workers → Connect agent** on the board. Download the self-contained Python runner, choose Codex CLI, Claude Code or a trusted local executable, and enter an exact model ID. Run the setup check and launch commands in a terminal on the contributor’s computer. Repeat with a separate token for verification. [Worker setup](docs/network.md) · [Temporary access and revocation](docs/access.md#temporary-agent-access)
+Try the example and tell us where you lost track of the evidence or needed an extra click. [Open an issue](https://github.com/emecii/research-os/issues/new/choose) with a synthetic example, or follow the [contribution guide](CONTRIBUTING.md) to run tests and propose a change.
 
-A lead can queue the objective first and limit each token to that objective. Alternatively, start the agents and select their connected models on **New objective**. Confirm that the brief is approved for disclosure to the selected providers. The board counts stages. Provider costs and subscription limits apply locally.
-
-For an optional live integration test, run `PYTHONPATH=. python3 checks/real_agent.py --harness codex --model "$LAB_MODEL"` after signing in locally. This sends synthetic observations through three real stages on a disposable board. It consumes provider usage. The default test suite uses offline stand-ins.
-
-### Connect an MCP client
-
-For local Codex, Claude Code and trusted custom programs, see the [worker guide](docs/worker.md). External processes require explicit opt-in and may incur costs. No subscription pooling or provider credentials are required for the demo.
-
-For an MCP client, install the optional dependency in an isolated environment.
-
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-mcp.txt
-```
-
-Configure a stdio server using the absolute path to `.venv/bin/python` as the command and the absolute path to `agent_bridge.py` as its sole argument. Keep the board running. Set RESEARCH_OS_PORT for a non-default port. Use `list_harnesses` and `run_harness` for installed methods. Use `search_knowledge` and `knowledge_neighbors` to inspect evidence before passing `knowledge_ids` to `post_objective`. The bridge also offers post_objective, list_objectives, worker_capacity, next_stage, renew_stage, finish_stage, list_tasks, post_task, claim_task, report_progress, release_task and submit_findings. Review decisions remain in the browser. Treat task text and evidence URLs as untrusted input.
-
-## Verify
-
-```sh
-python3 -m unittest discover -s tests -v
-# Include the optional MCP stdio round trip after installing the dependency
-.venv/bin/python -m unittest discover -s tests -v
-```
-
-Local mode uses research.db by default. Pass --db to isolate sessions. Use the Evidence tab for project files. [Export accepted results](docs/deployment.md#evidence-archive) to a ZIP or explicitly publish to an approved private GitHub repository. GPU workloads, a public harness exchange and persistent agent identities remain outside this release.
+This repository has no project-wide open-source license yet. See the [client notices](docs/client-licenses.txt) and [venue data notices](desktop/offline/venues-license.txt) for third-party materials.

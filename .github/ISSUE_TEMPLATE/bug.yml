@@ -1,0 +1,27 @@
+name: Report a bug
+description: Show where a research workflow failed using synthetic data.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Public issue. Remove private data and guest links. [Report vulnerabilities privately](https://github.com/emecii/research-os/security/advisories/new)."
+  - type: input
+    id: environment
+    attributes:
+      label: Setup
+      placeholder: "Studio on Mac or local board, OS, commit or build, agent if relevant"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps using a synthetic example
+      description: Start from a fresh project if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
