@@ -5,6 +5,7 @@
 Start with a question in Codex or Claude Code. Hand a collaborator the evidence they need, track what they tried, and bring the reviewed result back into the original conversation.
 
 [![Tests](https://github.com/emecii/research-os/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/emecii/research-os/actions/workflows/test.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-196455)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-196455)](#run-the-local-example)
 [![Research Studio for Mac preview](https://img.shields.io/badge/macOS-13%2B%20preview-196455)](#use-research-studio-on-mac)
 
@@ -69,4 +70,6 @@ The [older Mac preview 0.15.2](https://github.com/emecii/research-os/releases/ta
 
 Try the example and tell us where you lost track of the evidence or needed an extra click. [Open an issue](https://github.com/emecii/research-os/issues/new/choose) with a synthetic example, or follow the [contribution guide](CONTRIBUTING.md) to run tests and propose a change.
 
-This repository has no project-wide open-source license yet. See the [client notices](docs/client-licenses.txt) and [venue data notices](desktop/offline/venues-license.txt) for third-party materials.
+## License
+
+Research OS is licensed under the [Apache License, Version 2.0](LICENSE). Third-party components and datasets retain their respective licenses. See the [client notices](docs/client-licenses.txt) and [venue data notices](desktop/offline/venues-license.txt).

@@ -58,4 +58,6 @@ The [CI workflow](.github/workflows/test.yml) lists the broader test matrix. Liv
 
 Keep one user-visible change per PR. Run `git diff --check`, inspect staged files, and push your branch to your fork. Open the PR against `main`. Describe how to reproduce the previous behavior, what changed and which tests you ran. Include a redacted before-and-after view for UI changes. Document any new permissions, migration or rollback steps.
 
-There is currently no project-wide open-source license. Submit only material you have authority to share. If your organization requires agreed contribution terms, ask the maintainer before submitting code.
+## Contribution license
+
+Submit only material you have the right to contribute. Under Section 5 of the [Apache License, Version 2.0](LICENSE), contributions intentionally submitted for inclusion in Research OS are covered by that license unless you explicitly state otherwise. If different terms apply, flag them before submitting. Preserve existing third-party licenses and attribution notices.
