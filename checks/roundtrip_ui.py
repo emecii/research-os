@@ -49,6 +49,7 @@ class Client:
         self.remembered, self.cancel_login = False, False
         self.vault = dict(revision=0, state=None)
         self.chat_blocked = set()
+        self.return_on_load = None
         self.thread = str(uuid4())
         self.notebook = str(uuid4())
         if professor:
@@ -75,6 +76,11 @@ class Client:
         self.calls.append(req)
         op = req["action"]
         if op == "load":
+            # A late checkpoint save from the previous page can overwrite a
+            # return injected before reload. Stage it at the next vault read.
+            if self.return_on_load is not None:
+                self.vault["state"]["sessions"][0]["returns"] = [self.return_on_load]
+                self.return_on_load = None
             return self.vault
         if op == "save":
             assert req["revision"] == self.vault["revision"]
@@ -948,9 +954,8 @@ def chat_consent(browser, url, db):
         return p.locator("#session-permissions .permission-provider").filter(has_text="Codex")
 
     def queue(text, selected_thread):
-        row = prof.vault["state"]["sessions"][0]
-        row["returns"] = [dict(id=str(uuid4()), local=True, title="Audit counts", text=text,
-                               provider="codex", sent=False, selectedThread=selected_thread)]
+        prof.return_on_load = dict(id=str(uuid4()), local=True, title="Audit counts", text=text,
+                                   provider="codex", sent=False, selectedThread=selected_thread)
         prof.reload()
         expect(p.locator("#outgoing-context")).to_be_visible()
 
