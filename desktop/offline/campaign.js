@@ -99,6 +99,14 @@ const researchCampaign=(()=>{
     if(typeof raw!=="string" || raw.length>4096) return malformed();
     let r;
     try { r=JSON.parse(raw); } catch { return malformed(); }
+    let audit;
+    if(batch.pilot.campaign.north){
+      if(!r || typeof r.scores!=="string" || !/^[0-4](,[0-4]){4}$/.test(r.scores) ||
+         !["aligned","drift","changed"].includes(r.scope) || !["none","critical","major","minor"].includes(r.severity))
+        return malformed();
+      audit={scores:r.scores.split(",").map(Number),scope:r.scope,severity:r.severity};
+      delete r.scores;delete r.scope;delete r.severity;
+    }
     const paper=batch.pilot.campaign.paperGoal;
     const advance=!!paper && r?.verdict==="advance";
     if(advance) r.verdict="continue";
@@ -110,6 +118,11 @@ const researchCampaign=(()=>{
         !matchesEvidence(task.answer,r.evidence,batch.pilot.campaign.timed) ||
         typeof r.nextCheck!=="string" || r.nextCheck.length>600 ||
         (r.verdict==="continue"?!r.nextCheck.trim():r.nextCheck!=="")) return malformed();
+    if(audit){
+      r.audit=audit;
+      if(audit.scope==="drift"||audit.scores[0]<2)
+        return {...r,verdict:"human",nextCheck:"",local:false};
+    }
     if(r.verdict==="continue") {
       const key=normalize(r.nextCheck);
       if(outside.test(r.nextCheck) || rule && globalThis.Decisions?.assess(rule,r.nextCheck).action!=="none")
@@ -127,7 +140,7 @@ const researchCampaign=(()=>{
     const rows=batch.tasks.slice(0,batch.tasks.indexOf(task)+1).map(t=>
       [t.id,t.provider,t.title,t.description,t.criteria,t.dependsOn,t.answer]);
     const {objective,timed,reviewer,paperGoal}=batch.pilot.campaign;
-    const input=JSON.stringify([objective,batch.context,rows,...(timed?[reviewer]:[]),...(paperGoal?[paperGoal]:[])]);
+    const input=JSON.stringify([objective,...(batch.pilot.campaign.north?[batch.pilot.campaign.north]:[]),batch.context,rows,...(timed?[reviewer]:[]),...(paperGoal?[paperGoal]:[])]);
     const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
     return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
   }
@@ -159,7 +172,7 @@ const researchCampaign=(()=>{
     if(candidate(batch)!==task || await fingerprint(batch,task)!==key) return store(malformed());
     if(expired()) return store(stopped("The approved time ran out during completion review."));
     const decision=parse(raw,task,batch,rule);
-    if(saved && ["verdict","nextCheck","reason","evidence"].every(k=>saved[k]===decision[k])) return saved;
+    if(saved && JSON.stringify(saved.audit)===JSON.stringify(decision.audit) && ["verdict","nextCheck","reason","evidence"].every(k=>saved[k]===decision[k])) return saved;
     return store(decision);
   }
 

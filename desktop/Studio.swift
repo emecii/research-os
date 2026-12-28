@@ -629,6 +629,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
               summary += "\n\nPaper goal · "+goal+"\n"+judge+" may choose new research questions within this scope after each answer. The same deadline applies."
             }
           }
+          if let north=grant.north { summary += "\n\nPinned plan shared with both providers · "+north }
           guard confirm(autopilot ? "Start Autopilot on this Mac?" : "Approve this local plan?",summary,"Approve and run")
             else { throw StudioFailure("Plan paused. Completed answers are saved.") }
           grant.approve(now:Date().timeIntervalSince1970)
@@ -746,7 +747,7 @@ final class Studio: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
           }
           progress("approved")
           do {
-            let request = (grant.persistent ? Council.statusInstruction : "") + prepared + (try grant.guidance(for:id))
+            let request = (grant.persistent ? Council.statusInstruction : "") + prepared + grant.anchorPrompt + (try grant.guidance(for:id))
             let out = try await isolated(request,provider,executable,seconds,progress:progress)
             guard approved?.token == token, let text = out["text"] as? String else { throw StudioFailure("Plan stopped.") }
             var finished = grant

@@ -199,6 +199,15 @@
     library();
     const s = current(), host = $("messages");
     routing(s);
+    const direction=$("direction");
+    direction.hidden=!s.steering;
+    if (s.steering) {
+      const {gate,best}=researchSteering.summary(s);
+      direction.classList.toggle("gate",Boolean(gate));
+      direction.textContent=gate?"Review direction · Decision needed":s.steering.branch+" · "+(best?"Best "+best.score+"/100":"North Star");
+      direction.title=gate||s.steering.objective;
+      direction.onclick=()=>ResearchDirection.show(s,roundtripUI);
+    }
     collaboration.render(s,host);
     experiments.render(s,host);
     $("title").textContent = s.title;
@@ -896,8 +905,9 @@
     };
     return line(button("Share progress file…",()=>file.click()),file);
   }
-  function publishPreview(s,m,defaultTitle="Research result") {
-    sheet("Share one result");
+  function publishPreview(s,m,defaultTitle="Research result",revision=false) {
+    sheet(revision?"Draft an updated snapshot":"Share one result");
+    if(revision) explain("This creates a separate copy. The original link and comments stay unchanged. Create a new review link after sending.");
     explain("Only this title and text will be copied to your private cloud dashboard. Check for private details. Other notes, drafts and future edits stay here.");
     const title = field("Dashboard title",defaultTitle);
     const body = field("Result to share",m.text,true,64000);
@@ -958,7 +968,7 @@
     panel.append(element("strong",r?.active ? "Guest access until "+date(r.expires_at) : r ? "Guest access closed" : "Private snapshot"));
     const buttons = line(button(r?.active ? "Replace link…" : "Create review link…",()=>reviewControl(p,"review-create"),"primary"));
     if (r?.active) buttons.append(button("Revoke link",()=>reviewControl(p,"review-revoke"),"danger"));
-    panel.append(buttons);
+    if(p!==r) panel.append(buttons);
     if (r?.comments.length) {
       panel.append(element("strong","Guest comments · "+r.comments.length));
       for (const c of [...r.comments].reverse()) panel.append(element("small",date(c.at)),element("div",c.text,"guest-comment"));
@@ -977,7 +987,7 @@
     $("fields").append(progressPicker());
     const panels = [];
     const update = button("Refresh comments",dashboard);
-    if (state.publications.some(p=>p.status==="published")) {
+    if (tools.linked || state.publications.some(p=>p.status==="published")) {
       explain("Anyone with a review link can read one copy and comment for up to 7 days. Guest identity is unverified. Comments stay out of agent prompts.");
       $("fields").append(tools.linked ? update : button("Connect for reviews",async()=>{ await exclusive(()=>call("link")); await dashboard(); }));
     }
@@ -989,6 +999,7 @@
       block.append(element("span",status + " · " +date(p.at), "status" + (pending || removing ? " pending" : "")),
         element("strong",p.title),details("Review copy",p.text));
       const actions = line();
+      if(p.status==="published")actions.append(button("Draft update…",()=>publishPreview(null,{text:p.text},p.title.replace(/ · Update$/,"").slice(0,170)+" · Update",true)));
       if (pending || removing) actions.append(button(removing ? "Retry removal" :
         p.attempted ? "Retry delivery" : "Send now",()=>transfer(p),"primary"));
       if (pending && !p.attempted) actions.append(button("Cancel pending", async () => {
@@ -1001,11 +1012,21 @@
       $("fields").append(block);
       if (p.status==="published" && tools.linked) panels.push([block,p]);
     }
-    if (panels.length) {
+    if (tools.linked) {
       update.disabled=true;
       update.textContent="Checking comments…";
       try {
         const {reviews}=await call("reviews");
+        if(!update.isConnected)return;
+        const remote=element("div");
+        for(const r of reviews){
+          if(state.publications.some(p=>p.id===r.id))continue;
+          const card=element("div","","publication");
+          card.append(element("small","Dashboard only · Review thread"),element("strong",r.title));
+          reviewPanel(card,r,r);
+          remote.append(card);
+        }
+        update.after(remote);
         for (const [block,p] of panels) reviewPanel(block,p,reviews.find(r=>r.id===p.id));
       } catch (e) { if(update.isConnected) notify(e); }
       finally { update.disabled=false; update.textContent="Refresh comments"; }
@@ -1045,10 +1066,11 @@
     call,changed,draw,current,uuid,notify,busy:()=>!!active,
     liveReview:(...args)=>collaboration.liveReview(...args)});
   $("experiments").onclick=()=>experiments.open(current());
-  const collaboration = studioRoundtrip({experiments,$,button,element,line,sheet,close,field,controls,explain,details,
+  const roundtripUI = {previewBrief:text=>publishPreview(null,{text},"Research update"),addSession,required,experiments,$,button,element,line,sheet,close,field,controls,explain,details,
     exclusive,call,changed,draw,current,entry,uuid,label,info,notify,menu,checkpoint,indexing,nativeSend,
     library:()=>state, busy:()=>!!active,
-    localBusy:id=>{active=id?{id,local:true}:null;draw(false);}});
+    localBusy:id=>{active=id?{id,local:true}:null;draw(false);}};
+  const collaboration = studioRoundtrip(roundtripUI);
   $("venues").onclick=()=>{
     menu(false);
     window.Venues.show({$,element,button,sheet,close,call,current,entry,changed,draw,info,controls});

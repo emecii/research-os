@@ -70,6 +70,9 @@ class TimedClient(SupervisorClient):
             if self.mode == "paper":
                 review.update(verdict="advance" if check else "stalled",
                               reason="Next paper question." if check else "Missing independent incidents for confirmation.")
+            review.update(scores=f"3,3,{min(i+2,4)},3,2",scope="aligned",severity="none")
+            if self.mode=="flat":review["scores"]="3,2,2,2,2"
+            if self.mode=="drift":review["scope"]="drift"
             self.receipts[req["id"]] = json.dumps(review)
             return dict(text=self.receipts[req["id"]])
         assert req["id"] in self.receipts
@@ -87,6 +90,27 @@ def exercise(browser, url, db, mode):
     c = TimedClient(browser, url, db, issue(db, "lab", "Professor", "lead"), professor=True)
     c.mode = mode
     s = c.vault["state"]["sessions"][0]
+    if mode=="calibration":
+        s["steering"]=dict(objective=OBJECTIVE,plan="Check independent units",branch="Main",rounds=[],decisions=[])
+        c.reload()
+        p=c.page
+        p.click("#project")
+        run=p.get_by_role("button",name="Run calibration",exact=True)
+        expect(run).to_be_disabled()
+        p.get_by_label("Calibration evidence").fill(ANSWERS[0])
+        run.click()
+        expect(p.get_by_text("Professor brief · Local draft",exact=True)).to_be_visible(timeout=10000)
+        assert len(c.calls_for("approvePlan"))==1
+        assert len(c.calls_for("localTask"))==len(ANSWERS)
+        assert not c.calls_for("publish") and not c.calls_for("delegations")
+        c.reload()
+        assert c.batch["pilot"]["brief"] and PRIVATE not in c.batch["pilot"]["brief"]
+        assert c.batch["context"]==ANSWERS[0]
+        p.click("#project")
+        expect(p.get_by_role("button",name="Run calibration",exact=True)).to_be_enabled()
+        assert ANSWERS[-1] in p.get_by_label("Calibration evidence").input_value()
+        c.ctx.close()
+        return
     s["decisions"] = [dict(text="Approve K vs K+V only", source="Studio", at=STAMP)]
     audit = dict(id=str(uuid4()), title="Audit", provider="codex", description="Development only.",
                  answer=ANSWERS[0]+" "+ANSWERS[1], dependsOn=[], criteria=["Show counts."], budget=1)
@@ -130,6 +154,15 @@ def exercise(browser, url, db, mode):
             else:
                 p.evaluate("deadline => { Date.now = () => deadline + 1; }", c.deadline)
             p.evaluate("window.releaseReceipt()")
+    if mode in ("flat","drift"):
+        expect(p.locator(".decision-card")).to_be_visible()
+        c.reload()
+        session=c.vault["state"]["sessions"][0]
+        assert len(session["steering"]["rounds"])==(4 if mode=="flat" else 1)
+        assert len(c.calls_for("appendFollowUp"))==(3 if mode=="flat" else 0)
+        assert c.batch["pilot"]["state"]=="review"
+        c.ctx.close()
+        return
     expected = len(ANSWERS) if mode in ("complete", "recover", "paper", "uncertain") else 2
     if mode == "manual":
         expect(p.locator(".decision-card")).to_be_visible()
@@ -199,7 +232,7 @@ if __name__ == "__main__":
             shutil.copyfile(ROOT / "static" / name, local / name)
         browser = pw.chromium.launch(channel="chrome")
         try:
-            for mode in ("manual", "uncertain", "human", "paper", "complete", "authority", "pause", "expiry", "recover", "switch"):
+            for mode in ("calibration","flat","drift","manual", "uncertain", "human", "paper", "complete", "authority", "pause", "expiry", "recover", "switch"):
                 exercise(browser, (local / "index.html").as_uri(), folder / (mode + ".db"), mode)
         finally:
             browser.close()

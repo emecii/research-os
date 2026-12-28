@@ -46,6 +46,7 @@ class SupervisorClient(Client):
                 reply = dict(verdict="continue", evidence=CLAIM, reason=REASON, nextCheck=NEXT)
             else:
                 reply = dict(verdict="complete", evidence=COUNTEREXAMPLE, reason=CLOSURE, nextCheck="")
+            reply.update(scores="3,3,2,2,2",scope="aligned",severity="major")
             self.last_reply = json.dumps(reply)
             return dict(text=self.last_reply)
         return super().bridge(req)

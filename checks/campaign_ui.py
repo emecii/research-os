@@ -16,7 +16,7 @@ class Runner(Client):
             i = len(self.calls_for("completionReview"))
             check = ["Check if retries share an incident and input.",
                      "Summarize whether any repair was observed in either arm."][i-1]
-            return dict(text=json.dumps(dict(verdict="continue", evidence=self.replies[i].splitlines()[0],
+            return dict(text=json.dumps(dict(verdict="continue", scores="3,2,2,2,2",scope="aligned",severity="major", evidence=self.replies[i].splitlines()[0],
                 reason="A dependency-aware synthesis is still possible.", nextCheck=check)))
         if req["action"] == "localTask":
             self.calls.append(req)

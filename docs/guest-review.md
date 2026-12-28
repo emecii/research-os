@@ -18,3 +18,5 @@ Run the following from the repository root with Python, Playwright and Chrome. B
 python3 -m unittest tests.test_guest_review tests.test_publication tests.test_gateway
 PYTHONPATH=. python3 checks/guest_review_ui.py
 ```
+
+Use **Draft update…** on a local published copy to edit a separate snapshot. It starts with the previous text and excludes all guest comments. A new link requires explicit approval. When connected, Studio also displays review threads from other devices as read-only cards.

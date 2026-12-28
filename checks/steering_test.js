@@ -1,0 +1,27 @@
+const assert=require("node:assert/strict");
+const e=require("../desktop/offline/steering.js");
+const s={id:"main"};
+e.start(s,"Compare controllers","Paired starts");
+const record=(scores,extra={})=>e.record(s,{scores,source:"Claude",drift:false,comparable:true,evidence:"Paired run table",...extra});
+const base=record([3,2,2,2,2],{taskId:"a",answer:"Baseline result"});
+assert.equal(record([],{taskId:"a"}),base);
+assert.equal(record([4,1,4,4,4]).status,"Mixed");
+assert.equal(record([4,4,4,4,4],{source:"Codex",taskId:"b"}).status,"Not comparable");
+const note=record([3,3,3,3,3],{notes:[{text:"Data leakage",severity:"critical"}]}).notes[0];
+assert.equal(e.summary(s).best,base);
+assert.match(e.summary(s).gate,/Three/);
+assert.throws(()=>record([4,4,4,4,4]));
+e.resume(s,"Use fresh starts");
+for(const extra of [{drift:true},{comparable:false},{evidence:" "}])
+ assert.throws(()=>record([3,3,3,3,3],{resolved:[note.id],...extra}));
+const next=record([3,3,3,3,3],{resolved:[note.id],evidence:"New starts"});
+assert.equal(e.summary(s).best,next);
+assert.equal(e.summary(s).closedWeight,4);
+record([1,4,4,4,4]);
+assert.match(e.summary(s).gate,/direction/);
+const child=e.fork(s,"Theory","Prove bound","Use induction");
+assert.equal(child.steering.parent.checkpoint,next.id);
+assert.equal(e.summary(child).best,null);
+assert.equal(child.localRuns,undefined);
+assert.throws(()=>e.start(s,"Replace","Plan"));
+console.log("Direction, comparability, issue closure, safe branching and recovery passed.");

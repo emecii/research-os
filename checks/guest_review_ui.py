@@ -76,6 +76,18 @@ def run(browser,db,origin):
     expect(g.locator("#notice")).to_contain_text("expired")
     assert len(call("publications/reviews")["reviews"][0]["comments"])==1
 
+    from uuid import uuid4
+    remote=str(uuid4())
+    call("publications",dict(id=remote,title="Other device",text="Remote private text"))
+    call("publications/review-create",dict(id=remote))
+    click("Refresh comments")
+    expect(p.get_by_text("Other device",exact=True)).to_be_visible()
+    assert "Remote private text" not in p.inner_text("body")
+    click("Draft update…")
+    expect(p.get_by_label("Result to share")).to_have_value("## Findings\nOne test. <img src=https://invalid.test>")
+    assert "Test noise" not in p.inner_text("body")
+    assert len(call("publications"))==2 and len(links)==2
+
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
         db=d+"/test.db"

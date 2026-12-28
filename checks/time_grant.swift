@@ -11,10 +11,11 @@ import Foundation
        "dependsOn":id==seed ? [] : [seed],"criteria":["Use supplied observations"]]
     }
     rows[1]["cycle"]=1
-    var paper:String?
+    var paper:String?, north:String?
     func snapshot(_ reviewer:String="claude",minutes:Int=15) -> [String:Any] {
       var campaign:[String:Any]=["objective":"Audit RSI","timed":true,"reviewer":reviewer,"cycles":rows.count-1,"minutes":minutes]
       campaign["paperGoal"]=paper
+      campaign["north"]=north
       let pilot:[String:Any]=["campaign":campaign,"supervisor":true]
       return ["tasks":rows,"context":"Development only","pilot":pilot,"private":"excluded history"]
     }
@@ -35,6 +36,36 @@ import Foundation
     reject { try ApprovedPlan(snapshot:snapshot("bad"),remaining:ids,minutes:15) }
     reject { try ApprovedPlan(snapshot:snapshot(minutes:61),remaining:ids,minutes:61) }
     reject { try ApprovedPlan(snapshot:snapshot(),remaining:ids,minutes:16) }
+    north="Use paired starts"
+    var early=try fresh(ids)
+    _ = try early.start(id:seed,now:110)
+    try early.finish(id:seed,text:"Initial observation\nAutopilot: REVIEW")
+    _ = try early.completionReview(id:seed,now:111)
+    try early.saveCompletion(id:seed,text:#"{"verdict":"continue","nextCheck":"Count independent observations.","reason":"Check the unit.","evidence":"Initial observation","scope":"aligned","severity":"major","scores":"3,1,2,2,3"}"#,now:112)
+    let suggestion=try early.guidance(for:first)
+    precondition(suggestion.contains("rival explanation") && suggestion.contains("Count independent"))
+    var fixed=try fresh(ids)
+    _ = try fixed.start(id:seed,now:110)
+    try fixed.finish(id:seed,text:"Initial observation")
+    rows[0]["answer"]="Initial observation"
+    for i in 1...4 {
+      let id=rows[i]["id"] as! String
+      _ = try fixed.start(id:id,now:120)
+      try fixed.finish(id:id,text:"Paired observations")
+      rows[i]["answer"]="Paired observations"
+      let (_,review,_)=try fixed.completionReview(id:id,now:121)
+      precondition(review.contains("Use paired starts") && (i==1 || review.contains("bestReviewThisRun")))
+      let reply=#"{"verdict":"continue","nextCheck":"Bound \#(i) for overlap","reason":"Missing case","evidence":"Paired observations","scope":"aligned","severity":"major","scores":"3,2,2,2,2"}"#
+      var drift=fixed
+      try drift.saveCompletion(id:id,text:reply.replacingOccurrences(of:"aligned",with:"drift"),now:122)
+      reject {try drift.appendFollowUp(after:id,now:123)}
+      try fixed.saveCompletion(id:id,text:reply,now:122)
+      if i==4 {reject {try fixed.appendFollowUp(after:id,now:123)}}
+      else {rows.append(try fixed.appendFollowUp(after:id,now:123))}
+    }
+    north=nil
+    rows=Array(rows.prefix(2))
+    for j in 0...1 {rows[j].removeValue(forKey:"answer")}
     var plan=try fresh(ids)
     precondition(plan.isTimed && plan.reviewer=="claude")
     reject { try plan.start(id:first,now:110) }

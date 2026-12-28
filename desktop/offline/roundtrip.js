@@ -309,7 +309,12 @@ function studioRoundtrip(ui) {
     paper.oninput=totals;
     const boundaries=element("small","Stops early for repeated answers, stalled analysis or a reported conclusion. New experiments, disclosures and spending require separate approval. Provider usage applies.");
     campaignBox.append(boundaries);
-    let customObjective=false;
+    let customObjective=!!s.steering;
+    if(s.steering){
+      objective.value=s.steering.objective;
+      objective.readOnly=true;
+      campaignBox.append(element("small","Original plan shared with local providers · "+s.steering.plan+" · Fork in Project to change direction."));
+    }else campaignBox.append(element("small","Supervised runs pin this objective and the selected task titles as your original plan."));
     objective.oninput=()=>{customObjective=true;};
     continuous.onchange=totals;
     cycles.onchange=totals;
@@ -649,6 +654,10 @@ function studioRoundtrip(ui) {
           const campaign=timed?ResearchCampaign.extendTimed(batch,objective.value,Number(duration.value),reviewer.value,uuid,paper.value):ResearchCampaign.extend(batch,objective.value,Number(cycles.value),uuid);
           if (rule && batch.tasks.some(t=>Decisions.assess(rule,t).action!=="none"))
             throw Error("The objective conflicts with your saved comparison. Update the objective or Research decisions.");
+          if(batch.pilot.supervisor){
+            if(!s.steering)researchSteering.start(s,campaign.objective,local.map(t=>t.title).join(" · ").slice(0,1200));
+            campaign.north=s.steering.plan;
+          }
           batch.pilot.events.push({at:Date.now(),message:"Objective · "+campaign.objective+(timed?" · "+duration.value+" min total · Reviewed by "+label[reviewer.value]:" · Up to "+campaign.cycles+" read-only follow-ups.")});
         }
         if (rule) batch.pilot.events.push({at:Date.now(),message:"Checked against "+rule.arms.join(" vs ")+" only · "+rule.source});
@@ -962,11 +971,55 @@ function studioRoundtrip(ui) {
       }
     }
   }
+  ui.calibrate=async(s,context,minutes)=>{
+    if(s!==current() || running || busy())throw Error("Finish the active run first.");
+    const g=s.steering;
+    if(!g || researchSteering.summary(s).gate) return ResearchDirection.show(s,ui);
+    if(!context.trim() || context.length>32000)throw Error("Include up to 32,000 characters of evidence.");
+    const pending=s.localRuns?.find(b=>b.pilot?.state==="running");
+    if(pending)return localResults(s);
+    const batch={context,tasks:[{id:uuid(),title:"Test the strongest objection",provider:"codex",target:"local",
+      budget:2,dependsOn:[],description:"Audit the original comparison using only supplied evidence. Prioritize unresolved critical issues, then the weakest dimension. Perform one discriminating analysis now. Check a rival explanation or counterexample. If the original goal is threatened, return to it. Keep unrelated theory separate. Do not infer missing observations.",
+      criteria:["Cite observations and distinguish new inferences from reported results.","State what changed, remaining uncertainty and the smallest test that could reverse the conclusion."]}],
+      pilot:{state:"draft",council:false,events:[],calibration:true}};
+    const campaign=ResearchCampaign.extendTimed(batch,g.objective,minutes,"claude",uuid);
+    campaign.north=g.plan;
+    batch.pilot.events.push({at:Date.now(),message:"Calibration · Codex analysis and Claude Code review · "+minutes+" min"});
+    (s.localRuns ||= []).unshift(batch);
+    return runLocal(s,batch);
+  };
+  function updateBrief(s,batch){
+    const ids=new Set(batch.tasks.map(t=>t.id));
+    const rounds=s.steering.rounds.filter(r=>ids.has(r.taskId));
+    if(!rounds.length)return;
+    const {best,gate,open}=researchSteering.summary(s);
+    const latest=rounds.at(-1);
+    const stop=gate||batch.pilot.campaign.reason||"Run interrupted or awaiting a decision.";
+    batch.pilot.brief=["# "+s.steering.objective,"Plan · "+s.steering.plan,
+      "## Evidence checked",...rounds.map((r,i)=>(i+1)+". "+r.evidence+" ("+r.status+")"),
+      "## Assessment",best?"Strongest checkpoint · "+best.evidence:"No comparable checkpoint yet.",
+      "Latest review · "+latest.status+" · "+latest.scores.join(" / ")+" (alignment, rigor, evidence, reproducibility, contribution).",
+      "## Open questions",...open.slice(-5).map(n=>"- "+n.text), "## Why this run stopped",stop,
+      "Read-only analysis of supplied evidence. No new experiments or independent replication."].join("\n\n");
+  }
   const pilotStatus={draft:"Ready",running:"Running",paused:"Paused",review:"Decision needed",complete:"Complete"};
   async function runLocal(s,batch,posted=0,recovering=false) {
     if (running || busy()) throw Error("Finish the active run first.");
     let stopping=false, task, started, last, phase="Saving your plan", failure;
     const tasks=batch.tasks, pilot=batch.pilot;
+    if(pilot && s.steering){
+      const gate=researchSteering.summary(s).gate;
+      const c=pilot.campaign;
+      if(gate || c && pilot.supervisor && (c.objective!==s.steering.objective || c.north!==s.steering.plan)){
+        pilot.state="paused";
+        await changed(s);
+        draw(false);
+        const msg=gate||"This plan predates your current direction. Start a new supervised run.";
+        if(recovering)return info(msg);
+        window.ResearchDirection.show(s,ui);
+        return notify(Error(msg));
+      }
+    }
     const timed=pilot?.campaign?.timed===true;
     const reviewer=timed?label[pilot.campaign.reviewer]:"Independent supervisor";
     const decisionLog=element("small","","pilot-log");
@@ -1154,6 +1207,15 @@ function studioRoundtrip(ui) {
             });
             if(stopping) break;
             if(decision && decision!==previous) {
+              if(decision.audit && pilot.campaign.north){
+                const a=decision.audit;
+                const row=researchSteering.record(s,{scores:a.scores,comparable:a.scope==="aligned",drift:a.scope==="drift",
+                  notes:a.severity==="none"?[]:[{text:decision.reason.slice(0,400),severity:a.severity}],
+                  resolved:[],evidence:decision.evidence,source:decision.reviewer,taskId:subject.id,answer:subject.answer});
+                const gate=researchSteering.summary(s).gate;
+                record(row.status+" · "+row.score+"/100 · "+row.scores.join(" / "));
+                if(gate)Object.assign(decision,{verdict:"human",reason:gate+" "+decision.reason,nextCheck:"",newQuestion:false});
+              }
               stream.push(subject,decision.local?"reviewStopped":"supervised");
               const actor=decision.local?"Studio":reviewer;
               (pilot.decisions ||= []).push({taskId:subject.id,title:subject.title,actor,at:decision.at,
@@ -1282,6 +1344,7 @@ function studioRoundtrip(ui) {
           record(reason+(pilot.campaign.skipped.length?" "+pilot.campaign.skipped.length+" unused follow-ups released.":""));
         }
         pilot.state=tasks.some(unresolved)?"review":timed && (stopping || failure)?"paused":done()===tasks.length?"complete":"paused";
+        if(pilot.calibration)updateBrief(s,batch);
         if (failure && !stopping) record(String(failure.message||failure).slice(0,512));
         if (stopping) record("Paused by you. Remaining tasks need a new approval.");
         await changed(s);
@@ -1303,6 +1366,11 @@ function studioRoundtrip(ui) {
     if (running?.s===s) return running.show();
     sheet("Local tasks");
     $("fields").append(button("Research timeline",()=>ResearchTimeline.show(s,ui,()=>localResults(s)),"timeline-link"));
+    if(s.steering){
+      const {gate,best}=researchSteering.summary(s);
+      $("fields").append(button(gate?"Review direction · Decision needed":"Review direction"+(best?" · Best "+best.score+"/100":""),()=>window.ResearchDirection.show(s,ui)));
+      if(gate)$("fields").append(element("p",gate));
+    }
     const pendingDecisions=s.localRuns.flatMap(b=>b.tasks.filter(t=>needsDecision(t) && !t.review.held));
     explain(pendingDecisions.length===1 && pendingDecisions[0].workspace?
       "Review the changed files and test evidence. Your original project is unchanged.":
@@ -1315,6 +1383,10 @@ function studioRoundtrip(ui) {
       "Choose the answers to bring back to your conversation. You’ll confirm before sending them to the agent.");
     for (const batch of [...s.localRuns].sort((a,b)=>Number(b.pilot?.state==="review")-Number(a.pilot?.state==="review"))) {
       const group=element("div","","local-batch"), pilot=batch.pilot;
+      if(pilot?.brief){
+        group.append(details("Professor brief · Local draft",pilot.brief),
+          button("Edit brief before sharing…",()=>ui.previewBrief(pilot.brief)));
+      }
       if (pilot) {
         const header=element("div","","pilot-history");
         header.append(element("strong","Autopilot · "+displayState(batch)));
